@@ -451,14 +451,47 @@ fn layout(s: &str, t: &Text, w: f32, h: f32) -> Option<IDWriteTextLayout> {
     }
 }
 
+/// How a text looks, as far as its width goes: fonts, text size, size, weight, face, figures.
+type Style = (u32, u32, u32, u16, Face, bool);
+
+thread_local! {
+    /// What was measured, by style and text. A bar asks for the width of the same few words each time it is drawn, some of
+    /// them three times over.
+    static WIDTHS: std::cell::RefCell<std::collections::HashMap<Style, std::collections::HashMap<Box<str>, f32>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Words kept of one style, and styles: all go when there are more (numbers that change each second).
+const WORDS: usize = 512;
+const STYLES: usize = 64;
+
 /// The width `s` takes on one line.
 pub fn measure(s: &str, t: &Text) -> f32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let style = (FONT_GEN.load(Relaxed) as u32, TEXT_SCALE.load(Relaxed) as u32, t.size.to_bits(), t.weight, t.face, t.tabular);
+    if let Some(w) = WIDTHS.with(|m| m.borrow().get(&style).and_then(|m| m.get(s)).copied()) {
+        return w;
+    }
     let Some(l) = layout(s, t, 10_000.0, 100.0) else { return 0.0 };
     let mut m = DWRITE_TEXT_METRICS::default();
-    unsafe {
-        let _ = l.GetMetrics(&mut m);
+    if unsafe { l.GetMetrics(&mut m) }.is_err() {
+        return 0.0;
     }
-    m.widthIncludingTrailingWhitespace
+    let w = m.widthIncludingTrailingWhitespace;
+    // A long text is somebody's page or message: measured when it is shown, and not kept.
+    if s.len() <= 120 {
+        WIDTHS.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() >= STYLES && !m.contains_key(&style) {
+                m.clear();
+            }
+            let m = m.entry(style).or_default();
+            if m.len() >= WORDS {
+                m.clear();
+            }
+            m.insert(s.into(), w);
+        });
+    }
+    w
 }
 
 /// Text laid out to be drawn many times (a long one, scrolled), with parts of it marked.
@@ -612,6 +645,8 @@ pub mod icon {
     pub const GAUGE: &str = "M4.700 17.500a8.500 8.500 0 1 1 14.600 0 M12 13.500l3.500-4.500 F:M10.700 13.700a1.300 1.300 0 1 0 2.600 0a1.300 1.300 0 1 0-2.600 0z";
     pub const KEY: &str = "M4 15.500a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M10.800 12.700L19.500 4 M16 7.500l2.500 2.500 M13.500 10l1.800 1.800";
     pub const AGENT: &str = "M7 8.500h10A2.500 2.500 0 0 1 19.500 11v6a2.500 2.500 0 0 1-2.500 2.500H7A2.500 2.500 0 0 1 4.500 17v-6A2.500 2.500 0 0 1 7 8.500z M12 8.500V5 M9 13v1.500M15 13v1.500 F:M10.800 4a1.200 1.200 0 1 0 2.400 0a1.200 1.200 0 1 0-2.400 0z";
+    pub const ISLAND: &str = "M7.500 7.500h9a4.500 4.500 0 0 1 0 9h-9a4.500 4.500 0 0 1 0-9z M8 12h.01 M12 12h4.500";
+    pub const INFO: &str = "M3.500 12a8.500 8.500 0 1 0 17 0a8.500 8.500 0 1 0-17 0 M12 11v5 M12 7.800v.01";
     pub const GLOBE: &str = "M3.500 12a8.500 8.500 0 1 0 17 0a8.500 8.500 0 1 0-17 0 M3.500 12h17 M12 3.500c2.500 2.500 3.500 5.300 3.500 8.500s-1 6-3.500 8.500c-2.500-2.500-3.500-5.300-3.500-8.500s1-6 3.500-8.500z";
     pub const SHIELD: &str = "M12 3.500l7 2.500v5.500c0 4.300-2.800 7.300-7 9-4.200-1.700-7-4.700-7-9V6z";
     pub const MOON: &str = "M19.500 14A7.800 7.800 0 0 1 10 4.500 7.800 7.800 0 1 0 19.500 14z";

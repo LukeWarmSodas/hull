@@ -23,6 +23,9 @@ use crate::sys::{
 /// Readings kept for the graphs: two minutes of them.
 const READINGS: usize = 60;
 const EVERY: Duration = Duration::from_secs(2);
+/// How often the weather and the calendars are asked for, and how soon again when one was not reached.
+const OFTEN: Duration = Duration::from_secs(30 * 60);
+const SOON: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Timer {
@@ -68,10 +71,10 @@ pub struct Extras {
     pub code: Option<Code>,
     /// Events that were spoken of already.
     reminded: Vec<(String, i64)>,
-    /// When each was last asked for.
-    weather_at: Option<Instant>,
-    limits_at: Option<Instant>,
-    others_at: Option<Instant>,
+    /// When each is asked for again (None: now).
+    weather_due: Option<Instant>,
+    limits_due: Option<Instant>,
+    others_due: Option<Instant>,
 }
 
 fn unix_ms() -> i64 {
@@ -167,9 +170,17 @@ impl Extras {
         v
     }
 
-    /// The next thing with a time, within a week; one that has just begun still counts.
+    /// The next thing with a time, within a week; one that has just begun still counts. Asked every second: nothing is copied
+    /// but the one it finds.
     pub fn next(&self, now: i64) -> Option<Event> {
-        self.events(now - 5, now + 7 * DAY).into_iter().find(|e| !e.all_day && e.start >= now - 5)
+        let soon = |e: &Event| !e.all_day && e.start >= now - 5 && e.start < now + 7 * DAY;
+        let own = self.plans.next(now - 5).filter(soon);
+        let other = self.others.iter().filter(|e| soon(e)).min_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
+        match (own, other) {
+            (Some(a), Some(b)) if (b.start, &b.title) < (a.start, &a.title) => Some(b.clone()),
+            (Some(a), _) => Some(a),
+            (None, b) => b.cloned(),
+        }
     }
 
     pub fn tell(&self, id: &str, h24: bool) -> Tell {
@@ -250,8 +261,21 @@ fn wanted(a: &App, c: &config::Config, id: &str) -> bool {
     c.zone_of(id).is_some() || a.quick.pres.open && (c.controls.iter().any(|e| config::entry_id(e) == id) || a.quick.shows_page(id))
 }
 
-fn redraw(a: &App) {
-    super::quick::redraw(a);
+const LOADS: [&str; 4] = ["cpu", "memory", "disk", "network"];
+
+/// Draws what shows one of these again, and nothing else: the bar, the dock, and the control centre while it is open.
+pub fn redraw(a: &App, ids: &[&str]) {
+    let c = config::get();
+    let on = |dock: bool| ids.iter().any(|i| c.zone_of(i).is_some_and(|z| (z > 2) == dock));
+    if on(false) {
+        gdi::invalidate(a.topbar.hwnd);
+    }
+    if on(true) {
+        gdi::invalidate(a.taskbar.hwnd);
+    }
+    if a.quick.pres.open {
+        gdi::invalidate(a.quick.hwnd);
+    }
 }
 
 /// Hull starts: what was kept is read.
@@ -266,7 +290,7 @@ pub fn start(real: bool) {
             with_app(|a| {
                 a.extras.plans = p;
                 a.extras.timer = t;
-                redraw(a);
+                redraw(a, &["timer", "event", "todo"]);
             });
             island::refit();
         });
@@ -283,7 +307,8 @@ pub fn look_in_use() {
                 let new = a.extras.in_use != u;
                 a.extras.in_use = u;
                 if new {
-                    redraw(a);
+                    // The bar's microphone and camera marks, too.
+                    super::quick::redraw(a);
                 }
                 new
             });
@@ -300,7 +325,7 @@ pub fn tick() {
     let quiet = super::idle::screen_off() || super::film::on() || super::shots::active();
     let Some((load, weather, limits, mut others)) = with_app(|a| {
         (
-            ["cpu", "memory", "disk", "network"].iter().any(|i| wanted(a, &c, i)),
+            LOADS.iter().any(|i| wanted(a, &c, i)),
             wanted(a, &c, "weather") && !c.weather_at.is_empty(),
             wanted(a, &c, "limits"),
             !c.calendars.is_empty() && (wanted(a, &c, "event") || a.calendar.open || c.remind > 0),
@@ -312,21 +337,17 @@ pub fn tick() {
     if load && !quiet {
         follow_load();
     }
-    let due = |at: Option<Instant>, every: u64| at.is_none_or(|t| t.elapsed().as_secs() >= every);
-    let (w, l, o) = with_app(|a| {
-        let x = &mut a.extras;
-        let go = (weather && !quiet && due(x.weather_at, 30 * 60), limits && !quiet && due(x.limits_at, 60), others && due(x.others_at, 15 * 60));
-        let now = Some(Instant::now());
-        if go.0 {
-            x.weather_at = now;
-        }
-        if go.1 {
-            x.limits_at = now;
-        }
-        if go.2 {
-            x.others_at = now;
+    let now = Instant::now();
+    let due = |on: bool, at: &mut Option<Instant>, every: Duration| {
+        let go = on && at.is_none_or(|t| now >= t);
+        if go {
+            *at = Some(now + every);
         }
         go
+    };
+    let (w, l, o) = with_app(|a| {
+        let x = &mut a.extras;
+        (due(weather && !quiet, &mut x.weather_due, OFTEN), due(limits && !quiet, &mut x.limits_due, Duration::from_secs(60)), due(others, &mut x.others_due, OFTEN))
     })
     .unwrap_or_default();
     if w {
@@ -339,7 +360,7 @@ pub fn tick() {
                 with_app(|a| {
                     if a.extras.limits != v {
                         a.extras.limits = v;
-                        redraw(a);
+                        redraw(a, &["limits"]);
                     }
                 });
             });
@@ -370,30 +391,46 @@ fn follow_load() {
     }
     spawn("hull-load", || {
         let mut m = Meter::default();
-        m.read();
+        m.read(true, true);
         std::thread::sleep(Duration::from_millis(400));
+        // What of it shows: the rest is not read. The processor and the memory cost nothing.
+        let (mut net, mut disks) = (true, true);
         loop {
-            let l = m.read();
+            let l = m.read(net, disks);
             let (tx, rx) = std::sync::mpsc::channel();
             ui_call(move || {
                 let c = config::get();
                 let on = with_app(|a| {
-                    on_load(&mut a.extras, l);
-                    redraw(a);
-                    ["cpu", "memory", "disk", "network"].iter().any(|i| wanted(a, &c, i))
+                    on_load(a, &c, l);
+                    LOADS.map(|i| wanted(a, &c, i))
                 });
-                let _ = tx.send(on.unwrap_or(true) && !super::idle::screen_off());
+                let _ = tx.send(on.unwrap_or([true; 4]).map(|w| w && !super::idle::screen_off()));
             });
-            if !rx.recv_timeout(Duration::from_secs(20)).unwrap_or(false) {
+            let Ok(on) = rx.recv_timeout(Duration::from_secs(20)) else { break };
+            if !on.contains(&true) {
                 break;
             }
+            (disks, net) = (on[2], on[3]);
             std::thread::sleep(EVERY);
         }
         RUNS.store(false, Ordering::SeqCst);
     });
 }
 
-fn on_load(x: &mut Extras, l: Load) {
+/// Whether an item on the bar or the dock looks different now: a graph moves with each reading, a number seldom. Pure.
+fn differs(size: config::Size, was: &Tell, is: &Tell) -> bool {
+    size == config::Size::Large && was.graph != is.graph || (&was.value, &was.full, was.warn) != (&is.value, &is.full, is.warn)
+}
+
+fn on_load(a: &mut App, c: &config::Config, l: Load) {
+    let placed: Vec<&str> = LOADS.into_iter().filter(|i| c.zone_of(i).is_some()).collect();
+    let before: Vec<Tell> = placed.iter().map(|i| a.extras.tell(i, true)).collect();
+    keep_load(&mut a.extras, l);
+    let new: Vec<&str> = placed.iter().zip(&before).filter(|(i, was)| differs(c.item_size(i), was, &a.extras.tell(i, true))).map(|(i, _)| *i).collect();
+    redraw(a, &new);
+}
+
+fn keep_load(x: &mut Extras, l: Load) {
     let speed = (l.down + l.up) as f32;
     for (g, v) in x.graphs.iter_mut().zip([l.cpu, l.memory, speed]) {
         g.push(v);
@@ -413,21 +450,26 @@ fn ask_weather() {
     let c = config::get();
     let at = c.weather_at.split_once(',').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)));
     let Some(at) = at else { return };
-    let f = c.fahrenheit;
+    let (f, place) = (c.fahrenheit, c.weather_at.clone());
     spawn("hull-weather", move || {
         let r = weather::now(&Place { at, ..Default::default() }, f);
         ui_call(move || {
+            // Another place was chosen meanwhile: it has been asked for already.
+            let is = config::get();
+            if (&is.weather_at, is.fahrenheit) != (&place, f) {
+                return;
+            }
             with_app(|a| {
                 match r {
                     Ok(w) => (a.extras.weather, a.extras.weather_trouble) = (Some(w), None),
                     Err(e) => {
                         crate::log!("weather: {e}");
                         a.extras.weather_trouble = Some("Not reached".into());
-                        // Again in five minutes; the last answer still shows.
-                        a.extras.weather_at = Instant::now().checked_sub(Duration::from_secs(25 * 60));
+                        // The last answer still shows.
+                        a.extras.weather_due = Some(Instant::now() + SOON);
                     }
                 }
-                redraw(a);
+                redraw(a, &["weather"]);
             });
         });
     });
@@ -438,7 +480,7 @@ pub fn set_place(name: &str) {
     let name = name.trim().to_string();
     if name.is_empty() {
         super::settings::apply(|c| (c.weather_place, c.weather_at) = Default::default());
-        with_app(|a| (a.extras.weather, a.extras.weather_trouble) = (None, None));
+        weather_again();
         return;
     }
     spawn("hull-place", move || {
@@ -459,43 +501,60 @@ pub fn set_place(name: &str) {
 
 /// Another place, or other degrees.
 pub fn weather_again() {
-    with_app(|a| (a.extras.weather, a.extras.weather_at, a.extras.weather_trouble) = (None, None, None));
+    with_app(|a| {
+        (a.extras.weather, a.extras.weather_due, a.extras.weather_trouble) = (None, None, None);
+        redraw(a, &["weather"]);
+    });
 }
 
 fn ask_calendars(places: Vec<String>) {
     let now = now();
     spawn("hull-calendars", move || {
         let (from, to) = (now - 45 * DAY, now + 400 * DAY);
-        let (mut all, mut trouble) = (Vec::new(), None);
-        for (i, p) in places.iter().enumerate() {
-            match plans::calendar(p, from, to) {
-                Ok(v) => all.extend(v.into_iter().map(|e| Event { from: i + 1, ..e })),
-                Err(e) => {
-                    crate::log!("calendar {}: {e}", i + 1);
-                    trouble = Some(format!("Calendar {}: {e}", i + 1));
-                }
-            }
-        }
+        let read: Vec<_> = places.iter().map(|p| plans::calendar(p, from, to)).collect();
         ui_call(move || {
+            // The list changed meanwhile: these numbers would stand for other calendars.
+            if config::get().calendars != places {
+                return;
+            }
             with_app(|a| {
-                // One that cannot be reached now keeps what it had.
-                if trouble.is_none() || !all.is_empty() || a.extras.others.is_empty() {
-                    a.extras.others = all;
+                let x = &mut a.extras;
+                x.calendar_trouble = take_calendars(&mut x.others, read);
+                if let Some(t) = &x.calendar_trouble {
+                    crate::log!("{t}");
+                    x.others_due = Some(Instant::now() + SOON);
                 }
-                a.extras.calendar_trouble = trouble;
-                redraw(a);
+                redraw(a, &["event"]);
                 gdi::invalidate(a.calendar.hwnd);
             });
+            island::refit();
         });
     });
+}
+
+/// What each calendar was read as, in their order, takes the place of what was known of it. One that cannot be reached now keeps
+/// what it had. Returns what went wrong. Pure.
+fn take_calendars(all: &mut Vec<Event>, read: Vec<Result<Vec<Event>, String>>) -> Option<String> {
+    let mut trouble = None;
+    for (i, r) in read.into_iter().enumerate() {
+        match r {
+            Ok(v) => {
+                all.retain(|e| e.from != i + 1);
+                all.extend(v.into_iter().map(|e| Event { from: i + 1, ..e }));
+            }
+            Err(e) => trouble = Some(format!("Calendar {}: {e}", i + 1)),
+        }
+    }
+    trouble
 }
 
 /// The settings' list of calendars changed.
 pub fn calendars_again() {
     with_app(|a| {
         a.extras.others.clear();
-        (a.extras.others_at, a.extras.calendar_trouble) = (None, None);
-        redraw(a);
+        (a.extras.others_due, a.extras.calendar_trouble) = (None, None);
+        redraw(a, &["event"]);
+        gdi::invalidate(a.calendar.hwnd);
     });
 }
 
@@ -516,6 +575,11 @@ fn remind(c: &config::Config) {
         return;
     }
     let now = now();
+    // Times have no seconds: once a minute is enough.
+    static LOOKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    if LOOKED.swap(now, Ordering::Relaxed) == now {
+        return;
+    }
     let due = with_app(|a| {
         let x = &mut a.extras;
         x.reminded.retain(|r| r.1 > now - DAY);
@@ -538,21 +602,48 @@ fn timer_file() -> std::path::PathBuf {
     plans::path().with_file_name("timer.txt")
 }
 
+/// Files written on threads of their own, in the order things changed: whichever thread is first, the newest stays.
+struct Turns {
+    next: std::sync::atomic::AtomicU64,
+    last: std::sync::Mutex<u64>,
+}
+
+impl Turns {
+    const fn new() -> Turns {
+        Turns { next: std::sync::atomic::AtomicU64::new(1), last: std::sync::Mutex::new(0) }
+    }
+    fn take(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::SeqCst)
+    }
+    /// Does it, unless a newer one has been done.
+    fn run(&self, turn: u64, f: impl FnOnce()) {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if turn > *last {
+            *last = turn;
+            f();
+        }
+    }
+}
+
 fn save_timer(t: &Option<Timer>) {
+    static TURNS: Turns = Turns::new();
+    let turn = TURNS.take();
     let text = t.as_ref().map(|t| format!("{}\n{}\n{}\n{}", t.ends, t.total, t.held.map(|h| h.to_string()).unwrap_or_default(), t.name.replace('\n', " ")));
     spawn("hull-timer-save", move || {
-        let f = timer_file();
-        match text {
-            Some(t) => {
-                if let Some(d) = f.parent() {
-                    let _ = std::fs::create_dir_all(d);
+        TURNS.run(turn, || {
+            let f = timer_file();
+            match text {
+                Some(t) => {
+                    if let Some(d) = f.parent() {
+                        let _ = std::fs::create_dir_all(d);
+                    }
+                    let _ = std::fs::write(&f, t);
                 }
-                let _ = std::fs::write(&f, t);
+                None => {
+                    let _ = std::fs::remove_file(&f);
+                }
             }
-            None => {
-                let _ = std::fs::remove_file(&f);
-            }
-        }
+        });
     });
 }
 
@@ -573,7 +664,7 @@ fn read_timer(text: &str, now: i64) -> Option<Timer> {
 fn change_timer(f: impl FnOnce(&mut Option<Timer>)) {
     let t = with_app(|a| {
         f(&mut a.extras.timer);
-        redraw(a);
+        redraw(a, &["timer"]);
         a.extras.timer.clone()
     });
     if let Some(t) = t {
@@ -622,8 +713,8 @@ fn tick_timer() {
     let Some((on, over)) = with_app(|a| match &a.extras.timer {
         Some(t) => {
             if t.running() {
-                redraw(a);
-                gdi::invalidate(a.island.hwnd);
+                // The island sees by itself that its line changed.
+                redraw(a, &["timer"]);
             }
             (true, (t.running() && t.left() == 0).then(|| t.clone()))
         }
@@ -638,7 +729,8 @@ fn tick_timer() {
         timer_stop();
         let of = when::length_said(t.total);
         // Asked for by the user: it is said in Do not disturb, too.
-        tell_user("timer", "Timer", if t.name.is_empty() { "Time is up".into() } else { t.name }, format!("{of} are over"));
+        let (title, body) = if t.name.is_empty() { ("Time is up".into(), format!("Your timer of {of} has ended")) } else { (t.name, format!("Time is up after {of}")) };
+        tell_user("timer", "Timer", title, body);
         chime();
     }
 }
@@ -648,23 +740,19 @@ fn tick_timer() {
 fn change_plans(f: impl FnOnce(&mut Plans)) {
     let p = with_app(|a| {
         f(&mut a.extras.plans);
-        redraw(a);
+        redraw(a, &["event", "todo"]);
         gdi::invalidate(a.calendar.hwnd);
         a.extras.plans.clone()
     });
     let Some(p) = p.filter(|_| !super::shots::active()) else { return };
-    // In the order they were made, whichever thread is first.
-    static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let n = NEXT.fetch_add(1, Ordering::SeqCst);
+    static TURNS: Turns = Turns::new();
+    let turn = TURNS.take();
     spawn("hull-plans-save", move || {
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if n > *last {
-            *last = n;
+        TURNS.run(turn, || {
             if let Err(e) = plans::save(&plans::path(), &p) {
                 ui_call(move || island::hint(icon::WARN, format!("Not saved: {e}")));
             }
-        }
+        });
     });
 }
 
@@ -731,7 +819,7 @@ pub fn on_note(title: &str, body: &str, app: &str) -> bool {
 /// The code goes on the clipboard, and out of the island.
 pub fn code_take() {
     let Some((c, h)) = with_app(|a| a.extras.code.take().map(|c| (c, a.clip.hwnd))).flatten() else { return };
-    if crate::sys::clip::write(h, &c.code) {
+    if crate::sys::clip::write_secret(h, &c.code) {
         island::hint(icon::CLIPBOARD, format!("{} copied", c.code));
     }
     island::refit();
@@ -773,7 +861,7 @@ pub fn shot() {
         x.limits = vec![Account { name: "Claude".into(), windows: vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)] }, Account { name: "Codex".into(), windows: vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)] }];
         x.in_use = InUse { mic: vec!["Video call".into()], camera: vec!["Video call".into()] };
         x.timer = Some(Timer { ends: 0, total: 1500, held: Some(1123), name: "Tea".into() });
-        redraw(a);
+        super::quick::redraw(a);
     });
 }
 
@@ -801,6 +889,35 @@ mod tests {
         }
         assert!(x.tell("event", true).nothing && x.tell("in-use", true).nothing);
         assert!(!x.tell("weather", true).nothing, "it says what is missing");
+    }
+
+    #[test]
+    fn a_calendar_out_of_reach_keeps_its_events() {
+        let e = |t: &str, from| Event { title: t.into(), start: 0, end: 1, all_day: false, from };
+        let mut all = vec![e("old", 1), e("kept", 2)];
+        let said = take_calendars(&mut all, vec![Ok(vec![e("new", 0)]), Err("not reached".into())]);
+        assert_eq!(all, [e("kept", 2), e("new", 1)]);
+        assert_eq!(said.as_deref(), Some("Calendar 2: not reached"));
+        assert_eq!(take_calendars(&mut all, vec![Ok(vec![]), Ok(vec![])]), None);
+        assert!(all.is_empty());
+    }
+
+    #[test]
+    fn a_reading_is_drawn_when_it_says_something_else() {
+        use config::Size;
+        let t = |v: &str, g: f32| Tell { graph: vec![g], ..say(icon::CPU, v) };
+        assert!(!differs(Size::Medium, &t("4%", 0.040), &t("4%", 0.041)));
+        assert!(differs(Size::Medium, &t("4%", 0.04), &t("5%", 0.05)));
+        assert!(differs(Size::Large, &t("4%", 0.040), &t("4%", 0.041)), "its graph moves");
+    }
+
+    #[test]
+    fn the_newest_stays() {
+        let (t, mut did) = (Turns::new(), Vec::new());
+        let (a, b) = (t.take(), t.take());
+        t.run(b, || did.push("b"));
+        t.run(a, || did.push("a"));
+        assert_eq!(did, ["b"]);
     }
 
     #[test]

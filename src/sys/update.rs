@@ -1,6 +1,6 @@
 //! Updating Hull from its GitHub releases: which version is the latest, its installer downloaded and checked, and run.
 //!
-//! Asked only when the user wants it (Settings > System). The requests say nothing but "Hull". The
+//! Asked only when the user wants it (Settings > Updates and about). The requests say nothing but "Hull". The
 //! installer does what `scripts/install.ps1` has it do: it stops Hull, replaces it and starts it again.
 //!
 //! The checksum comes from the same release as the installer, so it proves the download is whole, not who made it; that it

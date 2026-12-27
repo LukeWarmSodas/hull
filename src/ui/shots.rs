@@ -393,7 +393,8 @@ fn steps() -> Vec<Step> {
             super::island::hold();
         }),
     ]);
-    v.extend(settings_steps());
+    v.extend(settings_pages());
+    v.extend(settings_used());
     v.extend(layout_steps());
     v.extend(control_steps());
     v.extend(search_steps());
@@ -445,7 +446,7 @@ fn steps() -> Vec<Step> {
 }
 
 /// Every Settings page, scrolled through.
-fn settings_steps() -> Vec<Step> {
+fn settings_pages() -> Vec<Step> {
     let mut v = vec![step_(&[], || {
         super::island::on_timer();
         look(|c| {
@@ -455,13 +456,24 @@ fn settings_steps() -> Vec<Step> {
         })();
         super::settings::open();
     })];
-    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("control", 1), ("extras", 2), ("notifications", 1), ("shortcuts", 2), ("system", 2)] {
+    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("about", 1)] {
         for k in 0..downs {
             v.push(step_(&[], move || super::settings::shot(id, k as f32 * 560.0)));
             v.push(step_(&[(Win::Settings, &format!("settings-{id}-{}", k + 1))], || {}));
         }
     }
-    // As it is when used.
+    v.push(step_(&[], || {
+        super::settings::close();
+        look(|_| {})();
+    }));
+    v
+}
+
+/// Settings as it is when used.
+fn settings_used() -> Vec<Step> {
+    let mut v = vec![step_(&[], super::settings::open)];
+    v.push(step_(&[], || super::settings::shot("more:", 0.0)));
+    v.push(step_(&[(Win::Settings, "settings-use-more")], || {}));
     for (name, page, what, at) in [
         ("item", "dock", "item:bell", 0.0),
         ("item-size", "dock", "item:cpu", 0.0),
@@ -909,7 +921,7 @@ fn clipboard_steps() -> Vec<Step> {
         super::launcher::close();
         super::settings::open();
     }));
-    v.push(step_(&[], || super::settings::shot("system", 500.0)));
+    v.push(step_(&[], || super::settings::shot("tools", 0.0)));
     v.push(step_(&[(Win::Settings, "clipboard-settings")], || {}));
     v
 }
@@ -1063,7 +1075,9 @@ pub fn step() {
                 "clipboard" => clipboard_steps(),
                 "shelf" => shelf_steps(),
                 "picker" => picker_steps(),
-                "settings" => settings_steps(),
+                "settings" => settings_pages().into_iter().chain(settings_used()).collect(),
+                "settings-pages" => settings_pages(),
+                "settings-use" => settings_used(),
                 "themes" => theme_steps(),
                 // Nothing but the dock and the bar, as the settings have them, for measuring.
                 "rest" => (0..12).map(|_| step_(&[], || {})).collect(),

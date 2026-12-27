@@ -215,6 +215,17 @@ pub fn write(owner: HWND, text: &str) -> bool {
     write_rich(owner, text, None, None)
 }
 
+/// Puts a text there that no history is to keep, Windows' own and its copy on other PCs among them: a sign-in code.
+pub fn write_secret(owner: HWND, text: &str) -> bool {
+    let wide: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
+    fill(owner, || {
+        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+            set(unsafe { RegisterClipboardFormatW(name) }, &[0; 4]);
+        }
+        set(CF_UNICODETEXT, &wide)
+    })
+}
+
 /// Puts text on the clipboard, with its formatting for the programs that take it.
 pub fn write_rich(owner: HWND, text: &str, html: Option<&[u8]>, rtf: Option<&[u8]>) -> bool {
     let wide: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();

@@ -951,6 +951,7 @@ fn tell_work_area_changed() {
 
 /// Every dock and bar put in its place again (an edge, a size or what they reserve changed).
 fn place_bars() {
+    with_app(|a| (a.taskbar.away, a.topbar.away) = (None, None));
     let (shell, top, dock) = with_app(|a| (a.mode == Mode::Shell, a.topbar.hwnd, a.taskbar.hwnd)).unwrap_or_default();
     // The one along the top or bottom first: one at the side goes beside it.
     let c = config::get();
@@ -1033,6 +1034,7 @@ pub fn apply_layout_change() {
 /// Every always-there window draws again (a setting changed, the screen came back on).
 pub fn redraw_all() {
     with_app(|a| {
+        (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
         for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd] {
             gdi::invalidate(h);
         }

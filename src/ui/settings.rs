@@ -36,7 +36,7 @@ pub use tryout::try_out;
 
 /// The space around the window for its shadow.
 const M: f32 = 28.0;
-const SIDE: f32 = 196.0;
+const SIDE: f32 = 206.0;
 const HEAD: f32 = 60.0;
 const SMALLEST: (f32, f32) = (700.0, 420.0);
 /// The wheel has rested.
@@ -407,6 +407,10 @@ pub fn shot(what: &str, at: f32) {
         }
         Some(("focus", _)) => {
             with(|s| s.focus = Some(Ctl::Toggle("dock_auto_hide")));
+        }
+        Some(("more", _)) => {
+            go(P_LAYOUT, None);
+            with(|s| s.more = true);
         }
         Some(("info", _)) => {
             with(|s| s.hover = Some(Ctl::Info(What::Setting("dock_auto_hide"))));
@@ -1100,7 +1104,7 @@ fn key(vk: u32) -> bool {
     let (stops, now) = with(|s| (s.stops.clone(), s.focus)).unwrap_or_default();
     let i = now.and_then(|f| stops.iter().position(|s| s.1 == f));
     match vk {
-        // Ctrl+F, Ctrl+Z, Ctrl+Tab (the next page), Ctrl+1 to 6.
+        // Ctrl+F, Ctrl+Z, Ctrl+Tab (the next page), Ctrl+1 to 9.
         0x46 if ctrl => act(Ctl::Search),
         0x5A if ctrl => undo(),
         0x09 if ctrl => {
@@ -1108,7 +1112,7 @@ fn key(vk: u32) -> bool {
             let n = PAGES.len();
             go(if shift { (p + n - 1) % n } else { (p + 1) % n }, None);
         }
-        0x31..=0x36 if ctrl => go((vk - 0x31) as usize, None),
+        0x31..=0x39 if ctrl => go((vk - 0x31) as usize, None),
         0x1B => {
             if with(|s| s.drag.take().is_some()).unwrap_or(false) {
                 return true;

@@ -1,7 +1,7 @@
 //! How busy the PC is: processor, memory, disks and network. Each reading is compared with the one before, so whoever wants
 //! them keeps a `Meter`. A reading takes a millisecond or two; it is made only while something shows it.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
@@ -44,7 +44,11 @@ pub struct Meter {
     /// Idle and all processor time so far.
     cpu: Option<(u64, u64)>,
     net: Option<(u64, u64, Instant)>,
+    disks: Option<(Vec<Disk>, Instant)>,
 }
+
+/// How long the disks are taken to be as full as they were: they change slowly, and asking can wake one that sleeps.
+const DISKS_FOR: Duration = Duration::from_secs(30);
 
 fn ticks(f: FILETIME) -> u64 {
     (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64
@@ -100,8 +104,13 @@ pub fn disks() -> Vec<Disk> {
 }
 
 impl Meter {
-    pub fn read(&mut self) -> Load {
-        let mut l = Load { disks: disks(), ..Default::default() };
+    /// `net` and `disks`: whether they are wanted. They are what takes time.
+    pub fn read(&mut self, net: bool, disks: bool) -> Load {
+        let mut l = Load::default();
+        if disks && self.disks.as_ref().is_none_or(|d| d.1.elapsed() >= DISKS_FOR) {
+            self.disks = Some((self::disks(), Instant::now()));
+        }
+        l.disks = self.disks.as_ref().map(|d| d.0.clone()).unwrap_or_default();
         if let Some(now) = cpu_times() {
             l.cpu = self.cpu.map(|b| busy(b, now)).unwrap_or(0.0);
             self.cpu = Some(now);
@@ -112,7 +121,10 @@ impl Meter {
             l.memory_used = m.ullTotalPhys.saturating_sub(m.ullAvailPhys);
             l.memory = l.memory_used as f32 / m.ullTotalPhys.max(1) as f32;
         }
-        if let Some((down, up)) = traffic() {
+        if !net {
+            // Not compared with a reading of long ago, once it is wanted again.
+            self.net = None;
+        } else if let Some((down, up)) = traffic() {
             let now = Instant::now();
             if let Some((d, u, at)) = self.net {
                 let s = now.duration_since(at).as_secs_f64().max(0.001);
@@ -167,8 +179,9 @@ mod tests {
     #[test]
     fn a_reading_makes_sense() {
         let mut m = Meter::default();
-        m.read();
-        let l = m.read();
+        m.read(true, true);
+        let l = m.read(true, true);
+        assert!(!l.disks.is_empty());
         assert!((0.0..=1.0).contains(&l.cpu) && l.memory > 0.0 && l.memory <= 1.0);
         assert!(l.memory_used <= l.memory_total);
     }

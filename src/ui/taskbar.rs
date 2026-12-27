@@ -219,6 +219,8 @@ pub struct Taskbar {
     pub tasks: Vec<Task>,
     /// One per screen with a dock; the main one first.
     pub views: Vec<DockView>,
+    /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
+    pub away: Option<usize>,
     /// Small icons (Alt+Tab fallback) and large pictures (the tiles), per window.
     pub icons: HashMap<isize, Option<Picture>>,
     pub pics: HashMap<isize, Option<Picture>>,
@@ -275,6 +277,7 @@ impl Taskbar {
             shell,
             tasks: Vec::new(),
             views: vec![DockView::new(hwnd, gdi::screen())],
+            away: None,
             icons: HashMap::new(),
             pics: HashMap::new(),
             shellhook_msg,
@@ -722,6 +725,12 @@ fn click_task(h: HWND) {
 
 /// Draws every screen's dock (a redraw of any of them draws them all).
 fn render(a: &mut App) {
+    // Slid away, nobody sees it change: it is drawn as it comes out.
+    let away = a.dock_reveal.away(a.taskbar.views.len());
+    if away.is_some() && away == a.taskbar.away {
+        return;
+    }
+    a.taskbar.away = away;
     for i in 0..a.taskbar.views.len() {
         render_view(a, i);
     }
@@ -1617,11 +1626,6 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
     }
 }
 
-fn follows_media() -> bool {
-    let c = super::config::get();
-    c.zone_of("media").is_some() || c.island_shows("media")
-}
-
 fn on_tick() {
     super::idle::tick();
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1634,9 +1638,9 @@ fn on_tick() {
         super::watch_config();
     }
     super::beside_work_area();
-    // The top bar's "now playing" item follows what plays (the control centre asks by itself while open).
-    if N.load(std::sync::atomic::Ordering::Relaxed) % 2 == 0 && follows_media() && !with_app(|a| a.quick.pres.open).unwrap_or(false) {
-        super::quick::refresh_media();
+    // The control centre asks by itself while open, for how far it has got.
+    if !with_app(|a| a.quick.pres.open).unwrap_or(false) {
+        super::quick::follow_media(N.load(std::sync::atomic::Ordering::Relaxed));
     }
     // Pictures that were not ready when a window appeared are asked for again.
     if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 5 == 4 {
@@ -1656,8 +1660,6 @@ fn on_tick() {
     if N.load(std::sync::atomic::Ordering::Relaxed) % 3 == 0 {
         refresh_tasks();
     }
-    let (n, hwnd) = with_app(|a| (a.taskbar.tasks.len(), a.taskbar.hwnd)).unwrap_or_default();
-    let _ = (n, hwnd);
     // Re-read the slower status every 30 seconds.
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1814,6 +1816,7 @@ fn along(x: i32, y: i32) -> i32 {
 
 /// The pointer on any screen's dock.
 fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
+    super::autohide::stirred();
     let (x, y) = util::lparam_point(lparam);
     match msg {
         WM_LBUTTONDOWN => {
@@ -2239,6 +2242,7 @@ pub fn tile_of(exe: &str) -> Option<(i32, i32)> {
 
 /// Draws it now, for what needs to know where things are on it (and `selftest speed`).
 pub fn draw_now() {
+    with_app(|a| a.taskbar.away = None);
     with_app(render);
 }
 

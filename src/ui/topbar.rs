@@ -178,6 +178,8 @@ pub struct Topbar {
     pub hwnd: HWND,
     /// One per screen with a bar; the main one first.
     pub views: Vec<BarView>,
+    /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
+    pub away: Option<usize>,
     pub desks: (usize, usize),
     desk_x: Tween,
     /// The tray arrow: 0 pointing down (closed), 1 up (open).
@@ -235,6 +237,7 @@ impl Topbar {
         Topbar {
             hwnd,
             views: vec![BarView::new(hwnd, gdi::screen())],
+            away: None,
             desks: (1, 0),
             desk_x: Tween::new(0.0),
             arrow: Tween::new(0.0),
@@ -1174,6 +1177,12 @@ pub fn drop_parts(len: f32, island: Option<f32>) -> [(f32, f32); 3] {
 
 /// Draws every screen's bar (a redraw of any of them draws them all).
 fn render(a: &mut App) {
+    // Slid away, nobody sees it change: it is drawn as it comes out.
+    let away = a.bar_reveal.away(a.topbar.views.len()).filter(|_| !a.topbar.flyout.pres.open && a.topbar.flyout.pres.gone());
+    if away.is_some() && away == a.topbar.away {
+        return;
+    }
+    a.topbar.away = away;
     for i in 0..a.topbar.views.len() {
         render_view(a, i);
     }
@@ -2209,6 +2218,11 @@ pub fn slide_press(id: &'static str, r: R, x: f32) {
 /// The pointer moved: the slider that is held follows. Returns whether there is one.
 pub fn slide_move(x: f32) -> bool {
     let Some((id, r)) = HELD.with(|h| h.get()) else { return false };
+    // Let go where nobody told of it (another window took the pointer).
+    if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(1) } >= 0 {
+        HELD.with(|h| h.set(None));
+        return false;
+    }
     // The line is a little shorter than what can be pressed.
     let v = ((x - r.x - 6.0) / (r.w - 12.0).max(1.0)).clamp(0.0, 1.0);
     super::quick::set_level(if id == "volume" { super::quick::Act::Volume } else { super::quick::Act::Bright }, v);
@@ -2221,6 +2235,7 @@ pub fn slide_end() -> bool {
 
 /// The pointer on any screen's bar.
 fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
+    super::autohide::stirred();
     let (x, y) = util::lparam_point(lparam);
     match msg {
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {

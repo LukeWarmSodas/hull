@@ -30,6 +30,8 @@ pub fn now() -> i64 {
 #[derive(Default)]
 pub struct Zones {
     windows: HashMap<String, Option<DYNAMIC_TIME_ZONE_INFORMATION>>,
+    /// Those of the world's list, each as a calendar that is in it: making one takes longer than all that is asked of it.
+    world: HashMap<String, Option<Calendar>>,
 }
 
 fn by_windows_name(name: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
@@ -46,12 +48,17 @@ fn by_windows_name(name: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
     }
 }
 
-/// A time in a zone the world's list names, as UTC.
-fn by_world_name(t: i64, name: &str) -> Option<i64> {
+/// A calendar in a zone the world's list names.
+fn by_world_name(name: &str) -> Option<Calendar> {
     let c = Calendar::new().ok()?;
     c.ChangeCalendarSystem(&HSTRING::from("GregorianCalendar")).ok()?;
     c.ChangeClock(&HSTRING::from("24HourClock")).ok()?;
     c.ChangeTimeZone(&HSTRING::from(name)).ok()?;
+    Some(c)
+}
+
+/// A time in the calendar's zone, as UTC.
+fn in_world(c: &Calendar, t: i64) -> Option<i64> {
     let (y, m, d) = civil(t.div_euclid(DAY));
     let r = t.rem_euclid(DAY);
     // The day last: a day the month before it does not have would be refused.
@@ -90,6 +97,7 @@ impl Zones {
                 Err(_) => t,
             };
         }
-        by_world_name(t, name).map(|u| self.here(u)).unwrap_or(t)
+        let c = self.world.entry(name.to_string()).or_insert_with(|| by_world_name(name)).clone();
+        c.and_then(|c| in_world(&c, t)).map(|u| self.here(u)).unwrap_or(t)
     }
 }

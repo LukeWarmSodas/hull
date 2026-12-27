@@ -41,6 +41,11 @@ impl Reveal {
         self.enabled && !self.t.done()
     }
 
+    /// Slid away and still: `n` as it is. Pictures of Hull are taken of what is hidden, too.
+    pub fn away(&self, n: usize) -> Option<usize> {
+        (self.enabled && self.t.target() < 0.5 && self.t.done() && !super::shots::active() && !super::film::on()).then_some(n)
+    }
+
     /// `instant`: at once, with no slide and no wait.
     fn want(&mut self, show: bool, linger_ms: u32, instant: bool) -> bool {
         if show {
@@ -70,6 +75,10 @@ thread_local! {
     /// The edge strips, made as needed and kept: one for each auto-hidden dock and bar, on its screen's edge.
     static EDGES: std::cell::RefCell<Vec<HWND>> = const { std::cell::RefCell::new(Vec::new()) };
     static POLLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the pointer was last, and for how many looks in a row.
+    static STILL: std::cell::Cell<((i32, i32), u32)> = const { std::cell::Cell::new(((0, 0), 0)) };
+    /// It is looked at seldom now: it rests on a bar that is out.
+    static SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The screen a full-screen app covers: no strips there.
     static FULL: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
 }
@@ -161,6 +170,20 @@ fn pace() -> u32 {
     if (c.dock_auto_hide && c.dock_instant) || (c.bar_auto_hide && c.bar_instant) { 15 } else { 40 }
 }
 
+/// Looks in a row that find the pointer where it was before it is looked at less often, and how often then (ms).
+const RESTS: u32 = 25;
+const SLOWLY: u32 = 400;
+
+/// The pointer moved over the dock or the bar: it may be about to leave, so it is looked at as often as before.
+pub fn stirred() {
+    if SLOW.with(|s| s.replace(false)) {
+        STILL.with(|s| s.set((s.get().0, 0)));
+        with_app(|a| unsafe {
+            let _ = SetTimer(Some(a.taskbar.hwnd), TIMER_AUTOHIDE, pace(), None);
+        });
+    }
+}
+
 /// Starts the polling (the pointer reached an edge, or a key opened something a hidden bar belongs to).
 pub fn wake() {
     if POLLING.with(|p| p.replace(true)) {
@@ -170,6 +193,8 @@ pub fn wake() {
         let on = a.dock_reveal.enabled || a.bar_reveal.enabled;
         on && unsafe { SetTimer(Some(a.taskbar.hwnd), TIMER_AUTOHIDE, pace(), None) } != 0
     });
+    SLOW.with(|s| s.set(false));
+    STILL.with(|s| s.set(((0, 0), 0)));
     // Not started (nothing hides, or Hull was in the middle of something): the next touch of the edge tries again.
     if on != Some(true) {
         POLLING.with(|p| p.set(false));
@@ -201,6 +226,7 @@ pub fn configure(a: &mut App) {
     }
     place_edges();
     POLLING.with(|p| p.set(false));
+    SLOW.with(|s| s.set(false));
     unsafe {
         if dock || bar {
             POLLING.with(|p| p.set(true));
@@ -272,6 +298,21 @@ pub fn poll() {
         let still = |r: &Reveal| !r.enabled || (r.t.target() < 0.5 && r.t.done());
         if still(&a.dock_reveal) && still(&a.bar_reveal) && !held {
             sleep_(a);
+            return;
+        }
+        // Out, and going nowhere as long as the pointer rests there.
+        let settled = |r: &Reveal| !r.enabled || r.t.done() && (r.t.target() < 0.5 || r.out_since.is_none());
+        let rests = STILL.with(|s| {
+            let (was, n) = s.get();
+            let n = if was == (pt.x, pt.y) { n.saturating_add(1) } else { 0 };
+            s.set(((pt.x, pt.y), n));
+            n >= RESTS
+        });
+        let slow = rests && settled(&a.dock_reveal) && settled(&a.bar_reveal);
+        if SLOW.with(|s| s.replace(slow)) != slow {
+            unsafe {
+                let _ = SetTimer(Some(a.taskbar.hwnd), TIMER_AUTOHIDE, if slow { SLOWLY } else { pace() }, None);
+            }
         }
     });
 }

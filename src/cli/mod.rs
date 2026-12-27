@@ -68,7 +68,7 @@ pub const TOPICS: &[Topic] = &[
     Topic { name: "start", group: "Hull", about: "Start Hull", forms: &[("", "with what the settings say")], examples: &[], run: start },
     Topic { name: "stop", group: "Hull", about: "Stop Hull; Windows gets everything back", forms: &[("", "")], examples: &[], run: stop },
     Topic { name: "restart", group: "Hull", about: "Restart Hull", forms: &[("", "needed only for the takeover settings")], examples: &[], run: restart },
-    Topic { name: "settings", group: "Hull", about: "Open Hull Settings", forms: &[("[page]", "layout, look, control, notifications, shortcuts, system")], examples: &["hull settings shortcuts"], run: settings::open },
+    Topic { name: "settings", group: "Hull", about: "Open Hull Settings", forms: &[("[page]", "layout, look, island, control, notifications, day, tools, shortcuts, system, about")], examples: &["hull settings shortcuts", "hull settings clipboard"], run: settings::open },
     Topic { name: "path", group: "Hull", about: "Have `hull` work in every terminal", forms: &[("", "whether it does"), ("on | off", "add Hull's folder to your PATH, or take it out")], examples: &["hull path on"], run: path_cmd },
     Topic { name: "completion", group: "Hull", about: "Tab completion for PowerShell", forms: &[("powershell", "prints it; add it to your profile")], examples: &["hull completion powershell >> $PROFILE"], run: completion },
     Topic {
@@ -87,7 +87,7 @@ pub const TOPICS: &[Topic] = &[
         examples: &["hull set dock.auto_hide on", "hull set look.accent '#f472b6'", "hull set trackpad.three_finger_click control"],
         run: settings::set,
     },
-    Topic { name: "reset", group: "Look and layout", about: "Put settings back as they came", forms: &[("<page>", "layout (or dock, topbar, items), look, control, notifications, shortcuts, system"), ("<setting>", "one setting")], examples: &["hull reset dock", "hull reset look.font"], run: settings::reset },
+    Topic { name: "reset", group: "Look and layout", about: "Put settings back as they came", forms: &[("<page>", "layout (or dock, topbar, items), look, island, control, notifications, day, tools, shortcuts, system, about"), ("<setting>", "one setting")], examples: &["hull reset dock", "hull reset look.font"], run: settings::reset },
     Topic { name: "theme", group: "Look and layout", about: "Themes: colours, fonts and corners together", forms: &[("", "list them; * is the one that is on"), ("<name>", "use it"), ("next", "the one after")], examples: &["hull theme harbour"], run: settings::theme },
     Topic { name: "dock", group: "Look and layout", about: "Where the dock is", forms: &[("", "its settings"), ("top | bottom | left | right", "move it to that edge"), ("show | hide", "keep it shown, or hide it until the pointer comes")], examples: &["hull dock left"], run: settings::dock },
     Topic { name: "topbar", group: "Look and layout", about: "Where the top bar is", forms: &[("", "its settings"), ("top | bottom | left | right", "move it to that edge"), ("show | hide", "keep it shown, or hide it until the pointer comes")], examples: &["hull topbar bottom"], run: settings::topbar },

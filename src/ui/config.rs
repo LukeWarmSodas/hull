@@ -665,15 +665,23 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.item_sizes = d.item_sizes;
         }
         "control" => c.controls = d.controls,
-        "extras" => {
-            c.island = d.island;
+        "island" => c.island = d.island,
+        "day" | "extras" | "weather" | "calendar" => {
             c.weather_place = d.weather_place;
             c.weather_at = d.weather_at;
             c.fahrenheit = d.fahrenheit;
             c.calendars = d.calendars;
             c.remind = d.remind;
+        }
+        "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
+            c.clipboard_history = d.clipboard_history;
+            c.clipboard_items = d.clipboard_items;
+            c.clipboard_days = d.clipboard_days;
+            c.picker_format = d.picker_format;
+            c.picker_left = d.picker_left;
+            c.picker_right = d.picker_right;
         }
         "shortcuts" => {
             c.keys = d.keys;
@@ -692,14 +700,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_win_keys = d.take_win_keys;
             c.take_banners = d.take_banners;
             c.take_osd = d.take_osd;
-            c.clipboard_history = d.clipboard_history;
-            c.clipboard_items = d.clipboard_items;
-            c.clipboard_days = d.clipboard_days;
-            c.picker_format = d.picker_format;
-            c.picker_left = d.picker_left;
-            c.picker_right = d.picker_right;
-            c.auto_update = d.auto_update;
         }
+        "about" | "updates" => c.auto_update = d.auto_update,
         _ => return false,
     }
     true

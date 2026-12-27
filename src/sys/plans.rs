@@ -53,6 +53,12 @@ impl Plans {
         }
     }
 
+    /// The first of its own appointments with a time that begins then or later.
+    pub fn next(&self, from: i64) -> Option<Event> {
+        let e = self.own.iter().filter(|e| e.length > 0 && e.start >= from).min_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)))?;
+        Some(Event { title: e.title.clone(), start: e.start, end: e.start + e.length, all_day: false, from: 0 })
+    }
+
     /// Those of its own appointments that are on between two times.
     pub fn events(&self, from: i64, to: i64) -> Vec<Event> {
         self.own
@@ -68,7 +74,18 @@ pub fn path() -> PathBuf {
 }
 
 pub fn load(p: &Path) -> Plans {
-    let Ok(text) = std::fs::read_to_string(p) else { return Plans::default() };
+    let mut tries = 0;
+    let text = loop {
+        match std::fs::read(p) {
+            Ok(b) => break String::from_utf8(b).unwrap_or_default(),
+            // Held by another program for a moment (a backup, a virus scanner): not taken for an empty list.
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tries < 10 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(_) => return Plans::default(),
+        }
+    };
     match J::parse(&text) {
         Some(j) => Plans::from_json(&j),
         None => {

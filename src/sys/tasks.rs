@@ -80,8 +80,21 @@ pub fn list() -> Vec<Task> {
         let _ = EnumWindows(Some(cb), LPARAM(&mut all as *mut _ as isize));
     }
     let me = std::process::id();
+    all.retain(|&h| is_task(h));
+    // Listed every few seconds: a window's program stays the same, and finding it is what takes longest.
+    thread_local! {
+        static PROGRAMS: std::cell::RefCell<std::collections::HashMap<(isize, u32), String>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let program = |h: HWND, pid: u32| {
+        let key = (h.0 as isize, pid);
+        PROGRAMS.with(|p| p.borrow().get(&key).cloned()).or_else(|| {
+            let exe = util::process_path(pid)?;
+            PROGRAMS.with(|p| p.borrow_mut().insert(key, exe.clone()));
+            Some(exe)
+        })
+    };
+    PROGRAMS.with(|p| p.borrow_mut().retain(|k, _| all.iter().any(|h| h.0 as isize == k.0)));
     all.into_iter()
-        .filter(|&h| is_task(h))
         .filter_map(|h| {
             let pid = util::window_pid(h);
             // Hull's own windows are not tasks, except its Settings app.
@@ -92,7 +105,7 @@ pub fn list() -> Vec<Task> {
                 hwnd: h,
                 title: util::window_text(h),
                 pid,
-                exe: util::process_path(pid),
+                exe: program(h, pid),
                 minimized: unsafe { IsIconic(h).as_bool() },
             })
         })

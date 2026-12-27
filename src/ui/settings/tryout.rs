@@ -20,9 +20,19 @@ pub fn try_out() -> Vec<String> {
             bad.push(what.to_string());
         }
     };
-    let click = |c: Ctl| {
+    // Where it is, scrolled to when it is further up or down.
+    let find = |c: Ctl| {
         draw();
-        let Some((x, y)) = place(c) else { return false };
+        place(c).or_else(|| {
+            (0..20).find_map(|i| {
+                with(|s| s.scroll = i as f32 * 200.0);
+                draw();
+                place(c)
+            })
+        })
+    };
+    let click = |c: Ctl| {
+        let Some((x, y)) = find(c) else { return false };
         press(hwnd, x, y);
         draw();
         release(x, y);
@@ -30,8 +40,7 @@ pub fn try_out() -> Vec<String> {
         true
     };
     let drag = |c: Ctl, to: (f32, f32)| {
-        draw();
-        let Some((x, y)) = place(c) else { return false };
+        let Some((x, y)) = find(c) else { return false };
         press(hwnd, x, y);
         for i in 1..=4 {
             moved(x + (to.0 - x) * i as f32 / 4.0, y + (to.1 - y) * i as f32 / 4.0);
@@ -72,9 +81,9 @@ pub fn try_out() -> Vec<String> {
     let mid = with(|s| s.pic.as_ref().map(|p| (p.frame.cx(), p.frame.cy()))).flatten().unwrap_or_default();
     check("let go in the middle: taken away", drag(Ctl::Item("bell"), mid) && get().zone_of("bell").is_none());
     check("that is undone", click(Ctl::Undo) && get().dock_far_right == ["bell"]);
-    check("added with a click", click(Ctl::Add("wifi")) && get().zone_of("wifi") == Some(4));
-    check("added by dragging", drag(Ctl::Add("bluetooth"), dock_end) && get().zone_of("bluetooth") == Some(6));
-    check("dragged out and let go elsewhere: nothing", drag(Ctl::Add("search"), mid) && get().zone_of("search").is_none());
+    check("added with a click", click(Ctl::Add("weather")) && get().zone_of("weather") == Some(4));
+    check("added by dragging", drag(Ctl::Add("timer"), dock_end) && get().zone_of("timer") == Some(6));
+    check("dragged out and let go elsewhere: nothing", drag(Ctl::Add("todo"), mid) && get().zone_of("todo").is_none());
     let island = get().zone_of("island");
     check("the island does not go to the dock", drag(Ctl::Item("island"), dock_end) && get().zone_of("island") != Some(6));
     if get().zone_of("island") != island {
@@ -107,6 +116,7 @@ pub fn try_out() -> Vec<String> {
     with(|s| s.scroll = 300.0);
     let font = || get().font.clone();
     let list = || with(|s| s.list.as_ref().map(|l| (l.sel, l.scroll))).flatten();
+    config::update(|c| c.font = "Segoe UI".into());
     check("the fonts open, at the one in use", click(Ctl::Fonts("font")) && list().is_some_and(|l| l.0 > 0));
     check("a font by its first letters", {
         edit(|v| v.push_str("palatino lin"));
@@ -197,9 +207,8 @@ pub fn try_out() -> Vec<String> {
     crate::ui::clipboard::shot_items();
     let kept = || with_app(|a| crate::ui::clipboard::counts(a).0).unwrap_or(0);
     let all = Ctl::Button("delete_copies");
-    open_at("system");
+    open_at("clipboard");
     draw();
-    with(|s| s.scroll = 500.0);
     check("how many copies are kept", click(Ctl::Seg("clipboard_items", 0)) && get().clipboard_items == 50);
     check("and for how long", click(Ctl::Seg("clipboard_days", 4)) && get().clipboard_days == 0);
     check("deleting them asks first", kept() > 5 && click(all) && kept() > 5);

@@ -3,7 +3,7 @@
 
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
-use super::model::{self, HOSTS, Kind, P_LOOK, Row, Set, TRAY_OPTS, What};
+use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_LOOK, Row, Set, TRAY_OPTS, What};
 use super::picture::{self, Part, Picture, Strip};
 use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, what_of};
 use crate::ui::anim::{self, Curve, Tween};
@@ -192,8 +192,14 @@ impl Page<'_> {
         self.add(r, Ctl::Search);
         let finding = !self.s.query.trim().is_empty();
         let mut y = M + 62.0;
+        // Closer together in a low window, so that all of them are there.
+        let step = ((h - 62.0 - 12.0) / PAGES.len() as f32).min(38.0);
+        let gap = ((h - 62.0 - 52.0 - step * PAGES.len() as f32) / GROUPS.len() as f32).clamp(0.0, 12.0);
         for (i, (_, name, ic)) in PAGES.iter().enumerate() {
-            let r = R::new(M + 10.0, y, SIDE - 20.0, 36.0);
+            if GROUPS.contains(&i) {
+                y += gap;
+            }
+            let r = R::new(M + 10.0, y, SIDE - 20.0, step - 3.0);
             let on = i == self.s.page && !finding;
             if on {
                 c.rrect(r.x, r.y, r.w, r.h, 9.0, theme::fill_sel());
@@ -203,9 +209,9 @@ impl Page<'_> {
             c.icon(ic, r.x + 20.0, r.cy(), 15.0, if on { theme::accent().lerp(theme::text(), 0.25) } else { theme::muted() }, 1.7);
             c.text(name, r.x + 38.0, r.y, r.w - 44.0, r.h, &Text::new(13.0, if on { theme::text() } else { theme::text_2() }).w(if on { 600 } else { 400 }));
             self.add(r, Ctl::Section(i));
-            y += 39.0;
+            y += step;
         }
-        if h > 420.0 {
+        if M + h - 44.0 > y {
             let y = M + h - 40.0;
             c.app_mark(R::new(M + 20.0, y, 20.0, 20.0));
             c.text(&format!("Hull {}", env!("CARGO_PKG_VERSION")), M + 48.0, y, 120.0, 20.0, &Text::new(12.0, theme::muted()));
@@ -918,14 +924,26 @@ impl Page<'_> {
     /// What can be added to the one that is chosen.
     fn adder(&mut self, c: &mut Canvas, y: f32) -> f32 {
         let to = if self.s.dock { "Add to the dock" } else { "Add to the top bar" };
-        let off: Vec<_> = BAR_ITEMS.iter().filter(|b| self.cfg.zone_of(b.0).is_none()).map(|(id, label)| (label.to_string(), topbar::icon_of(id), Ctl::Add(id))).collect();
-        let y = y + 12.0;
-        if off.is_empty() {
+        let of = |ids: &[&'static str]| -> Vec<_> { ids.iter().copied().filter(|id| self.cfg.zone_of(id).is_none()).map(|id| (model::item_label(id).to_string(), topbar::icon_of(id), Ctl::Add(id))).collect() };
+        let groups: Vec<_> = ADDS.iter().map(|(name, ids)| (*name, of(ids))).filter(|g| !g.1.is_empty()).collect();
+        let mut y = y + 12.0;
+        if groups.is_empty() {
             c.text("Everything is on the dock or the top bar.", self.cx, y, self.cw, 24.0, &Text::new(12.5, theme::muted()));
             return y + 26.0;
         }
         c.text(to, self.cx, y, self.cw, 24.0, &Text::new(13.0, theme::text_2()).w(600));
-        self.chips(c, &off, y + 28.0, (!self.s.more).then_some(2), false)
+        y += 28.0;
+        if !self.s.more {
+            // A few of each, the rest behind "more".
+            let off: Vec<_> = groups.into_iter().flat_map(|g| g.1).collect();
+            return self.chips(c, &off, y, Some(2), false);
+        }
+        let last = groups.len() - 1;
+        for (i, (name, off)) in groups.iter().enumerate() {
+            c.text(name, self.cx, y, self.cw, 20.0, &Text::new(12.0, theme::muted()));
+            y = self.chips(c, off, y + 23.0, (i < last).then_some(usize::MAX), false) + 10.0;
+        }
+        y
     }
 
     fn screen(&mut self, c: &mut Canvas, y: f32) -> f32 {

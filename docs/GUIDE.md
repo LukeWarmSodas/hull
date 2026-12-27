@@ -149,17 +149,20 @@ banners = true
 osd = true
 ```
 
-The Settings window has seven pages:
+The Settings window has ten pages:
 
 | Page | What is on it |
 |---|---|
 | Layout | A picture of the screen: click an item to choose where it goes, drag it along, across to the other bar, or to the middle to take it away. Below it, what can be added, then the settings of the dock or the top bar |
 | Look | Themes, colours (also from the wallpaper), glass, fonts, text size, corners, motion |
+| Island | Whether it is there, and what it shows beside the clock |
 | Control centre | Which controls it has, and where its button is |
-| Island and extras | What the island shows, the weather's place, calendars and reminders, what search finds |
 | Notifications | Do not disturb, where notifications and volume appear |
+| Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
+| Search and tools | What search finds, the clipboard history, the colour picker |
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
-| System | What Hull replaces, starting at sign-in, the clipboard, the colour picker, updates, the settings file |
+| System | What Hull replaces, starting at sign-in, the `hull` command, restart and quit |
+| Updates and about | Updates, and the settings file |
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
   right there.
@@ -169,9 +172,9 @@ The Settings window has seven pages:
 - What needs a new start says so once, in a **bar along the bottom** with "Restart now".
 - **Keys**: Tab and the arrows go through everything, Space or Enter presses, left and right change a choice or a slider,
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
-  Ctrl+1 to 7 change the page, Esc leaves the search, then the window.
+  Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
 
-**Updates** (Settings > System) are off at first, and Hull then goes online only when you press Check. With "Update
+**Updates** (Settings > Updates and about) are off at first, and Hull then goes online only when you press Check. With "Update
 automatically" on, Hull asks GitHub once a day for a newer release. Once nobody has touched the PC for five minutes and
 nothing is full-screen, it downloads the installer, compares it with the release's `SHA256SUMS` and runs it. The dock and
 the bar are gone for a few seconds, then the new Hull starts. Only a Hull that its installer put there can do this, not the
@@ -181,8 +184,9 @@ Before the installer runs, Hull puts a copy of itself aside (`%LOCALAPPDATA%\Hul
 that does not come up within 45 seconds, or dies or hangs in its first 20, the copy puts the old Hull back and starts it.
 Settings then says so, and that version is not put in again by itself.
 
-`hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `control`, `extras`, `notifications`, `shortcuts` and
-`system`; the earlier names (`appearance`, `dock`, `topbar`, `items`, `general`) still work.
+`hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
+`tools`, `shortcuts`, `system` and `about`. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
+`clipboard`, `picker`, `updates`), and so do the earlier names (`appearance`, `general`).
 
 ## Themes
 
@@ -232,7 +236,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its page of the
 
 | Item | What it tells |
 |---|---|
-| Processor, Memory, Disk space, Network | Read every two seconds while one of them shows. The page has a graph of two minutes and every disk |
+| Processor, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
@@ -247,9 +251,9 @@ in iCal format"; Outlook and iCloud have the same). Repeating events and time zo
 
 Beside the date and time it shows what matters now: a code to copy, a running timer, an appointment within half an hour, what
 uses the microphone or the camera, and what plays if you like. Two at most, the most pressing first; each can be clicked, and
-each can be switched off (Settings > Island and extras).
+each can be switched off (Settings > Island).
 
-- **Sign-in codes** are found in notifications on this PC, kept in memory for a minute, and written nowhere.
+- **Sign-in codes** are found in notifications on this PC, kept in memory for a minute, and written nowhere. A copied one is kept out of every clipboard history.
 - **Screenshots** taken with Win+Shift+S or Print Screen wait on a card under the bar for seven seconds. Drag it into any
   window that takes a file, click it to draw (pen, marker, arrow, box; Ctrl+Z, Enter copies), or save it.
 
@@ -548,7 +552,7 @@ to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `
   *Copy all* does the same.
 - **In the window**, click a value to copy it, or press 1 to 4. Space picks another colour. A colour on the screen is never
   see-through, so RGBA always ends in 1.
-- **Settings > System > Colour picker** has the preferred format and what each button does: copy, show all of them, or
+- **Settings > Search and tools > Colour picker** has the preferred format and what each button does: copy, show all of them, or
   (left) both or (right) cancel. In the file: `[picker] format`, `left_click`, `right_click`.
 - It can have a button on the bar, the dock or in the control centre, and other keys in Settings > Shortcuts.
 
@@ -569,7 +573,7 @@ to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `
   Notifications still wait in the panel, their app has its dot on the dock, and the bell shows a no-entry sign. The
   notification centre has a button for it too. It stays on across restarts.
   Windows may still play a notification's sound.
-- **Clipboard history** (Win+V; Settings > System): the texts and pictures copied while Hull runs. The list is on the
+- **Clipboard history** (Win+V; Settings > Search and tools): the texts and pictures copied while Hull runs. The list is on the
   left, pinned ones first, then newest first; all of the chosen one is on the right. A colour shows as one, code in a
   code font, and a link can be opened. Files copied in Explorer are not kept.
   - Type to search. A click or Enter pastes into the window you were typing in, with the formatting it was copied with;
@@ -581,7 +585,7 @@ to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `
     private (password managers do this) is never kept.
   - The formatting of something big (a table from Excel) is read from its file only when it is pasted, so it takes no
     memory. The file is encrypted, and deleted with its entry, like a picture's.
-  - Settings > System sets how many are kept (200) and for how long after you last used them (a month); pinned ones stay
+  - Settings > Search and tools sets how many are kept (200) and for how long after you last used them (a month); pinned ones stay
     and do not count. Pictures together take at most 512 MB. *Delete all* there removes every one.
   - With it off, nothing new is kept and Win+V is Windows' own. What was saved stays until you delete it.
 

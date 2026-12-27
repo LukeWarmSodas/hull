@@ -348,8 +348,8 @@ fn meter(c: &mut draw::Canvas, r: R, part: f32, col: draw::Color) {
 
 /// One day of the weather, in a column.
 fn day_column(c: &mut draw::Canvas, d: &sys::weather::Day, today: i64, r: R) {
+    // "Tomorrow" is too long for a column: the day's name, as for the others.
     let name = if d.day == today { "Today".into() } else { extras::day_said(d.day, today - 1) };
-    let name = if name == "Tomorrow" { "Today".to_string() } else { name };
     c.text(&name, r.x, r.y, r.w, 16.0, &Text::new(11.0, theme::muted()).w(500).center());
     c.icon(extras::sky_icon(d.code, true), r.cx(), r.y + 31.0, 20.0, theme::text_2(), 1.6);
     c.text(&format!("{}°", d.high), r.x, r.y + 46.0, r.w, 16.0, &Text::new(12.0, theme::text()).w(600).num().center());
@@ -439,7 +439,7 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
                     day_column(c, d, w.days[0].day, R::new(r.x + 8.0 + i as f32 * cw, top + 4.0, cw, 78.0));
                 }
             }
-            None => note(c, "Choose a place under Settings › Extras"),
+            None => note(c, "Click to choose a town"),
         },
         "timer" => timer_buttons(c, v, R::new(r.x + 10.0, top, r.w - 20.0, 30.0), hits),
         "todo" => {

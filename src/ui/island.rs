@@ -68,6 +68,8 @@ pub struct Island {
     /// idle clock shows at all (it still appears for volume and notifications).
     pub dx: f32,
     pub idle_shown: bool,
+    /// Nothing of it can be seen, and it was drawn since.
+    pub away: bool,
 }
 
 impl Island {
@@ -89,6 +91,7 @@ impl Island {
             hits: Vec::new(),
             dx: 0.0,
             idle_shown: true,
+            away: false,
         }
     }
 }
@@ -377,6 +380,10 @@ pub fn tick() {
         // A timer or an event beside the clock: they change by themselves.
         let row = parts(a);
         if m != a.island.minute || row != a.island.row {
+            if m != a.island.minute {
+                // The clock elsewhere, and what is said of the time until something.
+                super::extras::redraw(a, &["clock", "island", "event"]);
+            }
             a.island.minute = m;
             if super::config::get().bar_is_bar() || (row_width(&row) - row_width(&a.island.row)).abs() > 0.5 {
                 gdi::invalidate(a.topbar.hwnd);
@@ -429,6 +436,11 @@ fn render(a: &mut App) {
     let moving = !is.w.done() || !is.h.done() || !is.content.done() || !is.level.done() || a.bar_reveal.moving();
     let a_bar_reveal = a.bar_reveal.value();
     let is = &mut a.island;
+    // Slid away with the bar, or folded under it: not drawn again until it shows.
+    let away = !moving && if bar { h < 1.0 } else { reveal <= 0.0 } && !super::shots::active() && !super::film::on();
+    if std::mem::replace(&mut is.away, away) && away {
+        return;
+    }
     let row = std::mem::take(&mut is.row);
     let mut hits = Vec::new();
     is.surf.draw(WIN_W, WIN_H, |c| {

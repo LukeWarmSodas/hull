@@ -9,7 +9,7 @@
 //!
 //! A Wi-Fi password typed here goes to Windows and is forgotten at once: never logged, never written by Hull.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 
 use windows::Devices::Radios::RadioKind;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -407,7 +407,6 @@ pub fn redraw(a: &App) {
     gdi::invalidate(a.taskbar.hwnd);
 }
 
-/// Whether a control shows somewhere: in the control centre, or on the bar or the dock.
 /// Hull started, or a screen came or went: they are asked now only for an item on the bar or the dock; the control centre asks
 /// when it opens.
 pub fn screens_changed() {
@@ -423,6 +422,7 @@ pub fn screens_changed() {
     }
 }
 
+/// Whether a control shows somewhere: in the control centre, or on the bar or the dock.
 fn used(c: &config::Config, id: &str) -> bool {
     c.zone_of(id).is_some() || c.controls.iter().any(|e| config::entry_id(e) == id)
 }
@@ -702,6 +702,45 @@ pub fn refresh_media() {
         return;
     }
     spawn("hull-media", || post_mail(Mail::Media(sys::media::now())));
+}
+
+/// Whether Windows tells of what plays (0: not asked yet, 1: it does, 2: it does not).
+static FOLLOWS: AtomicU8 = AtomicU8::new(0);
+
+/// Once a second: what plays is followed for the bar and the island as Windows tells of it, and only where it does not is it
+/// asked for every other second.
+pub fn follow_media(second: u32) {
+    let c = config::get();
+    if super::shots::active() || !(used(&c, "media") || c.island_shows("media")) {
+        return;
+    }
+    match FOLLOWS.load(Ordering::Relaxed) {
+        0 => {
+            FOLLOWS.store(1, Ordering::Relaxed);
+            spawn("hull-media-follow", || {
+                if !sys::media::follow(media_heard) {
+                    FOLLOWS.store(2, Ordering::Relaxed);
+                }
+                media_heard();
+            });
+        }
+        2 if second % 2 == 0 && (c.zone_of("media").is_some() || c.island_shows("media")) => refresh_media(),
+        _ => {}
+    }
+}
+
+/// Something about what plays changed. Programs tell of the title, the artist and the picture one after the other: it is read
+/// once they are through.
+fn media_heard() {
+    static SOON: AtomicBool = AtomicBool::new(false);
+    if SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-media", || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        SOON.store(false, Ordering::SeqCst);
+        post_mail(Mail::Media(sys::media::now()));
+    });
 }
 
 /// Once a second: while open, follow what is playing and the programs with sound; and on the bar, the microphone and the
@@ -1207,7 +1246,7 @@ pub fn act(which: Act) {
         }
         Act::Place => {
             close(false);
-            super::settings::open_at("extras");
+            super::settings::open_at("day");
         }
         Act::Location => {
             close(false);
@@ -2049,11 +2088,15 @@ fn set_app_volume(path: String, v: f32) {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return;
     }
-    spawn("hull-app-volume", || {
+    spawn("hull-app-volume", || loop {
         while let Some((path, v)) = PENDING.lock().ok().and_then(|mut p| p.take()) {
             mixer::set_app(&path, v);
         }
         RUNNING.store(false, Ordering::SeqCst);
+        // One that came in between: where the slider was let go.
+        if PENDING.lock().map(|p| p.is_none()).unwrap_or(true) || RUNNING.swap(true, Ordering::SeqCst) {
+            break;
+        }
     });
 }
 

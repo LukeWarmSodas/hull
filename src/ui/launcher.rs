@@ -418,7 +418,11 @@ fn old_names(page: &str) -> &'static str {
         "layout" => "dock topbar items taskbar",
         "look" => "appearance theme colours fonts corners",
         "shortcuts" => "keys keyboard trackpad",
-        "system" => "general startup shell",
+        "island" => "clock timer agents codes screenshots",
+        "day" => "weather calendar timer todo appointments extras",
+        "tools" => "clipboard picker web files",
+        "system" => "general startup shell taskbar",
+        "about" => "version upgrade hull.toml",
         _ => "",
     }
 }
@@ -762,7 +766,7 @@ fn render(a: &mut App) {
             let msg = match mode {
                 Mode::Calc => "Type a sum",
                 Mode::Add => "Type what there is to do, with a day or a time if it has one",
-                Mode::Clipboard if !cfg.clipboard_history => "Clipboard history is off (Settings › System)",
+                Mode::Clipboard if !cfg.clipboard_history => "Clipboard history is off (Settings › Search and tools)",
                 Mode::Clipboard if query.trim().chars().count() > 1 => "Nothing found",
                 Mode::Clipboard => "Nothing copied yet",
                 _ if indexing => "Indexing apps and files…",

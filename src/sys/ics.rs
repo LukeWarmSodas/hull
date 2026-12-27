@@ -98,7 +98,8 @@ fn duration(v: &str) -> Option<i64> {
             '0'..='9' => n.push(c),
             'T' => {}
             _ => {
-                let x = std::mem::take(&mut n).parse::<i64>().ok()?;
+                // Nothing goes on for a century.
+                let x = std::mem::take(&mut n).parse::<i64>().ok().filter(|x| *x <= 100 * 366 * DAY)?;
                 total += x * match c {
                     'W' => 7 * DAY,
                     'D' => DAY,
@@ -138,7 +139,7 @@ struct Rule {
 fn rule(v: &str) -> Option<Rule> {
     let mut r = Rule { every: Every::Day, interval: 1, count: None, until: None, days: vec![], month_days: vec![], months: vec![], nth: vec![] };
     let mut every = None;
-    let nums = |v: &str| v.split(',').map(|n| n.parse::<i64>().ok()).collect::<Option<Vec<_>>>();
+    let nums = |v: &str, most: i64| v.split(',').map(|n| n.parse::<i64>().ok().filter(|n| *n != 0 && (-most..=most).contains(n))).collect::<Option<Vec<_>>>();
     for (k, v) in v.split(';').filter_map(|p| p.split_once('=')) {
         match k.to_uppercase().as_str() {
             "FREQ" => {
@@ -150,19 +151,19 @@ fn rule(v: &str) -> Option<Rule> {
                     _ => return None,
                 })
             }
-            "INTERVAL" => r.interval = v.parse().ok().filter(|n| *n > 0)?,
+            "INTERVAL" => r.interval = v.parse().ok().filter(|n| (1..=10_000).contains(n))?,
             "COUNT" => r.count = Some(v.parse().ok()?),
             "UNTIL" => r.until = time(v).map(|t| (t.at + if t.all_day { DAY - 1 } else { 0 }, t.utc)),
             "BYDAY" => {
                 for d in v.split(',') {
                     let cut = d.len().checked_sub(2)?;
                     let k = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"].iter().position(|x| Some(*x) == d.get(cut..))? as i64;
-                    r.days.push((k, if cut == 0 { 0 } else { d[..cut].trim_start_matches('+').parse().ok()? }));
+                    r.days.push((k, if cut == 0 { 0 } else { d[..cut].trim_start_matches('+').parse().ok().filter(|n| (-53..=53).contains(n))? }));
                 }
             }
-            "BYMONTHDAY" => r.month_days = nums(v)?,
-            "BYMONTH" => r.months = nums(v)?,
-            "BYSETPOS" => r.nth = nums(v)?,
+            "BYMONTHDAY" => r.month_days = nums(v, 31)?,
+            "BYMONTH" => r.months = nums(v, 12).filter(|m| m.iter().all(|m| *m > 0))?,
+            "BYSETPOS" => r.nth = nums(v, 366)?,
             "WKST" => {}
             // Hours, weeks of the year and the like: rare, and wrong is worse than missing.
             _ => return None,
@@ -325,7 +326,12 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
         }
     }
     // What stands in for a day of a series: the series leaves that day out.
-    let moved: Vec<(String, Time)> = all.iter().filter_map(|e| e.instead.map(|t| (e.uid.clone(), t))).collect();
+    let mut moved: std::collections::HashMap<&str, Vec<Time>> = std::collections::HashMap::new();
+    for e in &all {
+        if let Some(t) = e.instead {
+            moved.entry(&e.uid).or_default().push(t);
+        }
+    }
     let mut out = Vec::new();
     for e in all.iter().filter(|e| !e.off) {
         let here = |t: i64, utc: bool, zone: &Option<String>| if utc { zones(t, None) } else if let Some(z) = zone { zones(t, Some(z)) } else { t };
@@ -351,16 +357,22 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
             }
             None => vec![e.start.at],
         };
-        starts.extend(e.also.iter().map(|t| t.at));
-        let gone = |t: i64| {
-            let same = |x: &Time| x.at == t || x.all_day && x.at.div_euclid(DAY) == t.div_euclid(DAY) || x.utc && !e.start.utc && zones(x.at, None) == here(t, false, &e.zone);
-            e.not.iter().any(same) || e.instead.is_none() && moved.iter().any(|(u, x)| *u == e.uid && same(x))
-        };
-        for t in starts {
-            if gone(t) {
+        starts.sort_unstable();
+        // Those added by hand may be said in UTC while the event is not.
+        let mut starts: Vec<(i64, bool)> = starts.into_iter().map(|t| (t, e.start.utc)).collect();
+        starts.extend(e.also.iter().map(|t| (t.at, t.utc)).filter(|t| !starts.contains(t)).collect::<Vec<_>>());
+        let none = Vec::new();
+        let moved = if e.instead.is_none() { moved.get(e.uid.as_str()).unwrap_or(&none) } else { &none };
+        for (t, utc) in starts {
+            // No zone is further from here than this: the years a series has been going on are not worked out one by one.
+            if t > to + 2 * DAY || t + length < from - 2 * DAY {
                 continue;
             }
-            let start = if e.start.all_day { t } else { here(t, e.start.utc, &e.zone) };
+            let start = if e.start.all_day { t } else { here(t, utc, &e.zone) };
+            let same = |x: &Time| x.at == t || x.all_day && x.at.div_euclid(DAY) == t.div_euclid(DAY) || x.utc && !utc && zones(x.at, None) == start;
+            if e.not.iter().chain(moved).any(same) {
+                continue;
+            }
             let end = start + length;
             if start < to && (end > from || end == start && start >= from) {
                 out.push(Event { title: if e.title.is_empty() { "Event".into() } else { e.title.clone() }, start, end, all_day: e.start.all_day, from: 0 });

@@ -59,7 +59,9 @@ pub fn for_item(item: &str, at: Anchor) {
             _ => super::quick::toggle_detail(id),
         },
         2 => super::opening::uri(uri),
-        3 if id == "island" || super::extras::is_mine(id) => super::settings::open_at("extras"),
+        3 if id == "island" => super::settings::open_at("island"),
+        3 if matches!(id, "weather" | "event" | "timer" | "todo") => super::settings::open_at("day"),
+        3 if super::extras::is_mine(id) => super::settings::open_item(id),
         3 => super::settings::open(),
         4 => {
             config::update(|c| {

@@ -27,7 +27,7 @@ A dock, a top bar, one search box, a control centre, notifications and Task View
 Download [**hull-windows-x64-setup.exe**](https://github.com/vyeos/hull/releases/latest/download/hull-windows-x64-setup.exe)
 and run it. It needs Windows 11 on an x64 PC, and no administrator rights.
 
-To update, press **Check** in Settings > System, or switch on **Update automatically** there (it is off at first).
+To update, press **Check** in Settings > Updates and about, or switch on **Update automatically** there (it is off at first).
 
 Or install from a terminal (run it again to update):
 
