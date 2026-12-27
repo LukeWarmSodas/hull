@@ -46,6 +46,11 @@ pub fn listen(hwnd: HWND, on: bool) {
     }
 }
 
+/// The window of whoever put there what is on the clipboard.
+pub fn owner() -> Option<HWND> {
+    unsafe { GetClipboardOwner() }.ok().filter(|h| !h.is_invalid())
+}
+
 /// Whether what is on the clipboard was put there by `hwnd`.
 pub fn is_from(hwnd: HWND) -> bool {
     unsafe { GetClipboardOwner() }.is_ok_and(|o| o == hwnd)
@@ -208,6 +213,17 @@ fn fill(owner: HWND, f: impl FnOnce() -> bool) -> bool {
 /// Puts plain text on the clipboard.
 pub fn write(owner: HWND, text: &str) -> bool {
     write_rich(owner, text, None, None)
+}
+
+/// Puts a text there that no history is to keep, Windows' own and its copy on other PCs among them: a sign-in code.
+pub fn write_secret(owner: HWND, text: &str) -> bool {
+    let wide: Vec<u8> = text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect();
+    fill(owner, || {
+        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+            set(unsafe { RegisterClipboardFormatW(name) }, &[0; 4]);
+        }
+        set(CF_UNICODETEXT, &wide)
+    })
 }
 
 /// Puts text on the clipboard, with its formatting for the programs that take it.

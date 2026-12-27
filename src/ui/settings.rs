@@ -36,7 +36,7 @@ pub use tryout::try_out;
 
 /// The space around the window for its shadow.
 const M: f32 = 28.0;
-const SIDE: f32 = 196.0;
+const SIDE: f32 = 206.0;
 const HEAD: f32 = 60.0;
 const SMALLEST: (f32, f32) = (700.0, 420.0);
 /// The wheel has rested.
@@ -103,6 +103,9 @@ enum Ctl {
     Key(usize),
     Button(&'static str),
     Unpin(usize),
+    /// An item in one of its sizes; a calendar, taken away.
+    ItemSize(&'static str, usize),
+    Uncalendar(usize),
     /// The picture of the screen: the dock (true) or the top bar, an item, the start button, the apps.
     Strip(bool),
     Item(&'static str),
@@ -405,6 +408,10 @@ pub fn shot(what: &str, at: f32) {
         Some(("focus", _)) => {
             with(|s| s.focus = Some(Ctl::Toggle("dock_auto_hide")));
         }
+        Some(("more", _)) => {
+            go(P_LAYOUT, None);
+            with(|s| s.more = true);
+        }
         Some(("info", _)) => {
             with(|s| s.hover = Some(Ctl::Info(What::Setting("dock_auto_hide"))));
         }
@@ -666,6 +673,16 @@ fn act(c: Ctl) {
                 c.dock_pinned.remove(i);
             }
         }),
+        Ctl::ItemSize(id, i) => {
+            if let Some(s) = config::sizes_offered(id).get(i).copied() {
+                apply(|c| c.set_item_size(id, s));
+            }
+        }
+        Ctl::Uncalendar(i) => apply(|c| {
+            if i < c.calendars.len() {
+                c.calendars.remove(i);
+            }
+        }),
         Ctl::Strip(dock) => {
             with(|s| (s.dock, s.selected) = (dock, None));
         }
@@ -880,6 +897,28 @@ fn commit_field() {
     .flatten() else { return };
     refresh();
     let now = config::get();
+    match key {
+        // Looked up first: only a place that is found is kept.
+        "weather_place" => {
+            if v.trim() != now.weather_place {
+                super::extras::set_place(&v);
+            }
+            return;
+        }
+        "calendar_add" => {
+            let v = v.trim().trim_matches('"').replace("webcal://", "https://");
+            let known = v.starts_with("https://") || std::path::Path::new(&v).is_file();
+            if !known {
+                if !v.is_empty() {
+                    super::island::hint(icon::WARN, "That is neither an https address nor a file");
+                }
+            } else if !now.calendars.contains(&v) {
+                apply(|c| c.calendars.push(v));
+            }
+            return;
+        }
+        _ => {}
+    }
     let mut c = Config::clone(&now);
     // The search keeps what it found.
     if key != "search" && model::set_field(&mut c, key, &v) && model::field_value(&now, key) != model::field_value(&c, key) {
@@ -1015,6 +1054,7 @@ fn beside(c: Ctl, d: i32) -> Option<Ctl> {
         Ctl::Seg(k, i) => Ctl::Seg(k, to(i)?),
         Ctl::Host(k, i) => Ctl::Host(k, to(i)?),
         Ctl::Spot(k, i) => Ctl::Spot(k, to(i)?),
+        Ctl::ItemSize(k, i) => Ctl::ItemSize(k, to(i)?),
         Ctl::Tray(k, i) => Ctl::Tray(k, to(i)?),
         Ctl::Part(_) => Ctl::Part(d < 0),
         _ => return None,
@@ -1064,7 +1104,7 @@ fn key(vk: u32) -> bool {
     let (stops, now) = with(|s| (s.stops.clone(), s.focus)).unwrap_or_default();
     let i = now.and_then(|f| stops.iter().position(|s| s.1 == f));
     match vk {
-        // Ctrl+F, Ctrl+Z, Ctrl+Tab (the next page), Ctrl+1 to 6.
+        // Ctrl+F, Ctrl+Z, Ctrl+Tab (the next page), Ctrl+1 to 9.
         0x46 if ctrl => act(Ctl::Search),
         0x5A if ctrl => undo(),
         0x09 if ctrl => {
@@ -1072,7 +1112,7 @@ fn key(vk: u32) -> bool {
             let n = PAGES.len();
             go(if shift { (p + n - 1) % n } else { (p + 1) % n }, None);
         }
-        0x31..=0x36 if ctrl => go((vk - 0x31) as usize, None),
+        0x31..=0x39 if ctrl => go((vk - 0x31) as usize, None),
         0x1B => {
             if with(|s| s.drag.take().is_some()).unwrap_or(false) {
                 return true;
@@ -1137,6 +1177,7 @@ fn key(vk: u32) -> bool {
         0x2E => match now {
             Some(Ctl::Item(id)) => apply(|c| c.place_item(id, None)),
             Some(Ctl::Unpin(i)) => act(Ctl::Unpin(i)),
+            Some(Ctl::Uncalendar(i)) => act(Ctl::Uncalendar(i)),
             Some(Ctl::Button(_)) | None => return false,
             Some(c) => match what_of(c) {
                 Some(w) => act(Ctl::Reset(w)),
