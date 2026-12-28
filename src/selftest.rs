@@ -2208,7 +2208,7 @@ fn dock() {
     finish();
 }
 
-/// A click on a notification, wherever it shows (the card in the corner, the island, the panel), brings its app to the
+/// A click on a notification, wherever it shows (its pop-up, the panel), brings its app to the
 /// front with the keyboard: a window behind another, a minimized one, and an app that has to start.
 fn notes() {
     let (mut dummy_proc, dummy_out) = helper("dummy");
@@ -2240,7 +2240,7 @@ fn notes() {
                 check(&format!("{app} is closed to begin with"), false, "it is open: left alone");
                 continue;
             }
-            for place in ["card", "island", "panel"] {
+            for place in ["card", "panel"] {
                 for state in ["not running", "behind", "minimized"] {
                     if state == "minimized" && let Some(h) = window() {
                         sys::tasks::minimize(h);
@@ -2251,7 +2251,6 @@ fn notes() {
                     let item = ui::notif::Item { id: 9100, app: app.into(), title: "Hull self-test".into(), body: "A click opens its app.".into(), app_id: app_id.into(), ..Default::default() };
                     let (class, show): (_, Box<dyn FnOnce() + Send>) = match place {
                         "card" => (w!("HullToast"), Box::new(move || ui::popup::note(item))),
-                        "island" => (w!("HullIsland"), Box::new(move || ui::island::note(item))),
                         _ => (
                             w!("HullNotifPanel"),
                             Box::new(move || {
@@ -2264,9 +2263,7 @@ fn notes() {
                     let shown = wait_until(2000, || visible(class));
                     std::thread::sleep(Duration::from_millis(500));
                     let r = frame(ours(class));
-                    // The island hangs from the top of its window.
-                    let y = if place == "island" { r.top + (r.bottom - r.top) / 4 } else { (r.top + r.bottom) / 2 };
-                    click((r.left + r.right) / 2, y, false);
+                    click((r.left + r.right) / 2, (r.top + r.bottom) / 2, false);
                     let front = wait_until(6000, || window().is_some_and(|h| fg() == h && !unsafe { IsIconic(h).as_bool() }));
                     std::thread::sleep(Duration::from_millis(900));
                     let stays = window().is_some_and(|h| fg() == h);
@@ -2335,7 +2332,7 @@ fn banner() {
         let shown = wait_until(12_000, || ui::notif::BANNERS_SHOWN.load(std::sync::atomic::Ordering::SeqCst) > before && ui::island::MODE.load(std::sync::atomic::Ordering::SeqCst) == 2);
         let what = ui::notif::LAST_BANNER.lock().map(|s| s.clone()).unwrap_or_default();
         // Only whether it matched: a real notification arriving at the same moment must not end up in the output.
-        check("the island shows it", shown && what == "Hull self-test", format!("banner showed the test notification: {}", what == "Hull self-test"));
+        check("a pop-up shows it", shown && what == "Hull self-test", format!("banner showed the test notification: {}", what == "Hull self-test"));
         let logo = sys::notify::list().ok().and_then(|l| l.into_iter().find(|t| t.title == "Hull self-test")).and_then(|t| t.logo).map(|i| (i.w, i.h));
         check("it carries the app's logo", logo.is_some(), format!("logo {logo:?}"));
         let removed = powershell(&format!(

@@ -44,7 +44,7 @@ pub fn handle(args: &[String]) -> Result<String, String> {
                 return Err("Do not disturb is on (--force shows it anyway)".into());
             }
             let app = if a(3).is_empty() { "Hull" } else { a(3) };
-            super::island::note(super::notif::Item { app: app.into(), title: a(1).into(), body: a(2).into(), ..Default::default() });
+            super::popup::note(super::notif::Item { app: app.into(), title: a(1).into(), body: a(2).into(), ..Default::default() });
             Ok(String::new())
         }
         "clear-notifications" => {

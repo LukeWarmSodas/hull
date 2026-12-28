@@ -590,7 +590,7 @@ pub fn calendars_again() {
 
 /// What Hull says on its own behalf, with one of its icons: `kind` is "timer", "event", "agent" or "code".
 pub fn tell_user(kind: &str, app: &str, title: String, body: String) {
-    island::note(super::notif::Item { app: app.into(), title, body, app_id: format!("Hull.{kind}"), ..Default::default() });
+    super::popup::note(super::notif::Item { app: app.into(), title, body, app_id: format!("Hull.{kind}"), ..Default::default() });
 }
 
 fn chime() {

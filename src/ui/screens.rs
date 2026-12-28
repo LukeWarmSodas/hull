@@ -221,27 +221,21 @@ pub fn host() -> Option<Host> {
     HOST.with(|h| h.get())
 }
 
-/// How far in from a screen edge the main screen's bar (or dock) there reaches now, in DIPs (0: none, or hidden).
-pub fn inset(a: &super::App, edge: Edge) -> f32 {
-    let c = super::config::get();
-    let (dock_empty, bar_empty) = super::config::empty();
-    let mut d: f32 = 0.0;
-    if c.bar_edge == edge && !bar_empty {
-        d = d.max(super::topbar::visible_thickness() * a.bar_reveal.value());
-    }
-    if c.dock_edge == edge && !dock_empty {
-        d = d.max(super::taskbar::visible_thickness() * a.dock_reveal.value());
-    }
-    d
-}
-
-/// The same with the bar or dock out, whether it is now or not: for what keeps its place while they come and go.
+/// How far in from a screen edge the main screen's bar (or dock) there reaches when it is out, whether it is now or not, in
+/// DIPs (0: none): for what keeps its place while they come and go.
 pub fn inset_at_rest(edge: Edge) -> f32 {
     let c = super::config::get();
     let (dock_empty, bar_empty) = super::config::empty();
     let bar = if c.bar_edge == edge && !bar_empty { super::topbar::visible_thickness() } else { 0.0 };
     let dock = if c.dock_edge == edge && !dock_empty { super::taskbar::visible_thickness() } else { 0.0 };
     bar.max(dock)
+}
+
+/// Where the free part of screen `s` begins at its top, in pixels: below a bar or dock there, shown or hidden, whether windows
+/// keep out of it or not.
+pub fn free_top(s: RECT, scale: f32) -> i32 {
+    let a = Anchor { screen: s, edge: Edge::Left, ..Default::default() }.clear(scale);
+    if s == gdi::screen() { a.screen.top.max(gdi::work_area().top) } else { a.screen.top }
 }
 
 /// Screens came or went, or the settings changed: one dock and bar on each screen that should have them.

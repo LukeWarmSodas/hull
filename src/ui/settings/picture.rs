@@ -1,7 +1,7 @@
 //! The small picture of the screen on the Layout page: where the dock, the top bar and everything on them are drawn, and
 //! where an item dropped on it goes. Pure.
 
-use crate::ui::config::{Config, Edge};
+use crate::ui::config::{BarForm, Config, Edge};
 use crate::ui::draw::R;
 
 /// What a tile stands for.
@@ -33,7 +33,8 @@ pub struct Gap {
 pub struct Strip {
     pub edge: Edge,
     pub r: R,
-    /// The islands (or the one bar) behind its tiles.
+    pub form: BarForm,
+    /// What is behind its tiles, for its form.
     pub pills: Vec<R>,
     pub tiles: Vec<Tile>,
     pub gaps: Vec<Gap>,
@@ -74,7 +75,7 @@ fn units(p: Part) -> f32 {
     if p == Part::Apps { 3.0 } else { 1.0 }
 }
 
-fn strip(edge: Edge, r: R, groups: Vec<Vec<Bit>>, align: &str, one_bar: bool) -> Strip {
+fn strip(edge: Edge, r: R, groups: Vec<Vec<Bit>>, align: &str, form: BarForm) -> Strip {
     let vertical = edge.vertical();
     let len = if vertical { r.h } else { r.w };
     let parts = |g: &Vec<Bit>| g.iter().filter_map(|b| if let Bit::Tile(p) = b { Some(*p) } else { None }).collect::<Vec<_>>();
@@ -97,16 +98,29 @@ fn strip(edge: Edge, r: R, groups: Vec<Vec<Bit>>, align: &str, one_bar: bool) ->
         "end" => hi,
         _ => ((len - b) / 2.0).min(hi).max(lo),
     };
-    let mut s = Strip { edge, r, pills: Vec::new(), tiles: Vec::new(), gaps: Vec::new(), tile };
+    let mut s = Strip { edge, r, form, pills: Vec::new(), tiles: Vec::new(), gaps: Vec::new(), tile };
     let cross = (THICK - tile) / 2.0;
     // Along the strip and across it, to the picture.
     let at = |u: f32, l: f32| if vertical { R::new(r.x + cross, r.y + u, tile, l) } else { R::new(r.x + u, r.y + cross, l, tile) };
-    if one_bar && n > 0.0 {
-        s.pills.push(r);
+    // From the screen's edge on.
+    let out = |p: R| match edge {
+        Edge::Top => R::new(p.x, p.y - EDGE, p.w, p.h + EDGE),
+        Edge::Bottom => R::new(p.x, p.y, p.w, p.h + EDGE),
+        Edge::Left => R::new(p.x - EDGE, p.y, p.w + EDGE, p.h),
+        Edge::Right => R::new(p.x, p.y, p.w + EDGE, p.h),
+    };
+    if n > 0.0 {
+        match form {
+            BarForm::Floating => s.pills.push(r),
+            BarForm::Bar if vertical => s.pills.push(out(r)),
+            BarForm::Bar => s.pills.push(out(R::new(r.x - EDGE, r.y, r.w + 2.0 * EDGE, r.h))),
+            _ => {}
+        }
     }
     for (g, (from, w)) in groups.iter().zip([(0.0, a), (mid, b), (len - z, z)]) {
-        if !one_bar && w > 0.0 {
-            s.pills.push(if vertical { R::new(r.x, r.y + from, r.w, w) } else { R::new(r.x + from, r.y, w, r.h) });
+        if !form.whole() && w > 0.0 {
+            let p = if vertical { R::new(r.x, r.y + from, r.w, w) } else { R::new(r.x + from, r.y, w, r.h) };
+            s.pills.push(if form == BarForm::Hanging { out(p) } else { p });
         }
         let mut u = from + if w > 0.0 { PAD } else { 0.0 };
         let first = u;
@@ -151,8 +165,8 @@ pub fn picture(c: &Config, frame: R) -> Picture {
     main.extend(zone_bits(c, 4));
     Picture {
         frame,
-        dock: strip(c.dock_edge, side(c.dock_edge, c.bar_edge), vec![zone_bits(c, 5), main, zone_bits(c, 6)], &c.dock_align, c.dock_is_bar()),
-        bar: strip(c.bar_edge, side(c.bar_edge, c.dock_edge), vec![zone_bits(c, 0), zone_bits(c, 1), zone_bits(c, 2)], "center", c.bar_is_bar()),
+        dock: strip(c.dock_edge, side(c.dock_edge, c.bar_edge), vec![zone_bits(c, 5), main, zone_bits(c, 6)], &c.dock_align, if c.dock_is_bar() { BarForm::Bar } else { BarForm::Islands }),
+        bar: strip(c.bar_edge, side(c.bar_edge, c.dock_edge), vec![zone_bits(c, 0), zone_bits(c, 1), zone_bits(c, 2)], "center", c.bar_form()),
     }
 }
 
@@ -204,6 +218,22 @@ mod tests {
                 assert!(t.r.x >= F.x && t.r.right() <= F.right() + 0.5 && t.r.y >= F.y && t.r.bottom() <= F.bottom(), "{e:?} {:?}", t.r);
             }
         }
+    }
+
+    #[test]
+    fn the_picture_has_the_bars_form() {
+        let mut c = Config::default();
+        let pills = |c: &Config| picture(c, F).bar.pills;
+        let (floats, n) = (pills(&c)[0].y, pills(&c).len());
+        assert!(n > 1 && floats > F.y);
+        c.bar_style = "hanging".into();
+        assert!(pills(&c).len() == n && pills(&c).iter().all(|p| p.y == F.y));
+        c.bar_style = "floating".into();
+        assert!(matches!(pills(&c)[..], [p] if p.y > F.y && p.x > F.x));
+        c.bar_style = "bar".into();
+        assert!(matches!(pills(&c)[..], [p] if p.y == F.y && p.x == F.x && p.w == F.w));
+        c.bar_style = "clear".into();
+        assert!(pills(&c).is_empty());
     }
 
     #[test]

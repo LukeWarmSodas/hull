@@ -1,7 +1,7 @@
-//! Notifications: a panel listing other apps' notifications (from Windows' own list), and new ones shown in the island.
+//! Notifications: a panel listing other apps' notifications (from Windows' own list), and new ones shown in a pop-up (see `popup`).
 //!
 //! The list is polled every 3 s on a worker, because the change event needs package identity (RustyFiles measured it).
-//! Island notes: off beside Explorer unless `--banners` (Windows shows its own toasts there), always on in Shell mode, and
+//! Pop-ups: off beside Explorer unless `--banners` (Windows shows its own toasts there), always on in Shell mode, and
 //! held back while Do not disturb is on. Tray balloons that programs send to Hull's tray host become notes too.
 //!
 //! Privacy: texts live in memory only, never in the log.
@@ -249,7 +249,7 @@ pub fn on_list(list: Vec<Toast>) {
         // A screenshot that waits on its card needs no words beside it.
         let shown = super::capture::just_shown();
         for t in new.into_iter().filter(|t| !(shown && t.app_id.starts_with(SNIPPING_TOOL))) {
-            super::island::note(Item::from_toast(&t));
+            super::popup::note(Item::from_toast(&t));
         }
     }
 }
@@ -257,7 +257,7 @@ pub fn on_list(list: Vec<Toast>) {
 pub fn banner_from_balloon(b: Balloon) {
     super::extras::on_note(&b.title, &b.text, &b.app);
     if with_app(|a| notes_on(a)).unwrap_or(false) {
-        super::island::note(Item { app: b.app, title: b.title, body: b.text, ..Default::default() });
+        super::popup::note(Item { app: b.app, title: b.title, body: b.text, ..Default::default() });
     }
 }
 

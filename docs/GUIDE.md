@@ -12,7 +12,7 @@ layered window, so corners are rounded, shadows are soft and clicks pass through
 | Part | What it is |
 |---|---|
 | Top bar | Items in three parts you arrange in Settings (desktops, app in front, the island, a clock, a search button, now playing, tray icons, the keep-awake cup, Wi-Fi/sound/battery as one button, the bell). By default: virtual-desktop switcher (click a number to move there), the app in front, tray icons (the ones Windows would show on its taskbar; the rest behind an arrow, or all of them), a cup while Keep awake is on, network, volume and battery buttons (each with its own hover and press) that open the control centre, and a bell |
-| Island | A black pill at the top centre: date and time; it widens for volume and brightness, grows for a notification, and shows short confirmations ("Wi-Fi off"). Click it for the notifications panel |
+| Island | A black pill at the top centre: date and time, and what goes on beside them. Click it for the calendar. Volume, brightness, short confirmations ("Wi-Fi off") and notifications come in pop-ups below it, never over it |
 | Dock | Floating strip at the bottom: a start button (Windows' four panes, a search glass, or your own picture) that opens the search palette, then one tile per app with its icon (Store apps and Settings included), however many windows it has; a bar marks the app in front, two dots an app with several windows, tiles lift on hover. Small, medium or large; always shown or auto-hidden |
 | Search palette | Apps, files and Hull commands (lock, sleep, settings, dark mode, Wi-Fi, Bluetooth, focus...) in one box; no animation, since a key opens it |
 | Control centre | Wi-Fi, Bluetooth, Airplane, Focus; dark mode, Keep awake (the PC and screen stay on), night light, Hull settings; Windows' power mode (efficiency, balanced, performance); brightness and volume sliders (drag or scroll); now playing with the video's or album's thumbnail; battery, lock, settings, and a power row that asks for a second press |
@@ -30,7 +30,7 @@ Motion follows a few rules: ease-out for things that appear, ease-in-out for thi
 faster than opening, nothing grows from nothing, nothing a key opens animates, and with Windows' "Animation effects" off
 nothing moves at all. The top bar, island and dock hide while a full-screen app is in front.
 
-Focus and Airplane are Hull's own: Focus keeps notifications out of the island (they still collect in the panel);
+Focus and Airplane are Hull's own: Focus keeps notifications from popping up (they still collect in the panel);
 Airplane switches both radios off and back to how they were.
 
 ## Settings
@@ -79,6 +79,8 @@ pinned = []              # programs' paths, or Store apps' IDs ("Microsoft.Windo
 auto_hide = false
 hide_delay = 500
 instant = false
+style = "islands"        # islands | floating | hanging | bar | clear
+size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
 # Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, memory, disk,
 # network, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
@@ -445,7 +447,7 @@ hull.exe --osd --for 60
 | `--alt-tab`, `--win-keys` | Takes over Alt+Tab and Win shortcuts |
 | `--keys-dry-run` | Logs what the keyboard layer would do without blocking any key |
 | `--edge-snap` | Snaps windows dropped at a screen edge (always on in Shell mode; beside Explorer, Windows already does it) |
-| `--banners` | The island shows new notifications beside Explorer (always on in Shell mode) |
+| `--banners` | Pop-ups show new notifications beside Explorer (always on in Shell mode) |
 | `--all` | Everything above |
 | `--for <seconds>` | Stops by itself |
 
@@ -473,8 +475,8 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | `hull selftest launch` | A Store app, a desktop app from its shortcut and a Control Panel item start and show their windows |
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
-| `hull selftest banner` | A notification posted through Windows shows in the island with its app's logo (the test removes it again) |
-| `hull selftest notes` | A click on a notification (corner card, island, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
+| `hull selftest banner` | A notification posted through Windows shows in a pop-up with its app's logo (the test removes it again) |
+| `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
@@ -508,24 +510,36 @@ Shell mode is an experiment. "Shell mode" was tested on 10 and 11 Dec 2026 by en
 | Volume/brightness in the island | Shown in `--shots` | Before Studio: the volume key reached Hull through the shell hook and showed its pop-up |
 | Startup apps | Listing works | Works: a RunOnce entry of the test's own was started and removed |
 | Snap layouts | Self-test passes | Self-test passes, including drag-to-edge (Hull's own) |
-| Notifications | Panel and island pass | Before Studio: Windows still delivered notifications and Hull's banner showed them |
+| Notifications | Panel and pop-up pass | Before Studio: Windows still delivered notifications and Hull's banner showed them |
 
 Hull never sets itself as the Windows shell on its own. Testing Shell mode means signing in to a separate Windows
 account whose shell is set to Hull, or exiting Explorer for a few minutes.
 
 ## Top bar styles and space
 
-`[topbar] style`: **islands** (default) puts each part of the bar (left, centre, right, cut at the island) in a floating
-pill of the island's colour, with the space between them see-through and click-through; **bar** draws one bar across the
-screen with the date and time on it, and the island becomes a sheet that drops down from under the bar for volume,
-brightness and notifications, and folds back into it. `[topbar] reserve` and `[dock] reserve` (default true): windows
-stop at the bar or dock; false, they float over windows. Auto-hidden, neither takes space.
+`[topbar] style` is the bar's shape:
+
+- **islands** (default): each part of the bar (left, centre, right, cut at the island) is a floating pill of the island's
+  colour; the space between them is see-through and click-through.
+- **floating**: one bar with a gap around it.
+- **hanging**: each part grows out of the screen's edge, flat there and rounded on the other side.
+- **bar**: one bar from edge to edge. The screen below it gets rounded corners.
+- **clear**: no background, only a faint shade behind the text so that it can be read on any wallpaper.
+
+On a bar in one piece (floating, bar, clear) the date and time are on the bar itself, and there is no island.
+
+`[topbar] size`: **small**, **medium** (default) or **large**, the bar's height and everything on it. How round the bar is
+follows `corners` like everything else.
+
+`[topbar] reserve` and `[dock] reserve` (default true): windows stop at the bar or dock; false, they float over windows.
+Auto-hidden, neither takes space.
 
 ## Pop-ups
 
 Volume, brightness and Hull's confirmations show in a pill of their own a little apart from the bar (or the dock,
-`[popups] osd = "bottom"`), and step below a notification that is showing. Notifications come from the island, joined
-to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `"bottom-right"`).
+`[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
+below the bar (`notifications = "top"`) or in a corner (`"top-right"`, `"bottom-right"`). None of them ever covers the
+bar, the island or the dock, also while these are hidden or windows may lie under them.
 
 ## The dock
 
@@ -613,7 +627,7 @@ to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `
 
 ## Notifications, the calendar, moving things
 
-- **Clicking a notification** (its corner card, the island, or a card in the notification centre) opens the app it
+- **Clicking a notification** (its pop-up, or a card in the notification centre) opens the app it
   came from and dismisses it. Hull brings up the app's open window, or starts the app; with no app it can find, it
   says so and the notification stays. **A right click on a screenshot's notification** opens the picture in Snipping Tool's editor
   (when Snipping Tool saved it to the Screenshots folder; else Snipping Tool alone). The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
@@ -662,7 +676,7 @@ Written, not yet tried on a second screen (this machine has one).
 - **Every screen** (`[dock] all_monitors`, `[topbar] all_monitors`, off by default): a dock at the bottom and a bar at
   the top of each screen. Screens that come or go are followed.
 - **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen.
-- The island (notifications, media, pop-ups) stays on the main screen. The other screens' bars show the date and time
+- The island and the pop-ups stay on the main screen. The other screens' bars show the date and time
   in its place.
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one
   under the pointer.
@@ -685,7 +699,7 @@ Explorer keeps running hidden (Store apps need it on Windows Home). Beside it, t
 | Windows' part | Hull |
 |---|---|
 | Taskbar, tray, Start | Top bar, dock, tray host; Win opens the search palette |
-| Notification banners | Moved off the screen as they appear (`sys/shell_hide.rs`); the island shows them |
+| Notification banners | Moved off the screen as they appear (`sys/shell_hide.rs`); pop-ups show them |
 | Volume and media pop-up | The volume and media keys are Hull's (`Out::Media`); the island shows the level |
 | Snap bar and snap flyout | Off while Hull runs (`EnableSnapBar`, `EnableSnapAssistFlyout`, put back on exit and by `hull --restore`); dragging a window to the top shows Hull's snap layouts |
 | Task View (Win+Tab) | Hull's Task View: live previews, the virtual desktops, close buttons |

@@ -354,11 +354,10 @@ fn act(line: &str) {
         }
         "note" => {
             let p = |i: usize| parts.get(i).unwrap_or(&"").to_string();
-            super::island::note(super::notif::Item { id: 0, app: p(0), title: p(1), body: p(2), ..Default::default() });
-            super::island::hold();
+            super::popup::note(super::notif::Item { id: 0, app: p(0), title: p(1), body: p(2), ..Default::default() });
             super::popup::hold();
         }
-        "unnote" => super::island::on_timer(),
+        "unnote" => super::popup::film_unnote(),
         "unlevel" => super::popup::film_fade(),
         "list" => {
             let p = |i: usize| parts.get(i).unwrap_or(&"").to_string();

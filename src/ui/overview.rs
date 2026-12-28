@@ -99,7 +99,7 @@ pub fn close() {
 
 /// Where the previews go on a screen of this size: under the desktops, above the line of help. Pure.
 fn room(sw: f32, sh: f32) -> R {
-    let top = super::topbar::HEIGHT + 18.0 + 36.0 + 16.0;
+    let top = super::topbar::height() + 18.0 + 36.0 + 16.0;
     R::new(28.0, top, sw - 56.0, sh - top - 52.0)
 }
 
@@ -147,7 +147,7 @@ fn render(a: &mut App) {
     o.surf.draw(sw, sh, |c| {
         c.rect(0.0, 0.0, sw, sh, theme::BLACK.alpha(0.62));
         // The desktops, along the top.
-        let top = super::topbar::HEIGHT + 18.0;
+        let top = super::topbar::height() + 18.0;
         let (n_d, cur_d) = desktops;
         let dw = 132.0;
         let dx0 = sw / 2.0 - (n_d as f32 * (dw + 10.0) - 10.0) / 2.0;

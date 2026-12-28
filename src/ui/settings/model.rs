@@ -312,15 +312,16 @@ pub fn at_start(c: &Config) -> [bool; 5] {
 
 pub fn seg_options(key: &str) -> &'static [&'static str] {
     match key {
-        "bar_style" | "dock_style" => &["Islands", "One bar"],
+        "bar_style" => &["Islands", "Floating", "Hanging", "One bar", "Clear"],
+        "dock_style" => &["Islands", "One bar"],
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
         "corners" => &["Sharp", "Soft", "Round"],
         "dock_windows" => &["All windows", "This screen's"],
         "osd_pos" => &["Below the bar", "Above the dock"],
-        "note_pos" => &["From the island", "Top right", "Bottom right"],
+        "note_pos" => &["Top middle", "Top right", "Bottom right"],
         "dock_delay" | "bar_delay" => &["Instant", "0.2 s", "0.5 s", "1 s", "2 s"],
-        "dock_size" => &["Small", "Medium", "Large"],
+        "dock_size" | "bar_size" => &["Small", "Medium", "Large"],
         "dock_shelf" => &["When needed", "Always", "Off"],
         "start_button" => &["Windows", "Search", "Hull", "Picture", "None"],
         "tray" => &["Windows' choice", "All"],
@@ -364,7 +365,8 @@ const START: [&str; 5] = ["windows", "search", "hull", "image", "none"];
 pub fn seg_value(c: &Config, key: &str) -> usize {
     let of = |v: &str, all: &[&str], d: usize| all.iter().position(|a| *a == v).unwrap_or(d);
     match key {
-        "bar_style" => c.bar_is_bar() as usize,
+        "bar_style" => config::BAR_FORMS.iter().position(|f| f.1 == c.bar_form()).unwrap_or(0),
+        "bar_size" => of(&c.bar_size, &DOCK_SIZE, 1),
         "dock_style" => c.dock_is_bar() as usize,
         "bar_edge" => EDGES.iter().position(|e| e.0 == c.bar_edge).unwrap_or(0),
         "dock_edge" => EDGES.iter().position(|e| e.0 == c.dock_edge).unwrap_or(0),
@@ -396,7 +398,8 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
 
 pub fn set_seg(c: &mut Config, key: &str, i: usize) {
     match key {
-        "bar_style" => c.bar_style = if i == 1 { "bar" } else { "islands" }.into(),
+        "bar_style" => c.bar_style = config::BAR_FORMS[i.min(4)].0.into(),
+        "bar_size" => c.bar_size = DOCK_SIZE[i.min(2)].into(),
         "dock_style" => c.dock_style = if i == 1 { "bar" } else { "islands" }.into(),
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
@@ -637,8 +640,9 @@ fn bar_rows(c: &Config, st: &State) -> Vec<Row> {
     } else {
         v.push(toggle("bar_reserve", "Keep windows off it", "Windows stop at the bar. Off: it floats over them.", "take up space reserve float maximised"));
     }
-    v.push(seg("bar_style", "Shape", "Islands: each part floats on its own. One bar: a single bar across, and volume and notifications drop down from it.", "style islands bar"));
-    v.push(toggle("bar_all_monitors", "On every screen", "A bar on each screen. The island and its notifications stay on the main one.", "monitor display multiple"));
+    v.push(seg("bar_style", "Shape", "Islands: each part floats on its own. Floating: one bar with a gap around it. Hanging: each part grows out of the screen's edge. One bar: from edge to edge. Clear: no background. How round it is follows Corners, on the Look page.", "style islands bar floating hanging notch clear transparent look"));
+    v.push(seg("bar_size", "Size", "How high the bar is, and how large everything on it.", "height thick small large text icons"));
+    v.push(toggle("bar_all_monitors", "On every screen", "A bar on each screen. The island and the pop-ups stay on the main one.", "monitor display multiple"));
     if c.zone_of("tray").is_some_and(|z| z <= 2) {
         v.extend(tray_rows(st));
     }
@@ -715,7 +719,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
         }
         P_NOTES => vec![
             toggle("dnd", "Do not disturb", "Notifications arrive quietly: no banner and no card. They still wait in the panel, and their app has a dot on the dock.", "quiet silence focus mute"),
-            seg("note_pos", "Notifications appear", "From the island: joined to the bar. A corner: a card of its own.", "position corner banner toast"),
+            seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast"),
             seg("osd_pos", "Volume and brightness appear", "The small pop-up that also says what Hull has just done.", "osd position pill popup pop-up"),
         ],
         P_DAY => {
@@ -916,10 +920,10 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 76] = [
+    const SETTINGS: [&str; 77] = [
         "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
-        "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_all_monitors", "dnd", "note_pos",
+        "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "auto_update", "sign_in", "cli_path",
     ];
 

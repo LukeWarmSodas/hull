@@ -946,7 +946,7 @@ fn render_view(a: &mut App, vi: usize) {
                 }),
                 _ => None,
             };
-            for (z, (u, w)) in super::topbar::drop_parts(len, if bar_style { None } else { Some(if vert { 160.0 } else { 240.0 }) }).into_iter().enumerate() {
+            for (z, (u, w)) in super::topbar::drop_parts(len, if bar_style { None } else { Some(if vert { 160.0 } else { 240.0 }) }, 6.0).into_iter().enumerate() {
                 let p = mapr(u, outer, w, thick);
                 let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { 18.0 });
                 if bar_style {
@@ -2091,7 +2091,6 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 },
-                super::island::TIMER_ISLAND => super::island::on_timer(),
                 super::opening::TIMER_OPENING => super::opening::look(None),
                 super::autohide::TIMER_AUTOHIDE => super::autohide::poll(),
                 super::warm::TIMER_WARM => super::warm::step(),

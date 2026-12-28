@@ -1,8 +1,7 @@
-//! Pop-ups apart from the bar: volume and brightness levels and short confirmations (the OSD), and notifications when they
-//! are not shown from the island. Two windows, so a level never waits behind a notification.
+//! Pop-ups apart from the bar: volume and brightness levels and short confirmations (the OSD), and notifications. Two
+//! windows, so a level never waits behind a notification: it shows below it.
 //!
-//! Volume and brightness keep one place on the screen: clear of where the bar or the dock is when it shows, also while it
-//! is hidden. Each floats a little away from what it is anchored to (below the bar, above the dock, in a corner), in the island's
+//! They keep clear of the bar, the island and the dock, also of where these come out while they are hidden. Each floats a little away from what it is anchored to (below the bar, above the dock, in a corner), in the island's
 //! colour, and slides 8 DIPs in from that side while it fades in (220 ms, strong ease-out; out faster, 160 ms).
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -59,7 +58,6 @@ fn size_of(s: &Show) -> (f32, f32) {
         Show::Level(..) => (300.0, 36.0),
         Show::Note(_) => (380.0, 64.0),
         Show::Hint(_, text) => (draw::measure(text, &Text::new(12.5, theme::text()).w(500)) + 16.0 + 10.0 + 36.0, 34.0),
-        Show::Idle => (0.0, 0.0),
     }
 }
 
@@ -70,7 +68,8 @@ fn anchor(kind: Kind) -> (bool, i32) {
         Kind::Osd => (c.osd_pos != "bottom", 0),
         Kind::Toast => match c.note_pos.as_str() {
             "bottom-right" => (false, 1),
-            _ => (true, 1),
+            "top-right" => (true, 1),
+            _ => (true, 0),
         },
     }
 }
@@ -96,7 +95,7 @@ pub fn show(s: Show) {
     });
 }
 
-/// A notification in the toast pop-up: queued, 5 s each.
+/// A notification: queued, shown one at a time for 5 s each, where the settings say.
 pub fn note(item: Item) {
     let first = with_app(|a| {
         a.toast.queue.push(item);
@@ -155,6 +154,11 @@ pub fn film_fade() {
     on_timer(Kind::Osd);
 }
 
+/// Filming: the notification leaves.
+pub fn film_unnote() {
+    on_timer(Kind::Toast);
+}
+
 fn present_in(a: &mut App, kind: Kind, ms: u32) {
     let p = of(a, kind);
     if anim::reduced() {
@@ -204,18 +208,11 @@ fn on_timer(kind: Kind) {
 
 fn render(a: &mut App, kind: Kind) {
     let (top, side) = anchor(kind);
-    // Below the island while it shows a notification (it hangs from the bar), so the two never overlap.
-    let island_bottom = if matches!(a.island.show, Show::Note(_)) {
-        let top = if super::config::get().bar_is_bar() { super::topbar::HEIGHT - 1.0 } else { super::island::TOP };
-        top + a.island.h.value()
-    } else {
-        0.0
-    };
-    // Past whichever bar is on that side now.
+    // A level or a confirmation goes below a notification in the same place, and follows it as it comes and goes.
+    let under = if kind == Kind::Osd && (top, side) == anchor(Kind::Toast) && a.toast.show.is_some() { (a.toast.pill.h + GAP) * a.toast.t.value() } else { 0.0 };
+    // Past the bar or the dock on that side, whether it is out now or not: nothing covers them, the island included.
     use super::config::Edge;
-    let osd = kind == Kind::Osd;
-    let inset = |a: &App, e: Edge| if osd { super::screens::inset_at_rest(e) } else { super::screens::inset(a, e) };
-    let (in_top, in_bottom, in_right) = (inset(a, Edge::Top), inset(a, Edge::Bottom), inset(a, Edge::Right));
+    let [in_top, in_bottom, in_right] = [Edge::Top, Edge::Bottom, Edge::Right].map(super::screens::inset_at_rest);
     let p = of(a, kind);
     let Some(show) = p.show.clone() else { return };
     let (t, lv) = (p.t.value(), p.level.value());
@@ -247,7 +244,7 @@ fn render(a: &mut App, kind: Kind) {
         _ => s.right - px(in_right + GAP + w) - px(M),
     };
     let y = if top {
-        s.top + px(in_top.max(if side == 0 { island_bottom } else { 0.0 }) + GAP) - px(M)
+        s.top + px(in_top + GAP + under) - px(M)
     } else {
         s.bottom - px(in_bottom + GAP) - px(h) - px(M)
     };
@@ -257,6 +254,10 @@ fn render(a: &mut App, kind: Kind) {
         anim::frame(hwnd);
     } else if t <= 0.001 {
         gdi::hide(hwnd);
+    }
+    // Also after its last frame: that one is where it stays.
+    if kind == Kind::Toast && visible(&a.osd) {
+        gdi::invalidate(a.osd.hwnd);
     }
 }
 

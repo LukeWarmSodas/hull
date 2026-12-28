@@ -5,7 +5,7 @@
 //! | window | module | opened by |
 //! |---|---|---|
 //! | top bar (top edge): desktops, app in front, tray, status | `topbar` | always |
-//! | island (top centre): clock, volume/brightness, notifications | `island` | always |
+//! | island (top centre): clock, what goes on | `island` | always |
 //! | dock (bottom edge) | `taskbar` | always |
 //! | shelf: dragged files that wait | `shelf` | its tile on the dock |
 //! | colour picker | `picker` | Win+Shift+C |
@@ -1057,8 +1057,8 @@ pub fn apply_config(c: &config::Config, first: bool) {
     let size_changed = LAST_SIZE.with(|l| {
         let mut l = l.borrow_mut();
         let key = format!(
-            "{}|{}|{}|{}|{}|{:?}|{:?}|{}|{}|{:?}",
-            c.dock_size, c.dock_reserve, c.bar_reserve, c.dock_all_monitors, c.bar_all_monitors, c.dock_edge, c.bar_edge, c.dock_style, c.bar_style, config::empty()
+            "{}|{}|{}|{}|{}|{:?}|{:?}|{}|{}|{}|{:?}",
+            c.dock_size, c.dock_reserve, c.bar_reserve, c.dock_all_monitors, c.bar_all_monitors, c.dock_edge, c.bar_edge, c.dock_style, c.bar_style, c.bar_size, config::empty()
         );
         let ch = !l.is_empty() && *l != key;
         *l = key;

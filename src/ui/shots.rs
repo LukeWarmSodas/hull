@@ -1,7 +1,7 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
 //! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
-//! "themes", "apps", "notes", "corners", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
+//! "themes", "apps", "notes", "corners", "bars", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -172,8 +172,8 @@ fn steps() -> Vec<Step> {
             super::popup::hold();
         }),
         step_(&[(Win::SceneTop, "scene-bar-note")], || {
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
-            super::island::hold();
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::hold();
         }),
         step_(&[(Win::SceneTop, "scene-islands-volume")], || {
             look(|c| c.bar_style = "islands".into())();
@@ -181,20 +181,19 @@ fn steps() -> Vec<Step> {
             super::popup::hold();
         }),
         step_(&[(Win::SceneTop, "scene-islands-note")], || {
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
-            super::island::hold();
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::hold();
         }),
         step_(&[(Win::SceneTop, "scene-note-top-right")], || {
             super::popup::clear();
-            super::island::on_timer();
             look(|c| c.note_pos = "top-right".into())();
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::popup::hold();
         }),
         step_(&[(Win::SceneBottom, "scene-bottom")], || {
             super::popup::clear();
             look(|c| { c.note_pos = "bottom-right".into(); c.osd_pos = "bottom".into(); })();
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::island::hint(super::draw::icon::CUP, "Keeping awake");
             super::popup::hold();
         }),
@@ -387,10 +386,10 @@ fn steps() -> Vec<Step> {
             super::power_menu::close();
             super::overview::open();
         }),
-        step_(&[(Win::Island, "island-5-notification")], || {
+        step_(&[(Win::SceneTop, "island-5-notification")], || {
             super::overview::close();
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
-            super::island::hold();
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::hold();
         }),
     ]);
     v.extend(settings_pages());
@@ -448,7 +447,7 @@ fn steps() -> Vec<Step> {
 /// Every Settings page, scrolled through.
 fn settings_pages() -> Vec<Step> {
     let mut v = vec![step_(&[], || {
-        super::island::on_timer();
+        super::popup::clear();
         look(|c| {
             c.right.insert(0, "cpu".into());
             c.calendars = list(&["https://calendar.example/secret/basic.ics"]);
@@ -642,6 +641,63 @@ fn battery_steps() -> Vec<Step> {
     v
 }
 
+/// The top bar: every shape in every size with every corner, then on the other edges, and with what drops out of it.
+/// `only`: one shape ("bars-floating"), else all.
+fn bar_steps(only: Option<&str>) -> Vec<Step> {
+    let mut v = vec![step_(&[], || {
+        look(|_| {})();
+        super::extras::shot();
+        super::extras::shot_code();
+    })];
+    let bar = |c: &mut Config, form: &str, size: &str, shape: &str| {
+        (c.bar_style, c.bar_size, c.corners) = (form.into(), size.into(), shape.into());
+        // Drawn at the very edge, whatever else keeps room there.
+        c.bar_reserve = false;
+        (c.left, c.center, c.right) = (list(&["desktops", "app", "weather"]), list(&["island"]), list(&["cpu", "limits", "tray", "awake", "status", "bell"]));
+        c.item_sizes = list(&["cpu:l", "weather:m", "limits:m"]);
+    };
+    for (form, _) in config::BAR_FORMS.into_iter().filter(|f| only.is_none_or(|o| o == f.0)) {
+        for (shape, _) in super::looks::CORNERS {
+            for size in ["small", "medium", "large"] {
+                v.push(step_(&[(Win::SceneTop, &format!("bars-{form}-{shape}-{size}"))], look(move |c| bar(c, form, size, shape))));
+            }
+        }
+        for edge in [config::Edge::Bottom, config::Edge::Left, config::Edge::Right] {
+            v.push(step_(&[(Win::Scene, &format!("bars-{form}-{edge:?}"))], look(move |c| {
+                bar(c, form, "medium", "round");
+                c.set_edge(false, edge);
+            })));
+        }
+        // The picture of the whole screen and moving the bar take a while: not part of the next step.
+        v.push(step_(&[], look(move |c| bar(c, form, "small", "round"))));
+        v.push(step_(&[], || {}));
+        for (shape, size) in [("round", "small"), ("soft", "large"), ("sharp", "medium")] {
+            v.push(step_(&[(Win::SceneTop, &format!("bars-{form}-note-{size}"))], move || {
+                look(move |c| bar(c, form, size, shape))();
+                super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+                super::island::level(super::island::Level::Volume, Some(0.64));
+                super::popup::hold();
+            }));
+            v.push(step_(&[], || {
+                super::popup::clear();
+            }));
+        }
+        v.push(step_(&[(Win::SceneTop, &format!("bars-{form}-control"))], move || {
+            look(move |c| bar(c, form, "large", "soft"))();
+            super::quick::toggle();
+        }));
+        v.push(step_(&[], || super::quick::close(false)));
+        v.push(step_(&[], move || {
+            look(move |c| bar(c, form, "medium", "round"))();
+            super::settings::open();
+        }));
+        v.push(step_(&[(Win::Settings, &format!("bars-{form}-settings"))], || super::settings::shot("topbar", 0.0)));
+        v.push(step_(&[], super::settings::close));
+    }
+    v.push(step_(&[], look(|_| {})));
+    v
+}
+
 /// The same things in each of the three shapes: the control centre, a page of it, the pop-ups, the calendar and Settings.
 fn corner_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
@@ -663,7 +719,7 @@ fn corner_steps() -> Vec<Step> {
         add(Some(Win::SceneBottom), "popups", Box::new(|| {
             quick::close(false);
             super::notif::SAMPLES.store(true, std::sync::atomic::Ordering::SeqCst);
-            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::island::level(super::island::Level::Volume, Some(0.64));
             super::popup::hold();
         }));
@@ -963,11 +1019,11 @@ fn edit_steps() -> Vec<Step> {
 fn hint_steps() -> Vec<Step> {
     use super::itemdrag::{self, Source, Target};
     use super::quick::{self, Detail};
-    let empty = |bar: bool| {
+    let empty = |style: &'static str| {
         look(move |c| {
             (c.left, c.center, c.right) = (vec![], vec![], vec![]);
             (c.dock_left, c.dock_right, c.dock_far_left, c.dock_far_right) = (vec![], vec![], vec![], vec![]);
-            c.bar_style = if bar { "bar".into() } else { "islands".into() };
+            c.bar_style = style.into();
         })
     };
     let drag = |z: usize| {
@@ -976,7 +1032,7 @@ fn hint_steps() -> Vec<Step> {
             itemdrag::shot(Some(Source::Control("dark".into())), Target::Zone(z, 0), (s.right - 420, s.top + 20));
         }
     };
-    let (bar, islands) = (empty(true), empty(false));
+    let (bar, islands, floating, hanging, clear) = (empty("bar"), empty("islands"), empty("floating"), empty("hanging"), empty("clear"));
     let (d1, d2) = (drag(2), drag(2));
     vec![
         step_(&[], quick::toggle),
@@ -994,6 +1050,12 @@ fn hint_steps() -> Vec<Step> {
         step_(&[(Win::SceneTop, "hints-bar")], || {}),
         step_(&[], move || islands()),
         step_(&[(Win::SceneTop, "hints-islands")], d2),
+        step_(&[], floating),
+        step_(&[(Win::SceneTop, "hints-floating")], drag(1)),
+        step_(&[], hanging),
+        step_(&[(Win::SceneTop, "hints-hanging")], drag(1)),
+        step_(&[], clear),
+        step_(&[(Win::SceneTop, "hints-clear")], drag(1)),
         step_(&[], || {
             itemdrag::shot(None, Target::None, (0, 0));
             look(|_| {})();
@@ -1165,7 +1227,7 @@ fn notes_steps() -> Vec<Step> {
         step_(&[(Win::SceneBottom, "notes-card")], move || {
             super::notif::SAMPLES.store(true, std::sync::atomic::Ordering::SeqCst);
             look(|c| c.note_pos = "bottom-right".into())();
-            super::island::note(notes().remove(0));
+            super::popup::note(notes().remove(0));
             super::popup::hold();
         }),
         step_(&[(Win::Notif, "notes-panel")], move || {
@@ -1279,6 +1341,7 @@ pub fn step() {
                 "centre" => centre_steps(),
                 "limits" => limit_steps(),
                 "corners" => corner_steps(),
+                p if p.starts_with("bars") => bar_steps(p.strip_prefix("bars-")),
                 "extras" => extra_steps(),
                 "battery" => battery_steps(),
                 "round" => hint_steps(),

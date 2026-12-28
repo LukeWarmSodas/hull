@@ -19,32 +19,97 @@ use windows::core::w;
 
 use super::anim::{self, Curve, Presence, Tween};
 use super::draw::{self, R, Surface, Text, icon, theme};
-use super::config::{Edge, Size};
+use super::config::{BarForm, Edge, Size};
 use super::extras::{self, Tell};
 use super::screens::Anchor;
 use super::{App, config, gdi, with_app};
 use crate::sys::{self, picture::Picture, status::Battery, tray};
 use crate::util;
 
-/// Height in DIPs (on the top or bottom edge).
-pub const HEIGHT: f32 = 34.0;
-/// Width on a side edge: room for the time.
-const SIDE: f32 = 46.0;
+/// The bar's measures, for its form, its size and its edge. In the bar's own DIPs, which its size makes larger or smaller
+/// (`Surface::zoom`), with everything on it: so what is right in one size is right in each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Geo {
+    pub form: BarForm,
+    pub zoom: f32,
+    /// From the screen's edge to what the bar draws.
+    pub gap: f32,
+    /// How thick that is.
+    pub tall: f32,
+    /// How thick the strip is that windows keep out of.
+    pub strip: f32,
+    /// Half an item's size across the bar.
+    half: f32,
+    /// From the screen's side to the first part.
+    end: f32,
+    /// From a part's end to its first item, and from the bar's end where it is one piece.
+    pad: f32,
+}
 
-/// How thick the bar's strip is now, in DIPs.
+impl Geo {
+    /// Pure.
+    pub fn of(form: BarForm, zoom: f32, vertical: bool) -> Geo {
+        // A side edge needs room for the time.
+        let (gap, tall, after, half) = match (form, vertical) {
+            (BarForm::Islands | BarForm::Clear, false) => (4.0, 26.0, 4.0, 13.0),
+            (BarForm::Islands | BarForm::Clear, true) => (5.0, 36.0, 5.0, 18.0),
+            (BarForm::Floating, false) => (5.0, 30.0, 3.0, 12.0),
+            (BarForm::Floating, true) => (5.0, 42.0, 3.0, 18.0),
+            (BarForm::Hanging, false) => (0.0, 30.0, 4.0, 15.0),
+            (BarForm::Hanging, true) => (0.0, 42.0, 4.0, 21.0),
+            (BarForm::Bar, false) => (0.0, 34.0, 0.0, 13.0),
+            (BarForm::Bar, true) => (0.0, 46.0, 0.0, 18.0),
+        };
+        // An item's lit ground is as far from the end as from the sides (3), so that round ends run alongside each other.
+        let (end, pad) = match form {
+            BarForm::Islands => (6.0, 2.0),
+            BarForm::Hanging => (10.0, 2.0),
+            BarForm::Floating => (6.0, 3.0),
+            BarForm::Bar | BarForm::Clear => (0.0, 6.0),
+        };
+        // The strip is whole DIPs of the screen's: Windows is told of it in pixels.
+        let strip = ((gap + tall + after) * zoom).round() / zoom;
+        let tall = if form == BarForm::Bar { strip } else { tall };
+        Geo { form, zoom, gap, tall, strip, half, end, pad }
+    }
+
+    pub fn now() -> Geo {
+        let c = config::get();
+        Geo::of(c.bar_form(), c.bar_zoom(), c.bar_edge.vertical())
+    }
+
+    /// The same with its lines on whole pixels, `scale` to one of its DIPs. Pure.
+    pub fn sharp(self, scale: f32) -> Geo {
+        let on = |v: f32| (v * scale).round() / scale;
+        Geo { gap: on(self.gap), tall: on(self.gap + self.tall) - on(self.gap), ..self }
+    }
+
+    /// How far the bar's window reaches past its strip: the corners it gives the screen.
+    fn over(&self) -> f32 {
+        if self.form == BarForm::Bar { draw::screen_corner() } else { 0.0 }
+    }
+
+    /// Between the screen's side and the first item of the bar's ends.
+    fn side(&self) -> f32 {
+        if self.form.whole() { self.end + self.pad } else { self.end }
+    }
+}
+
+/// How thick the bar's strip is now, in the screen's DIPs.
 pub fn thickness() -> f32 {
-    if config::get().bar_edge.vertical() { SIDE } else { HEIGHT }
+    let g = Geo::now();
+    (g.strip * g.zoom).round()
 }
 
 /// How far in from the screen's edge the bar's picture reaches (its pills end before its strip does).
 pub fn visible_thickness() -> f32 {
-    let c = config::get();
-    if c.bar_is_bar() { thickness() } else { thickness() / 2.0 + pill_half(c.bar_edge) }
+    let g = Geo::now();
+    (g.gap + g.tall) * g.zoom
 }
 
-/// Half the thickness of an island.
-fn pill_half(e: Edge) -> f32 {
-    if e.vertical() { 18.0 } else { 13.0 }
+/// What is kept free along the top of the screen for a bar there.
+pub fn height() -> f32 {
+    if config::get().bar_edge == Edge::Top { thickness() } else { 34.0 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -165,11 +230,13 @@ pub struct BarView {
     hidden_for_fullscreen: bool,
     /// Where each item was drawn: (zone, its place in the zone, rectangle), for dropping items between them.
     slots: Vec<(usize, usize, R)>,
+    /// How far left of `rest`, and above it, the picture begins (in the bar's DIPs).
+    lead: (f32, f32),
 }
 
 impl BarView {
     fn new(hwnd: HWND, monitor: RECT) -> BarView {
-        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new() }
+        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0) }
     }
 }
 
@@ -374,7 +441,7 @@ pub fn rest(a: &App) -> RECT {
 /// The inner side of what a bar draws, in pixels: (edge, line, screen). See `screens::Anchor`.
 pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     let edge = config::get().bar_edge;
-    let (rest, scale, screen) = with_app(|a| a.topbar.view(hwnd).map(|v| (v.rest, v.surf.scale, v.monitor))).flatten().unwrap_or((RECT::default(), 1.0, gdi::screen()));
+    let (rest, scale, screen) = with_app(|a| a.topbar.view(hwnd).map(|v| (v.rest, v.surf.scale / v.surf.zoom, v.monitor))).flatten().unwrap_or((RECT::default(), 1.0, gdi::screen()));
     (edge, line_of(rest, edge, (visible_thickness() * scale) as i32), screen)
 }
 
@@ -627,10 +694,8 @@ struct Run<'a> {
     pad: f32,
 }
 
-/// A part of the bar cut into runs at the island. Pure.
-fn runs<'a>(sized: &[(&'a str, f32)], bar: bool) -> Vec<Run<'a>> {
-    // As far from the pill's end as a lit item is from its sides.
-    let pad = if bar { 0.0 } else { 2.0 };
+/// A part of the bar cut into runs at the island, `pad` from a run's end to its first item. Pure.
+fn runs<'a>(sized: &[(&'a str, f32)], pad: f32) -> Vec<Run<'a>> {
     let mut out: Vec<Run> = Vec::new();
     let mut cur: Vec<(&str, f32)> = Vec::new();
     let close = |cur: &mut Vec<(&'a str, f32)>, out: &mut Vec<Run<'a>>| {
@@ -869,7 +934,8 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         // Where it cannot say what goes on, the island is a clock; not a second one.
         "island" if (v || cx.on_dock) && cx.island_w <= 0.0 => 0.0,
         "clock" if cx.clock_on_a_line() => super::island::clock_width() + 20.0,
-        "island" | "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + 10.0,
+        // In a pill of its own the round ends leave less room for the date.
+        "island" | "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
         "island" | "clock" if cx.on_dock => clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
@@ -948,13 +1014,15 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
     match item {
         "desktops" => {
             let n = cx.desks.0.clamp(1, 9);
-            let dr = if v { R::new(cc - 12.0, x, 24.0, w) } else { R::new(x, cc - 12.0, w, 24.0) };
-            c.rrect(dr.x, dr.y, dr.w, dr.h, 12.0, theme::fill());
-            c.rrect_line(dr.x, dr.y, dr.w, dr.h, 12.0, theme::border(), 1.0);
+            // As far from its pill's sides as from its end.
+            let t = if IN_PILL.with(|p| p.get()) { cx.half * 2.0 - 4.0 } else { (cx.half * 2.0).min(24.0) };
+            let dr = if v { R::new(cc - t / 2.0, x, t, w) } else { R::new(x, cc - t / 2.0, w, t) };
+            c.rrect(dr.x, dr.y, dr.w, dr.h, t / 2.0, theme::fill());
+            c.rrect_line(dr.x, dr.y, dr.w, dr.h, t / 2.0, theme::border(), 1.0);
             let cell = |i: f32| if v { R::new(dr.x, dr.y + 2.0 + i * CELL, dr.w, CELL) } else { R::new(dr.x + 2.0 + i * CELL, dr.y, CELL, dr.h) };
             let here = cell(cx.dx);
-            let here = if v { R::new(here.x + 2.0, here.y, 20.0, CELL) } else { R::new(here.x, here.y + 2.0, CELL, 20.0) };
-            c.rrect(here.x, here.y, here.w, here.h, 10.0, theme::fill_sel().alpha(1.4));
+            let here = if v { R::new(here.x + 2.0, here.y, t - 4.0, CELL) } else { R::new(here.x, here.y + 2.0, CELL, t - 4.0) };
+            c.rrect(here.x, here.y, here.w, here.h, t / 2.0 - 2.0, theme::fill_sel().alpha(1.4));
             for i in 0..n {
                 let r = cell(i as f32);
                 let on = i == cx.desks.1;
@@ -986,7 +1054,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             });
             hits.push((slot, Hit::Clock));
         }
-        // The Bar style: the date and time on the bar itself (the island's sheet drops from here).
+        // A bar in one piece: the date and time on the bar itself.
         "island" => {
             let (hv, pr) = is(Hit::Clock);
             let mut at = Vec::new();
@@ -1178,11 +1246,11 @@ fn with_word(c: &mut draw::Canvas, cx: &Ctx, id: &str, slot: R, picture: impl Fn
 pub const DROP_WORDS: [&str; 3] = ["Drop it here for the left", "Drop it here for the centre", "Drop it here for the right"];
 
 /// The three parts of an empty bar `len` long, as start and length: thirds that fill it, or islands `island` long at its
-/// ends and in the middle. Pure.
-pub fn drop_parts(len: f32, island: Option<f32>) -> [(f32, f32); 3] {
+/// ends, `end` from them, and in the middle. Pure.
+pub fn drop_parts(len: f32, island: Option<f32>, end: f32) -> [(f32, f32); 3] {
     match island {
         None => [0.0, 1.0, 2.0].map(|i| (len / 3.0 * i, len / 3.0)),
-        Some(w) => [(6.0, w), ((len - w) / 2.0, w), (len - 6.0 - w, w)],
+        Some(w) => [(end, w), ((len - w) / 2.0, w), (len - end - w, w)],
     }
 }
 
@@ -1245,7 +1313,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         layout: a.quick.layout.clone(),
         on_dock,
         edge: if on_dock { cfg.dock_edge } else { cfg.bar_edge },
-        half: if on_dock { cfg.tile() / 2.0 - 1.0 } else { pill_half(cfg.bar_edge) },
+        half: if on_dock { cfg.tile() / 2.0 - 1.0 } else { Geo::now().half },
         in_use: (!a.extras.in_use.mic.is_empty(), !a.extras.in_use.camera.is_empty()),
         limits: a.extras.limits.iter().map(|l| (l.name.clone(), l.worst())).collect(),
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
@@ -1278,9 +1346,10 @@ pub fn draw_row(c: &mut draw::Canvas, items: &[String], x: f32, cc: f32, cx: &Ct
     out
 }
 
-/// Whether the three parts of a bar (their lengths) leave each other alone, the middle one in the middle. Pure.
-fn fits(left: f32, middle: f32, right: f32, width: f32) -> bool {
-    let end = |w: f32| if w > 0.0 { w + 6.0 + RUN_GAP } else { 0.0 };
+/// Whether the three parts of a bar (their lengths) leave each other alone, `side` from the screen's sides, the middle one
+/// in the middle. Pure.
+fn fits(left: f32, middle: f32, right: f32, width: f32, side: f32) -> bool {
+    let end = |w: f32| if w > 0.0 { w + side + RUN_GAP } else { 0.0 };
     if middle > 0.0 { end(left).max(end(right)) <= (width - middle) / 2.0 } else { end(left) + end(right) <= width }
 }
 
@@ -1303,9 +1372,16 @@ fn render_view(a: &mut App, vi: usize) {
     let moving = !tb.desk_x.done() || !tb.arrow.done() || reveal_moving;
     let edge = cfg.bar_edge;
     let vert = edge.vertical();
+    let tb = &mut a.topbar;
+    tb.views[vi].surf.set_zoom(cfg.bar_zoom());
     let scale = tb.views[vi].surf.scale;
     let rest = tb.views[vi].rest;
-    let thick = thickness();
+    let geo = Geo::now().sharp(scale);
+    let (form, thick, over) = (geo.form, geo.strip, geo.over());
+    let whole = form.whole();
+    // One piece begins with its own margin; a part has one at both its ends.
+    let pad = if whole { 0.0 } else { geo.pad };
+    let side = geo.side();
     // Its length along the edge.
     let width = if vert { rest.bottom - rest.top } else { rest.right - rest.left } as f32 / scale;
     let zones = [cfg.left.clone(), cfg.center.clone(), cfg.right.clone()];
@@ -1313,10 +1389,10 @@ fn render_view(a: &mut App, vi: usize) {
         ctx.squeeze = step;
         let long = |items: &Vec<String>| {
             let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), width_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
-            let runs = runs(&sized, cfg.bar_is_bar());
+            let runs = runs(&sized, pad);
             runs.iter().map(|r| r.width).sum::<f32>() + RUN_GAP * runs.len().saturating_sub(1) as f32
         };
-        if fits(long(&zones[0]), long(&zones[1]), long(&zones[2]), width) {
+        if fits(long(&zones[0]), long(&zones[1]), long(&zones[2]), width, side) {
             break;
         }
     }
@@ -1324,45 +1400,84 @@ fn render_view(a: &mut App, vi: usize) {
     let mut slots: Vec<(usize, usize, R)> = Vec::new();
     let mut island_x = None;
     let tb = &mut a.topbar;
-    let bar_style = cfg.bar_is_bar();
+    let mut edges = (0.0, 0.0);
     // The island is the main screen's; another screen's bar shows the date and time itself, in a pill of its own when
     // each part is.
     let main = vi == 0;
     let v = &mut tb.views[vi];
-    IN_PILL.with(|p| p.set(!bar_style));
-    let ph = pill_half(edge);
+    IN_PILL.with(|p| p.set(!whole));
     let empty = cfg.bar_is_empty();
-    let (sw, sh) = if vert { (thick, width) } else { (width, thick) };
+    let total = thick + over;
+    let (sw, sh) = if vert { (total, width) } else { (width, total) };
+    // At the bottom and at the right the picture begins above, or left of, the strip.
+    match edge {
+        Edge::Bottom => edges.1 = over,
+        Edge::Right => edges.0 = over,
+        _ => {}
+    }
+    v.lead = edges;
     v.surf.draw(sw, sh, |c| {
-        if bar_style {
-            c.ground(0.0, 0.0, sw, sh, 0.0);
-            edge_line(c, edge, sw, sh);
+        // From (along the bar, in from the screen's edge) to the picture.
+        let at = |u: f32, n: f32| match edge {
+            Edge::Top => (u, n),
+            Edge::Bottom => (u, total - n),
+            Edge::Left => (n, u),
+            Edge::Right => (total - n, u),
+        };
+        let area = |u: f32, n: f32, w: f32, t: f32| {
+            let (a, b) = (at(u, n), at(u + w, n + t));
+            R::new(a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs())
+        };
+        let mid = at(0.0, geo.gap + geo.tall / 2.0);
+        let cy = if vert { mid.0 } else { mid.1 };
+        let on_px = |v: f32| (v * scale).round() / scale;
+        // A part of the bar, and its background.
+        let pill = |x: f32, w: f32| area(on_px(x), geo.gap, on_px(x + w) - on_px(x), geo.tall);
+        let back = |c: &mut draw::Canvas, p: R| {
+            if form == BarForm::Hanging {
+                c.hanging(p, edge, 13.0);
+            } else {
+                c.ground(p.x, p.y, p.w, p.h, 13.0);
+                c.rrect_line(p.x, p.y, p.w, p.h, 13.0, theme::border(), 1.0);
+            }
+        };
+        if !(empty && form == BarForm::Clear) {
+            match form {
+                BarForm::Islands | BarForm::Hanging => {}
+                BarForm::Floating => {
+                    let p = pill(geo.end, width - geo.end * 2.0);
+                    c.panel_close(p.x, p.y, p.w, p.h, 15.0);
+                }
+                BarForm::Bar => {
+                    let p = area(0.0, 0.0, width, thick);
+                    c.ground(p.x, p.y, p.w, p.h, 0.0);
+                    if over > 0.0 { c.screen_corners(width, thick, over, at) } else { edge_line(c, edge, p.w, p.h) }
+                }
+                BarForm::Clear => shade(c, edge, sw, sh),
+            }
         }
-        let cy = thick / 2.0;
-        // A pill along the bar.
-        let pill = |x: f32, w: f32| if vert { R::new(cy - ph, x, ph * 2.0, w) } else { R::new(x, cy - ph, w, ph * 2.0) };
         if empty {
             // Out only while something is dragged: where to drop it. The whole bar, or the three islands it can have.
             let over = match target {
                 super::itemdrag::Target::Zone(z @ 0..=2, _) => Some(z),
                 _ => None,
             };
-            let parts = drop_parts(width, if bar_style { None } else { Some(if vert { 140.0 } else { 220.0 }) });
-            if bar_style {
-                let (a, b) = (1.0, width - 2.0);
-                let p = if vert { R::new(1.0, a, thick - 2.0, b) } else { R::new(a, 1.0, b, thick - 2.0) };
+            let one = form == BarForm::Bar;
+            let parts = drop_parts(width, if one { None } else { Some(if vert { 140.0 } else { 220.0 }) }, side);
+            if one {
+                let p = area(1.0, 1.0, width - 2.0, thick - 2.0);
                 c.rrect_line(p.x, p.y, p.w, p.h, 2.0, theme::accent().alpha(0.6), 1.0);
             }
             for (z, (x, w)) in parts.into_iter().enumerate() {
-                let p = if bar_style { if vert { R::new(0.0, x, thick, w) } else { R::new(x, 0.0, w, thick) } } else { pill(x, w) };
-                let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { 13.0 });
-                if !bar_style {
+                let p = if one { area(x, 0.0, w, thick) } else { pill(x, w) };
+                let (lit, r) = (over == Some(z), if one { 0.0 } else { 13.0 });
+                if matches!(form, BarForm::Islands | BarForm::Hanging | BarForm::Clear) {
                     c.ground(p.x, p.y, p.w, p.h, r);
                 }
                 if lit {
                     c.rrect(p.x, p.y, p.w, p.h, r, theme::accent().alpha(0.18));
                 }
-                if !bar_style {
+                if !one {
                     c.rrect_line(p.x, p.y, p.w, p.h, r, theme::accent().alpha(if lit { 1.0 } else { 0.6 }), 1.0);
                 }
                 let col = if lit { theme::text() } else { theme::text_2() };
@@ -1376,36 +1491,32 @@ fn render_view(a: &mut App, vi: usize) {
         for (z, items) in zones.iter().enumerate() {
             let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), width_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
             let place = |item: &str| items.iter().position(|i| i == item).unwrap_or(0);
-            let runs = runs(&sized, bar_style);
+            let runs = runs(&sized, pad);
             let total: f32 = runs.iter().map(|r| r.width).sum::<f32>() + RUN_GAP * runs.len().saturating_sub(1) as f32;
             let mut x = match z {
-                0 => 6.0,
+                0 => side,
                 1 => (width - total) / 2.0,
-                _ => width - 6.0 - total,
+                _ => width - side - total,
             };
             for run in runs {
                 if run.island {
                     slots.push((z, place("island"), pill(x, run.width)));
                 }
                 if run.island && main && edge == Edge::Top {
-                    // The island draws itself (Islands style); on the Bar style the date and time sit on the bar.
+                    // The island draws itself, unless the bar is one piece: the date and time sit on it then.
                     island_x = Some(x + run.width / 2.0);
-                    if bar_style {
+                    if whole {
                         draw_item(c, "island", x, run.width, cy, &ctx, &mut hits);
                     }
                 } else if run.island {
-                    if !bar_style {
-                        let p = pill(x, run.width);
-                        c.ground(p.x, p.y, p.w, p.h, 13.0);
-                        c.rrect_line(p.x, p.y, p.w, p.h, 13.0, theme::border(), 1.0);
+                    if !whole {
+                        back(c, pill(x, run.width));
                     }
                     draw_item(c, "island", x, run.width, cy, &ctx, &mut hits);
                 } else {
-                    if !bar_style {
-                        // A pill of its own, the island's colour.
-                        let p = pill(x, run.width);
-                        c.ground(p.x, p.y, p.w, p.h, 13.0);
-                        c.rrect_line(p.x, p.y, p.w, p.h, 13.0, theme::border(), 1.0);
+                    if !whole {
+                        // A piece of its own, the island's colour.
+                        back(c, pill(x, run.width));
                     }
                     let mut ix = x + run.pad;
                     let mut draw_run = |c: &mut draw::Canvas| {
@@ -1415,8 +1526,12 @@ fn render_view(a: &mut App, vi: usize) {
                             ix += w + GAP;
                         }
                     };
-                    if bar_style {
+                    if whole {
                         draw_run(c);
+                    } else if form == BarForm::Hanging {
+                        c.push_clip(pill(x, run.width));
+                        draw_run(c);
+                        c.pop_clip();
                     } else {
                         // Nothing of an item (its hover look, a pressed shrink) goes past its pill's edge.
                         let p = pill(x, run.width).inset(1.0);
@@ -1427,9 +1542,9 @@ fn render_view(a: &mut App, vi: usize) {
             }
         }
         // An item being dragged would land here: a short accent bar between its neighbours.
-        if let super::itemdrag::Target::Zone(z, at) = target {
+        if let super::itemdrag::Target::Zone(z, place) = target {
             if z < 3 {
-                let x = marker_x(&slots, z, at, width, vert);
+                let x = marker_x(&slots, z, place, width, vert);
                 let m = if vert { R::new(cy - 11.0, x - 1.5, 22.0, 3.0) } else { R::new(x - 1.5, cy - 11.0, 3.0, 22.0) };
                 c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::accent());
             }
@@ -1437,10 +1552,10 @@ fn render_view(a: &mut App, vi: usize) {
     });
     v.hits = hits;
     v.slots = slots;
-    let off = ((1.0 - reveal) * (thick + 4.0) * scale) as i32;
+    let off = ((1.0 - reveal) * (total + 4.0) * scale) as i32;
     if !v.hidden_for_fullscreen {
         let (x, y) = slid(rest, edge, off);
-        v.surf.present(x, y, 1.0);
+        v.surf.present(x - v.surf.px(edges.0), y - v.surf.px(edges.1), 1.0);
     }
     if moving {
         anim::frame(hwnd);
@@ -1453,7 +1568,7 @@ fn render_view(a: &mut App, vi: usize) {
     }
     // The island sits where the layout put it (or shows its clock nowhere).
     let (dx, shown) = match island_x {
-        Some(x) => (x - width / 2.0, !cfg.bar_is_bar()),
+        Some(x) => (x - width / 2.0, !whole),
         None => (0.0, false),
     };
     if (a.island.dx - dx).abs() > 0.5 || a.island.idle_shown != shown {
@@ -1514,6 +1629,24 @@ pub fn slid(r: RECT, edge: Edge, off: i32) -> (i32, i32) {
         Edge::Left => (r.left - off, r.top),
         Edge::Right => (r.left + off, r.top),
     }
+}
+
+/// Behind the items of a clear bar: the background's colour, fading out from the screen's edge, so that they can be read on
+/// any wallpaper.
+fn shade(c: &mut draw::Canvas, edge: Edge, w: f32, h: f32) {
+    let s = theme::solid();
+    // Even behind the text, white wallpaper or not, then out in a soft curve: its end does not show.
+    let mut stops: Vec<(f32, draw::Color)> = (0..=8)
+        .map(|i| i as f32 / 8.0)
+        .map(|t| {
+            let k = ((t - 0.45) / 0.55).clamp(0.0, 1.0);
+            (t, s.alpha(0.72 * (1.0 - k * k * (3.0 - 2.0 * k))))
+        })
+        .collect();
+    if matches!(edge, Edge::Bottom | Edge::Right) {
+        stops = stops.into_iter().rev().map(|(t, k)| (1.0 - t, k)).collect();
+    }
+    if edge.vertical() { c.rrect_hgrad(0.0, 0.0, w, h, 0.0, &stops) } else { c.rrect_vgrad(0.0, 0.0, w, h, 0.0, &stops) }
 }
 
 /// The hairline along a bar's inner side.
@@ -1713,7 +1846,8 @@ fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
 /// A rectangle of a bar in screen pixels, where it is while the bar shows.
 fn to_screen(v: &BarView, r: R) -> RECT {
     let s = v.surf.scale;
-    gdi::rect(v.rest.left + (r.x * s) as i32, v.rest.top + (r.y * s) as i32, v.rest.left + (r.right() * s) as i32, v.rest.top + (r.bottom() * s) as i32)
+    let (left, top) = (v.rest.left - v.surf.px(v.lead.0), v.rest.top - v.surf.px(v.lead.1));
+    gdi::rect(left + (r.x * s) as i32, top + (r.y * s) as i32, left + (r.right() * s) as i32, top + (r.bottom() * s) as i32)
 }
 
 /// Screenshot mode: the main bar's item under a pretend pointer ("more", "bell", "clock"; "" for none).
@@ -2410,11 +2544,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_shape_and_size_has_even_margins() {
+        for (_, form) in config::BAR_FORMS {
+            for zoom in [0.9, 1.0, 1.2] {
+                for vertical in [false, true] {
+                    let g = Geo::of(form, zoom, vertical);
+                    let what = format!("{form:?} {zoom} {vertical}");
+                    // Windows is told a whole number of DIPs, and what is drawn stays inside them.
+                    let px = g.strip * zoom;
+                    assert!((px - px.round()).abs() < 0.001 && g.gap + g.tall <= g.strip + 0.3, "{what}");
+                    assert!(g.half * 2.0 <= g.tall, "{what}: items inside the bar");
+                    // A lit item is as far from its pill's sides as from its end.
+                    if !form.whole() {
+                        assert_eq!(g.half * 2.0, g.tall, "{what}");
+                    }
+                    if form == BarForm::Floating {
+                        assert_eq!(g.tall / 2.0 - g.half, g.pad, "{what}");
+                    }
+                    for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5] {
+                        let k = scale * zoom;
+                        let s = g.sharp(k);
+                        for line in [s.gap * k, (s.gap + s.tall) * k] {
+                            assert!((line - line.round()).abs() < 0.01, "{what} at {scale}: on whole pixels");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn parts_of_a_bar_keep_off_each_other() {
-        assert!(fits(300.0, 200.0, 300.0, 1000.0));
-        assert!(!fits(420.0, 200.0, 0.0, 1000.0), "into the middle");
-        assert!(!fits(0.0, 200.0, 420.0, 1000.0));
-        assert!(fits(500.0, 0.0, 400.0, 1000.0) && !fits(600.0, 0.0, 420.0, 1000.0), "nothing in the middle");
+        assert!(fits(300.0, 200.0, 300.0, 1000.0, 6.0));
+        assert!(!fits(420.0, 200.0, 0.0, 1000.0, 6.0), "into the middle");
+        assert!(!fits(0.0, 200.0, 420.0, 1000.0, 6.0));
+        assert!(fits(500.0, 0.0, 400.0, 1000.0, 6.0) && !fits(600.0, 0.0, 420.0, 1000.0, 6.0), "nothing in the middle");
     }
 
     #[test]

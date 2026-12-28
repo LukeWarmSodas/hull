@@ -182,6 +182,8 @@ pub enum Shape {
     Soft,
     /// Pills and circles, and wide curves on panels.
     Round,
+    /// Just as it is given, for what has worked its corners out already (never a setting).
+    Exact,
 }
 
 impl Shape {
@@ -200,6 +202,9 @@ impl Shape {
         if r <= 0.0 || half <= 0.0 {
             return 0.0;
         }
+        if self == Shape::Exact {
+            return r.min(half);
+        }
         // Lines and dots, and a big circle (the colour picker's glass).
         if half <= LINE_HALF {
             return r.min(if self == Shape::Sharp { 1.0 } else { half });
@@ -208,6 +213,7 @@ impl Shape {
             return half;
         }
         match self {
+            Shape::Exact => r.min(half),
             Shape::Sharp => (r * 0.22).min(4.0),
             Shape::Soft => r.min(half * SOFT),
             // A row, a button or a field becomes a pill, a checkbox a circle. A picture's square stays a square.
@@ -251,6 +257,15 @@ fn shape() -> Shape {
 
 fn corner(w: f32, h: f32, r: f32) -> f32 {
     shape().corner(w, h, r)
+}
+
+/// How round the corners are that an edge-to-edge bar gives the screen.
+pub fn screen_corner() -> f32 {
+    match shape() {
+        Shape::Sharp => 0.0,
+        Shape::Round => 16.0,
+        _ => 10.0,
+    }
 }
 
 /// The first `part` of the way around a square of `r` from its middle to its sides, with corners of `k`, from the middle of
@@ -1055,6 +1070,8 @@ pub struct Surface {
     pub w: i32,
     pub h: i32,
     pub scale: f32,
+    /// Everything larger or smaller than the screen asks for (the top bar's size); in `scale` already.
+    pub zoom: f32,
     dc: HDC,
     bmp: HBITMAP,
     old: HGDIOBJ,
@@ -1073,6 +1090,7 @@ impl Surface {
             w: 0,
             h: 0,
             scale: super::gdi::dpi(hwnd) as f32 / 96.0,
+            zoom: 1.0,
             dc: HDC::default(),
             bmp: HBITMAP::default(),
             old: HGDIOBJ::default(),
@@ -1083,9 +1101,13 @@ impl Surface {
         }
     }
 
+    pub fn set_zoom(&mut self, zoom: f32) {
+        self.zoom = zoom;
+        self.scale = super::gdi::dpi(self.hwnd) as f32 / 96.0 * zoom;
+    }
+
     fn ensure(&mut self, w: i32, h: i32) -> bool {
-        let scale = super::gdi::dpi(self.hwnd) as f32 / 96.0;
-        self.scale = scale;
+        self.scale = super::gdi::dpi(self.hwnd) as f32 / 96.0 * self.zoom;
         if w == self.w && h == self.h && !self.bmp.is_invalid() {
             return true;
         }
@@ -1163,7 +1185,9 @@ impl Surface {
 
     /// Paints a `w` x `h` DIP picture.
     pub fn draw(&mut self, w: f32, h: f32, f: impl FnOnce(&mut Canvas)) {
-        let (pw, ph) = ((w * self.scale).ceil() as i32, (h * self.scale).ceil() as i32);
+        // A whole number of pixels said in DIPs comes back a hair off.
+        let whole = |v: f32| (v * self.scale - 0.01).ceil() as i32;
+        let (pw, ph) = (whole(w), whole(h));
         if !self.ensure(pw, ph) {
             return;
         }
@@ -1641,6 +1665,69 @@ impl Canvas<'_> {
                 self.grounds.push(Ground { x: (x * m.M11 + m.M31) * k, y: (y * m.M22 + m.M32) * k, w: w * m.M11 * k, h: h * m.M22 * k, r: corner(w, h, r) * m.M11 * k });
             }
         }
+    }
+
+    /// A panel that grows out of a screen's edge, or out of a bar there: the background and a hairline, flat at `edge` and
+    /// with `r`'s corners on the other side.
+    pub fn hanging(&mut self, p: R, edge: super::config::Edge, r: f32) {
+        use super::config::Edge;
+        const PAST: f32 = 40.0;
+        let k = corner(p.w, p.h, r);
+        let b = match edge {
+            Edge::Top => R::new(p.x, p.y - PAST, p.w, p.h + PAST),
+            Edge::Bottom => R::new(p.x, p.y, p.w, p.h + PAST),
+            Edge::Left => R::new(p.x - PAST, p.y, p.w + PAST, p.h),
+            Edge::Right => R::new(p.x, p.y, p.w + PAST, p.h),
+        };
+        self.push_clip(p);
+        self.with_shape(Shape::Exact, |c| {
+            c.ground(b.x, b.y, b.w, b.h, k);
+            c.rrect_line(b.x, b.y, b.w, b.h, k, theme::border(), 1.0);
+        });
+        self.pop_clip();
+    }
+
+    /// The corners a bar gives the screen below it, `r` each, and the hairline along the bar's inner side and around them.
+    /// `len`: the bar's length; `at`: from (along the bar, in from the screen's edge) to a point; `thick`: how far in the
+    /// bar reaches.
+    pub fn screen_corners(&mut self, len: f32, thick: f32, r: f32, at: impl Fn(f32, f32) -> (f32, f32)) {
+        const STEPS: usize = 16;
+        // From the bar's side to its inner line, around the middle of the corner's circle.
+        let arc = |k: f32, far: bool| -> Vec<(f32, f32)> {
+            (0..=STEPS)
+                .map(|i| {
+                    let a = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
+                    let (u, v) = (r - k * a.cos(), thick + r - k * a.sin());
+                    at(if far { len - u } else { u }, v)
+                })
+                .collect()
+        };
+        let col = theme::solid().alpha(solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()));
+        for far in [false, true] {
+            let mut p = arc(r, far);
+            p.push(at(if far { len } else { 0.0 }, thick));
+            self.polygon(&p, col);
+        }
+        let mut line = arc(r + 0.5, false);
+        line.extend(arc(r + 0.5, true).into_iter().rev());
+        self.polyline(&line, theme::border(), 1.0);
+    }
+
+    fn polygon(&mut self, p: &[(f32, f32)], c: Color) {
+        let Some(&(x, y)) = p.first() else { return };
+        let _ = || -> windows::core::Result<()> {
+            unsafe {
+                let g = res().d2d.CreatePathGeometry()?;
+                let s = g.Open()?;
+                s.BeginFigure(Vector2 { X: x, Y: y }, D2D1_FIGURE_BEGIN_FILLED);
+                s.AddLines(&p[1..].iter().map(|p| Vector2 { X: p.0, Y: p.1 }).collect::<Vec<_>>());
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                s.Close()?;
+                self.brush.SetColor(&c.d2d());
+                self.rt.FillGeometry(&g, self.brush, None);
+            }
+            Ok(())
+        }();
     }
 
     fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {

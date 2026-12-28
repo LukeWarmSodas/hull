@@ -101,9 +101,10 @@ pub struct Config {
     pub bar_instant: bool,
     /// Shown always, the top bar takes its strip of the screen; false: it floats over windows.
     pub bar_reserve: bool,
-    /// "islands": each part of the bar is a floating pill of its own; "bar": one bar across the screen, the date and time
-    /// on it, and volume and notifications dropping down from it.
+    /// What the bar looks like (see `BarForm`): "islands", "floating", "hanging", "bar" or "clear".
     pub bar_style: String,
+    /// "small", "medium" or "large": the bar and everything on it.
+    pub bar_size: String,
     /// Items in each part of the bar, in order: desktops, app, island, clock, search, media, tray, awake, status, bell.
     pub left: Vec<String>,
     pub center: Vec<String>,
@@ -118,7 +119,7 @@ pub struct Config {
     // [popups]
     /// Volume, brightness and confirmations: "top" (just below the bar) or "bottom" (just above the dock).
     pub osd_pos: String,
-    /// Notifications: "top" (from the island, joined to the bar), "top-right" or "bottom-right" (a card of their own).
+    /// Notifications: "top" (the middle, below the bar), "top-right" or "bottom-right".
     pub note_pos: String,
     /// Do not disturb: notifications go quietly to the panel, no banner.
     pub dnd: bool,
@@ -577,6 +578,7 @@ impl Default for Config {
             bar_instant: false,
             bar_reserve: true,
             bar_style: "islands".into(),
+            bar_size: "medium".into(),
             left: list(&["desktops", "app"]),
             center: list(&["island"]),
             right: list(&["tray", "awake", "status", "bell"]),
@@ -674,6 +676,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.bar_instant = d.bar_instant;
             c.bar_reserve = d.bar_reserve;
             c.bar_style = d.bar_style;
+            c.bar_size = d.bar_size;
             c.show_app_name = d.show_app_name;
             c.bar_all_monitors = d.bar_all_monitors;
             c.set_edge(false, d.bar_edge);
@@ -735,6 +738,30 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
 
 /// Accent colours the Settings app offers.
 pub const ACCENTS: [u32; 6] = [0x7c8cff, 0x5eead4, 0xa3e635, 0xfbbf24, 0xf472b6, 0xe4e4e7];
+
+/// What the top bar looks like. How round it is follows the corners of the look.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum BarForm {
+    /// Each part floats on its own.
+    Islands,
+    /// One bar, clear of the screen's edges.
+    Floating,
+    /// Each part grows out of the screen's edge.
+    Hanging,
+    /// One bar from edge to edge, the screen below it with corners of its own.
+    Bar,
+    /// Nothing behind the items but a faint shade.
+    Clear,
+}
+
+pub const BAR_FORMS: [(&str, BarForm); 5] = [("islands", BarForm::Islands), ("floating", BarForm::Floating), ("hanging", BarForm::Hanging), ("bar", BarForm::Bar), ("clear", BarForm::Clear)];
+
+impl BarForm {
+    /// The bar is one piece, with the date and time on it (else a piece for each part, the island being one).
+    pub fn whole(self) -> bool {
+        matches!(self, BarForm::Floating | BarForm::Bar | BarForm::Clear)
+    }
+}
 
 impl Config {
     /// Takes back one change (`before` to `after`) and nothing else: what was changed since, here or elsewhere, stays. Pure.
@@ -818,9 +845,17 @@ impl Config {
         self.bar_reserve && !self.bar_auto_hide && !empty().1
     }
 
-    /// One bar across the screen (else separate islands).
-    pub fn bar_is_bar(&self) -> bool {
-        self.bar_style == "bar"
+    pub fn bar_form(&self) -> BarForm {
+        BAR_FORMS.iter().find(|f| f.0 == self.bar_style).map_or(BarForm::Islands, |f| f.1)
+    }
+
+    /// How much larger or smaller the top bar and what is on it are drawn.
+    pub fn bar_zoom(&self) -> f32 {
+        match self.bar_size.as_str() {
+            "small" => 0.9,
+            "large" => 1.2,
+            _ => 1.0,
+        }
     }
 
     /// The dock tile size in DIPs.
@@ -878,7 +913,7 @@ impl Config {
         o += "\n[topbar]\n";
         o += &format!("auto_hide = {}\nhide_delay = {}\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", b(self.bar_auto_hide), self.bar_hide_delay, b(self.bar_instant));
         o += &format!("reserve = {}   # true: windows stop below the bar; false: it floats over them\n", b(self.bar_reserve));
-        o += &format!("style = {}   # islands (each part a pill of its own), bar (one bar across)\n", q(&self.bar_style));
+        o += &format!("style = {}   # islands (each part floats), floating (one bar, clear of the edge), hanging (parts from the edge), bar (edge to edge), clear (no background)\nsize = {}   # small, medium, large\n", q(&self.bar_style), q(&self.bar_size));
         o += &format!("all_monitors = {}   # a top bar on every screen\nedge = {}   # top, bottom, left, right\n", b(self.bar_all_monitors), q(self.bar_edge.name()));
         o += &format!("# Items: {}\n", BAR_ITEMS.iter().map(|b| item_name(b.0)).collect::<Vec<_>>().join(", "));
         o += &format!("left = {}\ncenter = {}\nright = {}\n", z(&self.left), z(&self.center), z(&self.right));
@@ -886,7 +921,7 @@ impl Config {
         o += &format!("tray_show = {}   # programs always on the bar, e.g. [\"discord.exe\"]\ntray_hide = {}   # programs always behind the arrow\ntray_order = {}   # the order they were dragged into\n", l(&self.tray_show), l(&self.tray_hide), l(&self.tray_order));
         o += "\n[popups]\n";
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
-        o += &format!("notifications = {}   # top (from the island), top-right, bottom-right\n", q(&self.note_pos));
+        o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
         o += "\n[clipboard]\n";
         o += &format!("history = {}   # Win+V lists what was copied\n", b(self.clipboard_history));
@@ -1071,7 +1106,8 @@ impl Config {
                 ("popups", "osd") if s == "top" || s == "bottom" => c.osd_pos = s,
                 ("popups", "notifications") if ["top", "top-right", "bottom-right"].contains(&s.as_str()) => c.note_pos = s,
                 ("topbar", "reserve") => c.bar_reserve = flag(),
-                ("topbar", "style") if s == "bar" || s == "islands" => c.bar_style = s,
+                ("topbar", "style") if BAR_FORMS.iter().any(|f| f.0 == s) => c.bar_style = s,
+                ("topbar", "size") if ["small", "medium", "large"].contains(&s.as_str()) => c.bar_size = s,
                 ("dock", "hide_delay") => c.dock_hide_delay = ms(500),
                 ("dock", "instant") => c.dock_instant = flag(),
                 ("topbar", "instant") => c.bar_instant = flag(),

@@ -11,7 +11,7 @@ use super::picture::{self, Part, Picture, Strip};
 use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, what_of};
 use crate::ui::anim::{self, Curve, Tween};
 use crate::ui::commands::{self, COMMANDS};
-use crate::ui::config::{self, BAR_ITEMS, CONTROLS, Config, GESTURES};
+use crate::ui::config::{self, BAR_ITEMS, BarForm, CONTROLS, Config, Edge, GESTURES};
 use crate::ui::draw::{self, Canvas, Color, R, Text, hex, icon, theme};
 use crate::ui::looks::{self, BACKDROPS, LOOKS};
 use crate::ui::quick::{self, Act};
@@ -1087,9 +1087,12 @@ impl Page<'_> {
         let frame = R::new(self.cx, y, self.cw, h);
         let p = picture::picture(self.cfg, frame);
         c.rrect(frame.x, frame.y, frame.w, frame.h, 10.0, theme::stage().lerp(theme::accent(), 0.07));
+        // What touches the screen's edge ends with its corners.
+        c.with_clip(frame.x, frame.y, frame.w, frame.h, 10.0, 1.0, |c| {
+            self.strip(c, &p.bar, false);
+            self.strip(c, &p.dock, true);
+        });
         c.rrect_line(frame.x, frame.y, frame.w, frame.h, 10.0, theme::border().alpha(1.6), 1.0);
-        self.strip(c, &p.bar, false);
-        self.strip(c, &p.dock, true);
         // In the middle: what is under the pointer, or what to do.
         let drag = self.s.drag.as_ref().filter(|d| d.on);
         let say = match (drag, self.s.hover) {
@@ -1128,12 +1131,42 @@ impl Page<'_> {
                 c.text(t, s.r.x, s.r.y, s.r.w, s.r.h, &Text::new(12.0, theme::muted()).center());
             }
         }
-        if chosen || hot {
-            c.rrect_line(o.x, o.y, o.w, o.h, 12.0, if chosen { theme::accent() } else { theme::text().alpha(0.35) }, if chosen { 1.5 } else { 1.0 });
+        let touches = matches!(s.form, BarForm::Hanging | BarForm::Bar);
+        let round = if chosen { theme::accent() } else { theme::text().alpha(0.35) };
+        // Around it; what touches the screen's edge has its own outline lit.
+        let lit = (chosen || hot) && touches && !s.pills.is_empty();
+        if (chosen || hot) && !lit {
+            c.rrect_line(o.x, o.y, o.w, o.h, 12.0, round, if chosen { 1.5 } else { 1.0 });
         }
         for p in &s.pills {
-            c.rrect(p.x, p.y, p.w, p.h, 10.0, theme::solid());
-            c.rrect_line(p.x, p.y, p.w, p.h, 10.0, theme::border().alpha(1.4), 1.0);
+            // Flat where it meets the screen's edge; a whole bar has the screen's own corners there.
+            let mut b = *p;
+            if touches {
+                c.push_clip(*p);
+                let far = 20.0;
+                match s.edge {
+                    Edge::Top => (b.y, b.h) = (if s.form == BarForm::Bar { b.y } else { b.y - far }, b.h + far),
+                    Edge::Bottom => (b.y, b.h) = (if s.form == BarForm::Bar { b.y - far } else { b.y }, b.h + far),
+                    Edge::Left => (b.x, b.w) = (if s.form == BarForm::Bar { b.x } else { b.x - far }, b.w + far),
+                    Edge::Right => (b.x, b.w) = (if s.form == BarForm::Bar { b.x - far } else { b.x }, b.w + far),
+                }
+            }
+            c.rrect(b.x, b.y, b.w, b.h, 10.0, theme::solid());
+            c.rrect_line(b.x, b.y, b.w, b.h, 10.0, if lit { round } else { theme::border().alpha(1.4) }, if lit { 1.5 } else { 1.0 });
+            if s.form == BarForm::Bar {
+                // Its inner side, straight across.
+                let (col, t) = if lit { (round, 1.5) } else { (theme::border().alpha(1.4), 1.0) };
+                let l = match s.edge {
+                    Edge::Top => R::new(p.x, p.bottom() - t, p.w, t),
+                    Edge::Bottom => R::new(p.x, p.y, p.w, t),
+                    Edge::Left => R::new(p.right() - t, p.y, t, p.h),
+                    Edge::Right => R::new(p.x, p.y, t, p.h),
+                };
+                c.rrect(l.x, l.y, l.w, l.h, 0.0, col);
+            }
+            if touches {
+                c.pop_clip();
+            }
         }
         for t in &s.tiles {
             let r = t.r;

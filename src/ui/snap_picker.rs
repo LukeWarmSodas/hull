@@ -60,7 +60,7 @@ pub fn open(target: HWND) {
         let (w, h) = (sp.surf.px(W + M * 2.0), sp.surf.px(H + M * 2.0));
         let s = gdi::screen();
         let x = ((wr.left + wr.right) / 2 - w / 2).clamp(0, s.right - w);
-        let y = (wr.top + sp.surf.px(8.0) - sp.surf.px(M)).clamp(gdi::work_area().top.max(s.top) - sp.surf.px(M), s.bottom - h);
+        let y = (wr.top + sp.surf.px(8.0) - sp.surf.px(M)).clamp(super::screens::free_top(s, sp.surf.scale) + sp.surf.px(8.0) - sp.surf.px(M), s.bottom - h);
         sp.origin = (x, y);
         sp.open = true;
         sp.hover = None;
@@ -142,7 +142,7 @@ fn drag_tick() {
                 let sp = &mut a.snap;
                 let (w, _) = (sp.surf.px(W + M * 2.0), sp.surf.px(H + M * 2.0));
                 sp.target = target;
-                sp.origin = ((mon.left + mon.right) / 2 - w / 2, gdi::work_area().top.max(mon.top) + gdi::px(hwnd, 10) - sp.surf.px(M));
+                sp.origin = ((mon.left + mon.right) / 2 - w / 2, super::screens::free_top(mon, sp.surf.scale) + gdi::px(hwnd, 10) - sp.surf.px(M));
                 sp.open = true;
                 sp.hover = None;
                 render(a);

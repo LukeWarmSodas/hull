@@ -78,7 +78,7 @@ from the wallpaper itself. Change anything after that.
 
 ### A dock and a bar for any edge
 
-Bottom, top, left or right, floating islands or one bar, always there or hidden until you touch the edge. One tile per app,
+Bottom, top, left or right, floating islands or one bar (the top bar in five shapes and three sizes), always there or hidden until you touch the edge. One tile per app,
 live previews, unread dots, pinned apps, optional magnification. Settings shows a picture of your screen: drag items where
 you want them.
 

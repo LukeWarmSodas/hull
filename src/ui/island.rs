@@ -1,28 +1,27 @@
-//! The island: one black pill at the top centre. Idle it shows the date and time; it morphs wider for volume and brightness,
-//! taller for a notification, and back. It replaces both the volume pop-up and the notification banners, so nothing else
-//! pops up on screen.
+//! The island: one black pill at the top centre with the date and time, and what goes on beside them. On a bar in one piece
+//! the bar shows them itself, and there is no island. Volume, brightness, confirmations and notifications come in pop-ups of
+//! their own below it (see `popup`), so nothing ever covers it.
 //!
 //! The window is fixed in size and mostly transparent: clicks pass through every pixel the pill does not cover.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::AtomicU8;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
 use super::draw::{self, R, Surface, Text, icon, theme};
+use super::config::BarForm;
 use super::notif::Item;
+use super::topbar::Geo;
 use super::{App, gdi, with_app};
 use crate::util;
 
-pub const TIMER_ISLAND: usize = 10;
-
-/// What the island shows now (0 idle, 1 level, 2 notification, 3 hint), for the self-tests.
+/// What the pop-ups show now (0 nothing, 1 level, 2 notification, 3 hint), for the self-tests.
 pub static MODE: AtomicU8 = AtomicU8::new(0);
 
 const WIN_W: f32 = 520.0;
-const WIN_H: f32 = 100.0;
-pub const TOP: f32 = 4.0;
+const WIN_H: f32 = 48.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Level {
@@ -32,40 +31,24 @@ pub enum Level {
 
 #[derive(Clone, Debug)]
 pub enum Show {
-    Idle,
     /// `None`: muted.
     Level(Level, Option<f32>),
     Note(Item),
     Hint(&'static str, String),
 }
 
-impl Show {
-    fn code(&self) -> u8 {
-        match self {
-            Show::Idle => 0,
-            Show::Level(..) => 1,
-            Show::Note(_) => 2,
-            Show::Hint(..) => 3,
-        }
-    }
-}
-
 pub struct Island {
     pub hwnd: HWND,
     surf: Surface,
-    pub show: Show,
-    pub w: Tween,
-    pub h: Tween,
-    content: Tween,
-    level: Tween,
-    queue: Vec<Item>,
+    w: Tween,
+    h: Tween,
     pill: R,
     minute: String,
     /// What is beside the clock now, and where each was drawn last.
     row: Vec<Part>,
     hits: Vec<(R, &'static str)>,
     /// Where the top bar's layout puts the island: its centre's offset from the screen's centre (DIPs), and whether the
-    /// idle clock shows at all (it still appears for volume and notifications).
+    /// it shows at all.
     pub dx: f32,
     pub idle_shown: bool,
     /// Nothing of it can be seen, and it was drawn since.
@@ -79,12 +62,8 @@ impl Island {
         Island {
             hwnd,
             surf: Surface::new(hwnd),
-            show: Show::Idle,
             w: Tween::new(140.0),
             h: Tween::new(26.0),
-            content: Tween::new(1.0),
-            level: Tween::new(0.0),
-            queue: Vec::new(),
             pill: R::default(),
             minute: String::new(),
             row: Vec::new(),
@@ -279,39 +258,9 @@ pub fn part_click(id: &'static str) {
 }
 
 fn idle_size(a: &App) -> (f32, f32) {
-    // The Bar style: idle, the sheet is folded away under the bar (the bar shows the date and time itself).
-    (row_width(&parts(a)).min(WIN_W), if super::config::get().bar_is_bar() { 0.0 } else { 26.0 })
-}
-
-fn size_for(a: &App, s: &Show) -> (f32, f32) {
-    match s {
-        Show::Idle => idle_size(a),
-        Show::Level(..) => (300.0, 36.0),
-        Show::Note(_) => (380.0, 64.0),
-        Show::Hint(_, text) => (draw::measure(text, &Text::new(12.5, theme::text()).w(500)) + 16.0 + 10.0 + 36.0, 34.0),
-    }
-}
-
-fn set_show(a: &mut App, s: Show) {
-    let same_kind = std::mem::discriminant(&a.island.show) == std::mem::discriminant(&s);
-    let (w, h) = size_for(a, &s);
-    MODE.store(s.code(), Ordering::SeqCst);
-    a.island.w.to(w, 300, Curve::Drawer);
-    a.island.h.to(h, 300, Curve::Drawer);
-    if !same_kind || matches!(s, Show::Note(_)) {
-        a.island.content.set(0.0);
-        a.island.content.to(1.0, 220, Curve::Out);
-    }
-    a.island.show = s;
-    gdi::invalidate(a.island.hwnd);
-    // Keep it above the top bar and other always-on-top windows.
-    draw::show(a.island.hwnd, true, false);
-}
-
-fn arm(a: &App, ms: u32) {
-    unsafe {
-        let _ = SetTimer(Some(a.taskbar.hwnd), TIMER_ISLAND, ms, None);
-    }
+    // On a bar in one piece the date and time are the bar's own, and there is no island while nothing goes on.
+    let g = Geo::now();
+    (row_width(&parts(a)).min(WIN_W), if g.form.whole() { 0.0 } else { g.tall })
 }
 
 /// Volume or brightness changed: the pop-up shows a level meter for a moment (apart from the bar).
@@ -322,67 +271,6 @@ pub fn level(kind: Level, value: Option<f32>) {
 /// A short confirmation ("Wi-Fi off"), in the pop-up.
 pub fn hint(icon: &'static str, text: impl Into<String>) {
     super::popup::show(Show::Hint(icon, text.into()));
-}
-
-/// A notification: queued, shown one at a time for 5 s each; from the island (joined to the bar), or in the pop-up at the
-/// corner the settings name.
-pub fn note(item: Item) {
-    // It hangs from a bar on the top edge; with the bar elsewhere (or nothing on it), a card in the corner.
-    let c = super::config::get();
-    if c.note_pos != "top" || c.bar_edge != super::config::Edge::Top || super::config::empty().1 {
-        super::popup::note(item);
-        return;
-    }
-    let first = with_app(|a| {
-        a.island.queue.push(item);
-        !matches!(a.island.show, Show::Note(_))
-    })
-    .unwrap_or(false);
-    if first {
-        next_note();
-    }
-}
-
-fn next_note() {
-    with_app(|a| {
-        let Some(item) = a.island.queue.first().cloned() else {
-            set_show(a, Show::Idle);
-            return;
-        };
-        if let Ok(mut t) = super::notif::LAST_BANNER.lock() {
-            *t = item.title.clone();
-        }
-        super::notif::BANNERS_SHOWN.fetch_add(1, Ordering::SeqCst);
-        set_show(a, Show::Note(item));
-        arm(a, 5000);
-    });
-}
-
-/// Keeps what is showing until the next change (screenshot mode).
-pub fn hold() {
-    with_app(|a| unsafe {
-        let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_ISLAND);
-    });
-}
-
-pub fn on_timer() {
-    let was_note = with_app(|a| {
-        unsafe {
-            let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_ISLAND);
-        }
-        let n = matches!(a.island.show, Show::Note(_));
-        if n && !a.island.queue.is_empty() {
-            a.island.queue.remove(0);
-        }
-        n
-    })
-    .unwrap_or(false);
-    let more = with_app(|a| !a.island.queue.is_empty()).unwrap_or(false);
-    if was_note && more {
-        next_note();
-    } else {
-        with_app(|a| set_show(a, Show::Idle));
-    }
 }
 
 /// Once a second: redraw when the minute changes.
@@ -398,14 +286,12 @@ pub fn tick() {
                 super::extras::redraw(a, &["clock", "island", "event"]);
             }
             a.island.minute = m;
-            if super::config::get().bar_is_bar() || (row_width(&row) - row_width(&a.island.row)).abs() > 0.5 {
+            if super::config::get().bar_form().whole() || (row_width(&row) - row_width(&a.island.row)).abs() > 0.5 {
                 gdi::invalidate(a.topbar.hwnd);
             }
-            if matches!(a.island.show, Show::Idle) {
-                let (w, h) = idle_size(a);
-                a.island.w.to(w, 300, Curve::Drawer);
-                a.island.h.to(h, 300, Curve::Drawer);
-            }
+            let (w, h) = idle_size(a);
+            a.island.w.to(w, 300, Curve::Drawer);
+            a.island.h.to(h, 300, Curve::Drawer);
             gdi::invalidate(a.island.hwnd);
         }
     });
@@ -414,11 +300,9 @@ pub fn tick() {
 /// The settings changed (font, size, clock): the idle pill takes its new size.
 pub fn refit() {
     with_app(|a| {
-        if matches!(a.island.show, Show::Idle) {
-            let (w, h) = idle_size(a);
-            a.island.w.to(w, 200, Curve::Drawer);
-            a.island.h.to(h, 200, Curve::Drawer);
-        }
+        let (w, h) = idle_size(a);
+        a.island.w.to(w, 200, Curve::Drawer);
+        a.island.h.to(h, 200, Curve::Drawer);
         gdi::invalidate(a.island.hwnd);
         // The bar keeps its place free.
         gdi::invalidate(a.topbar.hwnd);
@@ -434,74 +318,45 @@ pub fn hidden(on: bool) {
 fn render(a: &mut App) {
     let hwnd = a.island.hwnd;
     let row = parts(a);
+    let reveal = if a.island.idle_shown { a.bar_reveal.value() } else { 0.0 };
     let is = &mut a.island;
-    is.row = row;
-    let (w, h, k) = (is.w.value(), is.h.value(), is.content.value());
-    let lv = is.level.value();
-    let show = is.show.clone();
-    let cfg = super::config::get();
-    let bar = cfg.bar_is_bar();
-    // The Bar style: a sheet hanging from the bar's lower edge, growing down from it.
-    let pill = R::new((WIN_W - w) / 2.0, if bar { 0.0 } else { TOP }, w, h);
+    let (w, h) = (is.w.value(), is.h.value());
+    let moving = !is.w.done() || !is.h.done() || a.bar_reveal.moving();
+    is.surf.set_zoom(super::config::get().bar_zoom());
+    let geo = Geo::now().sharp(is.surf.scale);
+    let pill = R::new((WIN_W - w) / 2.0, geo.gap, w, if is.h.done() { h.min(geo.tall) } else { h });
     is.pill = pill;
-    // With the top bar auto-hidden, the idle clock hides with it. The Bar style folds the sheet away instead.
-    let reveal = if bar { 1.0 } else if matches!(is.show, Show::Idle) { if is.idle_shown { a.bar_reveal.value() } else { 0.0 } } else { 1.0 };
-    let moving = !is.w.done() || !is.h.done() || !is.content.done() || !is.level.done() || a.bar_reveal.moving();
-    let a_bar_reveal = a.bar_reveal.value();
-    let is = &mut a.island;
-    // Slid away with the bar, or folded under it: not drawn again until it shows.
-    let away = !moving && if bar { h < 1.0 } else { reveal <= 0.0 } && !super::shots::active() && !super::film::on();
+    // Slid away with the bar, or the bar shows the time itself: not drawn again until it shows.
+    let away = !moving && (reveal <= 0.0 || h < 1.0) && !super::shots::active() && !super::film::on();
     if std::mem::replace(&mut is.away, away) && away {
+        is.row = row;
         return;
     }
-    let row = std::mem::take(&mut is.row);
     let mut hits = Vec::new();
     is.surf.draw(WIN_W, WIN_H, |c| {
-        if bar && h < 1.0 || w < 1.0 {
+        if h < 1.0 || w < 1.0 {
             return;
         }
-        let r = if bar { (h / 2.0).min(16.0) } else { (h / 2.0).min(22.0) };
-        let lift = ((h - 26.0) / 38.0).clamp(0.0, 1.0);
-        if lift > 0.0 {
-            c.shadow(pill.x, pill.y, pill.w, pill.h, r, lift * 0.9);
-        }
-        if bar {
-            // Square at the top, where it meets the bar; the bar's own colour.
-            c.push_clip(pill);
-            c.ground(pill.x, pill.y - 24.0, pill.w, pill.h + 24.0, r);
-            c.pop_clip();
-            c.push_clip(R::new(pill.x - 1.0, pill.y + 0.5, pill.w + 2.0, pill.h + 1.0));
-            c.rrect_line(pill.x + 0.5, pill.y - 24.0, pill.w - 1.0, pill.h + 24.0 - 0.5, r, theme::border(), 1.0);
-            c.pop_clip();
+        if geo.form == BarForm::Hanging {
+            c.hanging(pill, super::config::Edge::Top, 13.0);
         } else {
-            c.ground(pill.x, pill.y, pill.w, pill.h, r);
-            c.rrect_line(pill.x, pill.y, pill.w, pill.h, r, theme::border(), 1.0);
+            c.ground(pill.x, pill.y, pill.w, pill.h, 13.0);
+            c.rrect_line(pill.x, pill.y, pill.w, pill.h, 13.0, theme::border(), 1.0);
         }
-        c.with_clip(pill.x, pill.y, pill.w, pill.h, r, k, |c| match &show {
-            Show::Idle => hits = draw_row(c, pill, &row),
-            s => draw_content(c, pill, s, lv),
-        });
+        c.with_clip(pill.x, pill.y, pill.w, pill.h, 13.0, 1.0, |c| hits = draw_row(c, pill, &row));
     });
     (is.row, is.hits) = (row, hits);
     let (sx, sy) = origin(&is.surf);
-    let sx = sx + (is.dx * is.surf.scale) as i32;
-    // Under the bar (over its border line), where the bar is now.
-    let sy = if bar { sy + ((super::topbar::HEIGHT - 1.0) * is.surf.scale) as i32 - ((1.0 - a_bar_reveal) * (super::topbar::HEIGHT + 4.0) * is.surf.scale) as i32 } else { sy };
-    let off = ((1.0 - reveal) * 44.0 * is.surf.scale) as i32;
-    is.surf.present(sx, sy - off, 1.0);
+    let s = is.surf.scale;
+    is.surf.present(sx + (is.dx * s) as i32, sy - ((1.0 - reveal) * (geo.strip + 10.0) * s) as i32, 1.0);
     if moving {
         anim::frame(hwnd);
-        // The volume pop-up keeps below a notification as it grows.
-        if super::popup::visible(&a.osd) {
-            gdi::invalidate(a.osd.hwnd);
-        }
     }
 }
 
-/// What a pill shows when it is not idle, drawn inside `pill` (the island, and the pop-up for volume, hints and notifications).
+/// What a pop-up shows, drawn inside `pill`.
 pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
     match show {
-            Show::Idle => {}
             Show::Level(kind, value) => {
                 let cy = pill.cy();
                 let ix = pill.x + 22.0;
@@ -560,65 +415,35 @@ fn origin(s: &Surface) -> (i32, i32) {
     (scr.left + (scr.right - scr.left - s.px(WIN_W)) / 2, scr.top)
 }
 
-thread_local! {
-    static NOTE: std::cell::RefCell<Option<Item>> = const { std::cell::RefCell::new(None) };
-}
-
 fn on_click(x: i32, y: i32, right: bool) {
-    let mut live = None;
+    // None: beside it. What is live beside the clock, when that was clicked.
     let what = with_app(|a| {
         let (dx, dy) = a.island.surf.dip(x, y);
-        if !a.island.pill.contains(dx, dy) {
-            return 0;
-        }
-        match &a.island.show {
-            Show::Note(it) => {
-                NOTE.with(|n| *n.borrow_mut() = Some(it.clone()));
-                2
-            }
-            Show::Idle if !right => {
-                live = a.island.hits.iter().find(|h| h.0.contains(dx, dy)).map(|h| h.1).filter(|id| *id != "clock");
-                1
-            }
-            Show::Idle => 3,
-            _ => 0,
-        }
+        a.island.pill.contains(dx, dy).then(|| a.island.hits.iter().find(|h| h.0.contains(dx, dy)).map(|h| h.1).filter(|id| *id != "clock"))
     })
-    .unwrap_or(0);
-    match what {
-        // The idle island is the clock: the calendar, under it.
-        1 => {
-            // As the bar's own item: the same place as a click on a clock, or a key.
-            let at = with_app(|a| {
-                let s = a.island.surf.scale;
-                let w = gdi::window_rect(a.island.hwnd);
-                let p = a.island.pill;
-                (a.topbar.hwnd, gdi::rect(w.left + (p.x * s) as i32, w.top + (p.y * s) as i32, w.left + (p.right() * s) as i32, w.top + (p.bottom() * s) as i32))
-            });
-            if let Some((h, r)) = at {
-                super::screens::anchor_at(h, r, false);
-            }
-            match live {
-                Some(id) => part_click(id),
-                None => super::calendar::toggle(),
-            }
+    .flatten();
+    let Some(live) = what else { return };
+    if right {
+        let at = with_app(|a| (a.topbar.hwnd, gdi::window_rect(a.island.hwnd)));
+        if let Some((h, r)) = at {
+            super::item_menu::for_item("island", super::screens::anchor_of(h, r, false));
         }
-        3 => {
-            let at = with_app(|a| (a.topbar.hwnd, gdi::window_rect(a.island.hwnd)));
-            if let Some((h, r)) = at {
-                super::item_menu::for_item("island", super::screens::anchor_of(h, r, false));
-            }
-        }
-        2 => {
-            // Its app comes forward and it goes; one with no app to open stays as it is.
-            if let Some(it) = NOTE.with(|n| n.borrow_mut().take()) {
-                let opened = if right { super::notif::edit(&it) } else { super::notif::open(&it) };
-                if opened {
-                    on_timer();
-                }
-            }
-        }
-        _ => {}
+        return;
+    }
+    // As the bar's own item: the same place as a click on a clock, or a key.
+    let at = with_app(|a| {
+        let s = a.island.surf.scale;
+        let w = gdi::window_rect(a.island.hwnd);
+        let p = a.island.pill;
+        (a.topbar.hwnd, gdi::rect(w.left + (p.x * s) as i32, w.top + (p.y * s) as i32, w.left + (p.right() * s) as i32, w.top + (p.bottom() * s) as i32))
+    });
+    if let Some((h, r)) = at {
+        super::screens::anchor_at(h, r, false);
+    }
+    match live {
+        Some(id) => part_click(id),
+        // The clock: the calendar, under it.
+        None => super::calendar::toggle(),
     }
 }
 
