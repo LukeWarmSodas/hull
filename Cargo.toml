@@ -109,6 +109,12 @@ windows = { version = "0.62", features = [
     "ApplicationModel",
     "UI_Notifications",
     "UI_Notifications_Management",
+    # Glass: the compositor blurs what is behind a panel.
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "System",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
 ] }
 
 windows-numerics = "0.3"

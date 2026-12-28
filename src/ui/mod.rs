@@ -24,6 +24,7 @@ pub mod calendar;
 pub mod capture;
 pub mod clipboard;
 pub mod ghost;
+pub mod glass;
 pub mod itemdrag;
 pub mod item_menu;
 pub mod codes;
@@ -1090,7 +1091,8 @@ pub fn apply_config(c: &config::Config, first: bool) {
             sys::clip::listen(h, hears);
         }
     }
-    if (c.glass > 0 || c.wallpaper_colours) != config::has_wallpaper() {
+    see_through();
+    if c.wallpaper_colours != config::has_wallpaper() {
         wallpaper_changed();
     }
     quick::apply_state(c);
@@ -1124,6 +1126,8 @@ pub enum Kept {
     /// Which programs use the microphone or the camera.
     InUse,
     Wallpaper,
+    /// Dark or light, and whether things may be see-through.
+    Look,
 }
 
 static FOLLOWING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1150,10 +1154,11 @@ fn follow_kept() {
         w.key(Kept::Tray as usize, sys::tray::PROMOTED);
         w.key(Kept::InUse as usize, sys::in_use::WHERE);
         w.key(Kept::Wallpaper as usize, sys::wallpaper::WHERE);
+        w.key(Kept::Look as usize, sys::status::LOOK);
         loop {
-            let on = [Kept::Settings, Kept::Desktops, Kept::Tray, Kept::InUse, Kept::Wallpaper].into_iter().filter(|k| w.has(*k as usize)).fold(0, |v, k| v | 1 << k as u32);
+            let on = [Kept::Settings, Kept::Desktops, Kept::Tray, Kept::InUse, Kept::Wallpaper, Kept::Look].into_iter().filter(|k| w.has(*k as usize)).fold(0, |v, k| v | 1 << k as u32);
             if FOLLOWING.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
-                crate::log!("changes Windows tells of: {on:05b} (settings file, desktops, tray, microphone and camera, wallpaper)");
+                crate::log!("changes Windows tells of: {on:06b} (settings file, desktops, tray, microphone and camera, wallpaper, Windows' look)");
             }
             if on == 0 {
                 return;
@@ -1168,7 +1173,7 @@ fn follow_kept() {
                     break;
                 }
             }
-            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, extras::look_in_use), (Kept::Wallpaper, wallpaper_changed)] {
+            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, extras::look_in_use), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, see_through)] {
                 if ids.contains(&(k as usize)) {
                     ui_call(f);
                 }
@@ -1177,10 +1182,22 @@ fn follow_kept() {
     });
 }
 
-/// The wallpaper is another one, or the settings ask for it for the first time: its colours and its blurred copy are read.
+/// Whether panels can be glass may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
+pub fn see_through() {
+    let was = glass::on();
+    glass::refresh(config::get().glass > 0);
+    if glass::on() != was {
+        redraw_all();
+        island::refit();
+    }
+    // Its page says what is missing.
+    settings::refresh();
+}
+
+/// The wallpaper is another one, or the settings ask for it for the first time: its colours are read.
 pub fn wallpaper_changed() {
     let c = config::get();
-    if c.glass == 0 && !c.wallpaper_colours {
+    if !c.wallpaper_colours {
         // Nothing needs it: nor is it kept.
         config::set_wallpaper(None);
         return;

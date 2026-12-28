@@ -22,6 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use super::glass::Ground;
 use crate::sys::picture::{Handle, Picture, Trace};
 
 // ---------------------------------------------------------------------------------------------------------------- colour
@@ -162,25 +163,13 @@ pub fn set_look(c: &crate::ui::config::Config) {
 
 static FONTS: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
 static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-/// How much of the wallpaper is seen through the ground of panels and bars, 0 to 100 (`[look] glass`), and its blurred copy.
+/// How see-through the ground of panels and bars is, 0 to 100 (`[look] glass`).
 static GLASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-static GLASS_PICTURE: std::sync::Mutex<Option<std::sync::Arc<crate::sys::image::Image>>> = std::sync::Mutex::new(None);
 
-pub fn set_glass_picture(p: Option<std::sync::Arc<crate::sys::image::Image>>) {
-    if let Ok(mut g) = GLASS_PICTURE.lock() {
-        *g = p;
-    }
-}
-
-/// The picture behind the glass, and how solid the colour over it is: never so little that text on it is hard to read. None: no
-/// glass now.
-fn glass() -> Option<(std::sync::Arc<crate::sys::image::Image>, f32)> {
-    let g = GLASS.load(std::sync::atomic::Ordering::Relaxed);
-    if g == 0 {
-        return None;
-    }
-    let p = GLASS_PICTURE.lock().ok()?.clone()?;
-    Some((p, 1.0 - g as f32 / 100.0 * 0.42))
+/// How solid the ground is: never so little that text on it is hard to read, whatever window is behind it. What is blurred
+/// disturbs less. Pure.
+fn solidity(glass: u32, blurred: bool) -> f32 {
+    1.0 - glass.min(100) as f32 / 100.0 * if blurred { 0.65 } else { 0.42 }
 }
 
 /// How round corners are, in percent of how they are drawn (see `looks`).
@@ -976,9 +965,8 @@ pub struct Surface {
     /// How many times it was drawn, and when last.
     drawings: u32,
     drew: std::time::Instant,
-    /// Where it was last shown (screen pixels), and where that was when it was drawn: the glass shows the wallpaper there.
-    at: (i32, i32),
-    drawn_at: (i32, i32),
+    /// What of it is see-through.
+    grounds: Vec<Ground>,
 }
 
 impl Surface {
@@ -994,8 +982,7 @@ impl Surface {
             bits: std::ptr::null_mut(),
             drawings: 0,
             drew: std::time::Instant::now(),
-            at: (0, 0),
-            drawn_at: (0, 0),
+            grounds: Vec::new(),
         }
     }
 
@@ -1093,10 +1080,10 @@ impl Surface {
                 b.rt.BeginDraw();
                 b.rt.Clear(Some(&theme::CLEAR.d2d()));
                 b.rt.SetTransform(&Matrix3x2::identity());
-                self.drawn_at = self.at;
                 (b.bitmaps.by, b.bitmaps.now) = (self.hwnd.0 as isize, self.drawings);
-                let mut c = Canvas { rt: &b.rt, brush: &b.brush, bitmaps: &mut b.bitmaps, layer: b.layer.clone(), px: self.scale, on: Some((self.at.0, self.at.1, pw, ph)) };
+                let mut c = Canvas { rt: &b.rt, brush: &b.brush, bitmaps: &mut b.bitmaps, layer: b.layer.clone(), px: self.scale, grounds: Vec::new() };
                 f(&mut c);
+                self.grounds = c.grounds;
                 b.rt.EndDraw(None, None).is_ok()
             }
         };
@@ -1115,13 +1102,6 @@ impl Surface {
         if self.bmp.is_invalid() {
             return;
         }
-        self.at = (x, y);
-        // Shown somewhere else than it was drawn for: once more, with the wallpaper that is there. A slide's few pixels are not
-        // seen in a picture as blurred as that.
-        if (x - self.drawn_at.0).abs().max((y - self.drawn_at.1).abs()) > 64 && glass().is_some() {
-            self.drawn_at = self.at;
-            super::gdi::invalidate(self.hwnd);
-        }
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
         unsafe {
             let _ = UpdateLayeredWindow(
@@ -1136,6 +1116,7 @@ impl Surface {
                 ULW_ALPHA,
             );
         }
+        super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
         if super::film::on() {
             super::film::drew(self.hwnd, x, y, alpha);
         }
@@ -1291,7 +1272,7 @@ fn draw_icon(px: i32, scale: f32, hot: Option<(u32, u32)>, f: impl FnOnce(&mut C
             let mut bitmaps = Bitmaps::default();
             rt.BeginDraw();
             rt.Clear(Some(&theme::CLEAR.d2d()));
-            let mut c = Canvas { rt: &rt, brush: &brush, bitmaps: &mut bitmaps, layer, px: scale, on: None };
+            let mut c = Canvas { rt: &rt, brush: &brush, bitmaps: &mut bitmaps, layer, px: scale, grounds: Vec::new() };
             f(&mut c);
             rt.EndDraw(None, None).ok()
         })();
@@ -1371,14 +1352,6 @@ impl R {
     }
 }
 
-/// Muted hues for letter tiles, picked by name so an app keeps its colour.
-const TILE_HUES: [u32; 6] = [0x7c8cff, 0x5eead4, 0xfbbf24, 0xf472b6, 0x60a5fa, 0xa3e635];
-
-pub fn hue_for(name: &str) -> Color {
-    let h = name.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
-    hex(TILE_HUES[(h % TILE_HUES.len() as u32) as usize], 1.0)
-}
-
 // ---------------------------------------------------------------------------------------------------------------- canvas
 
 pub struct Canvas<'a> {
@@ -1388,8 +1361,8 @@ pub struct Canvas<'a> {
     layer: Option<ID2D1Layer>,
     /// Pixels per DIP.
     px: f32,
-    /// Where on the screen it will show, and its size, in pixels (None: not on the screen, a pointer's picture).
-    on: Option<(i32, i32, i32, i32)>,
+    /// The see-through parts drawn so far.
+    grounds: Vec<Ground>,
 }
 
 fn rf(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
@@ -1531,34 +1504,26 @@ impl Canvas<'_> {
         self.panel_bare(x, y, w, h, r);
     }
 
-    /// What a panel is drawn on: the background, in a rounded rectangle.
+    /// What a panel is drawn on: the background, in a rounded rectangle. As glass it takes the place of what was drawn there (the
+    /// panel's own shadow), so only the windows behind it are seen through it.
     pub fn ground(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        let solid = match glass() {
-            Some((p, a)) if self.behind(&p, x, y, w, h, r).is_some() => a,
-            _ => 1.0,
-        };
-        self.rrect(x, y, w, h, r, theme::solid().alpha(solid));
-    }
-
-    /// The blurred wallpaper as it lies behind a rounded rectangle, filling its screen as Windows' "Fill" does. None: it was not
-    /// drawn.
-    fn behind(&mut self, p: &crate::sys::image::Image, x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<()> {
-        let (sx, sy, pw, ph) = self.on?;
-        let b = self.bitmap_of(p)?;
-        let m = super::gdi::monitor_at(sx + pw / 2, sy + ph / 2);
-        let (mw, mh) = ((m.right - m.left) as f32, (m.bottom - m.top) as f32);
-        let k = (mw / p.w as f32).max(mh / p.h as f32);
-        let left = m.left as f32 + (mw - p.w as f32 * k) / 2.0 - sx as f32;
-        let top = m.top as f32 + (mh - p.h as f32 * k) / 2.0 - sy as f32;
-        let s = k / self.px;
+        let k = solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on());
+        let over = if k < 1.0 { self.rt.cast::<ID2D1DeviceContext>().ok() } else { None };
         unsafe {
-            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
-            let place = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: left / self.px, M32: top / self.px } };
-            let brush = self.rt.CreateBitmapBrush(&b, Some(&how), Some(&place)).ok()?;
-            let r = corner(w, h, r);
-            self.rt.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rf(x, y, w, h), radiusX: r, radiusY: r }, &brush);
+            if let Some(d) = &over {
+                d.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+            }
+            self.rrect(x, y, w, h, r, theme::solid().alpha(if over.is_some() { k } else { 1.0 }));
+            if let Some(d) = &over {
+                d.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+            }
+            if over.is_some() && super::glass::on() {
+                let mut m = Matrix3x2::default();
+                self.rt.GetTransform(&mut m);
+                let k = self.px;
+                self.grounds.push(Ground { x: (x * m.M11 + m.M31) * k, y: (y * m.M22 + m.M32) * k, w: w * m.M11 * k, h: h * m.M22 * k, r: corner(w, h, r) * m.M11 * k });
+            }
         }
-        Some(())
     }
 
     fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
@@ -1689,28 +1654,28 @@ impl Canvas<'_> {
         w
     }
 
-    /// An empty rounded tile tinted by a name. Returns the colour for what goes on it.
-    fn tinted_tile(&mut self, name: &str, r: R, radius: f32) -> Color {
-        let c = hue_for(name);
-        self.rrect(r.x, r.y, r.w, r.h, radius, c.alpha(0.16));
-        self.rrect_line(r.x, r.y, r.w, r.h, radius, c.alpha(0.22), 1.0);
-        // The hues are made for dark themes: on a light one they are too pale to read.
-        if theme::light() { c.lerp(hex(0, 1.0), 0.5) } else { c }
+    /// An empty rounded tile, tinted with the accent. Returns the colour for what goes on it.
+    fn tinted_tile(&mut self, r: R, radius: f32) -> Color {
+        let c = theme::accent();
+        self.rrect(r.x, r.y, r.w, r.h, radius, c.alpha(0.24));
+        self.rrect_line(r.x, r.y, r.w, r.h, radius, c.alpha(0.34), 1.0);
+        // Any colour can be the accent: it goes towards the text's until it can be read.
+        c.lerp(theme::text(), 0.3)
     }
 
-    /// A tile with one of our own icons, tinted by the name.
-    pub fn icon_tile(&mut self, id: &'static str, name: &str, r: R, radius: f32) {
-        let c = self.tinted_tile(name, r, radius);
+    /// A tinted tile with one of our own icons.
+    pub fn icon_tile(&mut self, id: &'static str, r: R, radius: f32) {
+        let c = self.tinted_tile(r, radius);
         self.icon(id, r.cx(), r.cy(), r.h * 0.56, c, 1.8);
     }
 
     /// An app's logo as a tile. One that is only a shape goes on a tinted tile, in its colour; so does a tiny one (a tray
     /// icon's 16 pixels), which would be a blur at the whole size.
-    pub fn logo_tile(&mut self, img: &crate::sys::image::Image, name: &str, r: R, radius: f32) {
+    pub fn logo_tile(&mut self, img: &crate::sys::image::Image, r: R, radius: f32) {
         if !img.symbol && img.w.max(img.h) >= 32 {
             return self.image(img, r, radius, 1.0);
         }
-        let c = self.tinted_tile(name, r, radius);
+        let c = self.tinted_tile(r, radius);
         let inner = r.inset(r.h * 0.25);
         if !img.symbol {
             return self.image(img, inner, 0.0, 1.0);
@@ -1725,9 +1690,9 @@ impl Canvas<'_> {
         }
     }
 
-    /// A rounded tile with a name's first letter, tinted by the name.
+    /// A tinted tile with a name's first letter.
     pub fn letter_tile(&mut self, name: &str, r: R, radius: f32) {
-        let c = self.tinted_tile(name, r, radius);
+        let c = self.tinted_tile(r, radius);
         let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
         self.text(&letter, r.x, r.y, r.w, r.h, &Text::new(r.h * 0.42, c).w(600).center());
     }

@@ -3,7 +3,8 @@
 
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
-use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_LOOK, Row, Set, TRAY_OPTS, What};
+use super::board::{self, Board, Drop, On};
+use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LOOK, Row, Set, TRAY_OPTS, What};
 use super::picture::{self, Part, Picture, Strip};
 use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, what_of};
 use crate::ui::anim::{self, Curve, Tween};
@@ -11,6 +12,8 @@ use crate::ui::commands::{self, COMMANDS};
 use crate::ui::config::{self, BAR_ITEMS, CONTROLS, Config, GESTURES};
 use crate::ui::draw::{self, Canvas, Color, R, Text, hex, icon, theme};
 use crate::ui::looks::{self, BACKDROPS, LOOKS};
+use crate::ui::quick::{self, Act};
+use crate::ui::quick_view::{self, View};
 use crate::ui::{App, gdi, topbar};
 
 const WARN: Color = hex(0xf5a524, 1.0);
@@ -23,6 +26,8 @@ pub fn render(a: &mut App) {
     let cfg = config::get();
     let pins: Vec<String> = cfg.dock_pinned.iter().map(|p| crate::ui::pins::name(p, &a.index)).collect();
     a.settings.s.copies = crate::ui::clipboard::counts(a);
+    // The control centre as it is now, for the page that has it.
+    let mut centre = (a.settings.s.pres.open && (a.settings.s.page == P_CONTROL || !a.settings.s.query.trim().is_empty())).then(|| quick::picture_view(a));
     let Settings { hwnd, surf, s } = &mut a.settings;
     let hwnd = *hwnd;
     if s.pres.gone() {
@@ -70,7 +75,7 @@ pub fn render(a: &mut App) {
             c.panel(M, M, w, h, 16.0);
             c.with_clip(M, M, SIDE, h, 16.0, 1.0, |c| c.rect(M, M, SIDE, h, theme::stage().alpha(0.5)));
             let cx = view.x + 28.0;
-            let mut p = Page { cfg: &cfg, s, cx, cw: (view.w - 56.0).min(900.0), hits: Vec::new(), stops: Vec::new(), pic: None, jump: None, tip: None, list: None };
+            let mut p = Page { cfg: &cfg, s, cx, cw: (view.w - 56.0).min(900.0), hits: Vec::new(), stops: Vec::new(), pic: None, boards: Vec::new(), centre: centre.take(), jump: None, tip: None, list: None };
             p.side(c, h);
             p.header(c, w, finding);
             if restart {
@@ -99,16 +104,16 @@ pub fn render(a: &mut App) {
             let window = R::new(M, M, w, h);
             p.fonts(c, window);
             p.tooltip(c, window);
-            out = Some((p.hits, p.stops, p.pic, p.jump.map(|y| y - view.y - 8.0 + scroll), end, p.list));
+            out = Some((p.hits, p.stops, p.pic, p.boards, p.jump.map(|y| y - view.y - 8.0 + scroll), end, p.list));
         });
     });
-    if let Some((hits, stops, pic, jump, end, at)) = out {
+    if let Some((hits, stops, pic, boards, jump, end, at)) = out {
         if let (Some(l), Some(y)) = (&mut s.list, at) {
             (l.scroll, l.follow) = (y, false);
         }
         // Not measured until now, or a heading to go to: drawn again with the scroll held inside the page.
         let again = s.content_h > 1e5 || jump.is_some();
-        (s.hits, s.stops, s.pic, s.content_h, s.jump) = (hits, stops, pic, end, None);
+        (s.hits, s.stops, s.pic, s.boards, s.content_h, s.jump) = (hits, stops, pic, boards, end, None);
         if let Some(y) = jump {
             s.scroll = y;
         }
@@ -131,6 +136,8 @@ struct Page<'a> {
     hits: Vec<(R, Ctl)>,
     stops: Vec<(R, Ctl)>,
     pic: Option<Picture>,
+    boards: Vec<Board>,
+    centre: Option<View>,
     jump: Option<f32>,
     /// The explanation that shows, and its "i".
     tip: Option<(R, String)>,
@@ -481,7 +488,7 @@ impl Page<'_> {
             let (chosen, hot) = (on == Some(l.id), self.hot(Ctl::Look(i)));
             c.with_transform(if self.down(Ctl::Look(i)) { 0.98 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
                 c.rrect(r.x, r.y, r.w, r.h, 12.0 * k, bg);
-                // Something of its accent behind what is frosted.
+                // Something of its accent behind what is see-through.
                 if l.glass > 0 {
                     let g = l.glass as f32 / 100.0;
                     c.rrect_hgrad(r.x, r.y, r.w, r.h, 12.0 * k, &[(0.0, bg), (1.0, bg.lerp(ac, g))]);
@@ -527,7 +534,7 @@ impl Page<'_> {
             }
             Kind::Tray(_) => seg_width(&TRAY_OPTS),
             Kind::Pin(_) => button_width("Unpin"),
-            Kind::Size => seg_width(&model::size_names(s.key)),
+            Kind::Size => seg_width(&model::size_names(self.cfg, s.key)),
             Kind::Text(_) => 230.0,
             Kind::Calendar(_) => button_width("Remove"),
         };
@@ -670,7 +677,7 @@ impl Page<'_> {
             Kind::Pin(i) => self.button(c, r, "Unpin", Ctl::Unpin(*i), false),
             Kind::Size => {
                 let sel = crate::ui::config::sizes_offered(key).iter().position(|x| *x == cfg.item_size(key)).unwrap_or(0);
-                self.segmented(c, r.x, cy, &model::size_names(key), sel, |j| Ctl::ItemSize(key, j));
+                self.segmented(c, r.x, cy, &model::size_names(self.cfg, key), sel, |j| Ctl::ItemSize(key, j));
             }
             Kind::Text(empty) => {
                 let typed = self.s.editing.as_ref().filter(|e| e.0 == key).map(|e| e.1.clone());
@@ -897,26 +904,101 @@ impl Page<'_> {
         y + 40.0
     }
 
-    /// What the control centre shows, page by page, and what it does not.
+    /// The control centre's pages as they look, to click and to drag about, then the controls that are hidden.
     fn controls(&mut self, c: &mut Canvas, y: f32) -> f32 {
-        let chip = |id: &str, ic: &'static str| CONTROLS.iter().position(|k| k.id == id).map(|i| (CONTROLS[i].label.to_string(), ic, Ctl::Control(i)));
-        let pages: Vec<&[String]> = self.cfg.controls.split(|e| e == config::PAGE).collect();
-        let off: Vec<_> = CONTROLS.iter().filter(|k| !self.cfg.controls.iter().any(|e| config::entry_id(e) == k.id)).filter_map(|k| chip(k.id, icon::PLUS)).collect();
-        let mut y = y;
-        let many = pages.len() > 1;
-        for (n, p) in pages.iter().enumerate() {
-            let t = if many { format!("Page {}", n + 1) } else { "Shown".into() };
-            y = self.group(c, &t, p.iter().filter_map(|e| chip(config::entry_id(e), icon::CLOSE)).collect(), y);
+        const GAP: f32 = 14.0;
+        let Some(mut v) = self.centre.take() else { return y };
+        let drag = self.s.drag.as_ref().filter(|d| d.on && d.control).map(|d| (d.item, d.at));
+        v.dragging = drag.map(|d| d.0.to_string());
+        let n = quick_view::pages(&v.controls);
+        // Two pages beside each other when they are still easy to read then.
+        let small = ((self.cw - GAP) / 2.0 - board::PAD * 2.0) / quick_view::INNER;
+        let (across, k) = if n > 1 && small > 0.78 { (2, small.min(1.0)) } else { (1, 1.0) };
+        let w = quick_view::INNER * k + board::PAD * 2.0;
+        let mut y = y + 4.0;
+        let mut boards = Vec::new();
+        for first in (0..n).step_by(across) {
+            let pages: Vec<_> = (first..(first + across).min(n)).map(|p| (p, quick_view::layout(&v.controls, p, 0.0, 0.0, quick_view::INNER, |_| true))).collect();
+            if n > 1 {
+                for (i, (p, _)) in pages.iter().enumerate() {
+                    c.text(&format!("Page {}", p + 1), self.cx + i as f32 * (w + GAP), y, w, 20.0, &Text::new(12.0, theme::muted()).w(500));
+                }
+                y += 24.0;
+            }
+            let h = pages.iter().map(|p| p.1.1).fold(56.0, f32::max) * k + board::PAD * 2.0;
+            for (i, (p, (placed, _))) in pages.into_iter().enumerate() {
+                let end = quick_view::page_range(&v.controls, p).1;
+                boards.push(Board { frame: R::new(self.cx + i as f32 * (w + GAP), y, w, h), on: On::Page { placed, k, end } });
+            }
+            y += h + GAP;
         }
-        if !off.is_empty() {
-            y = self.group(c, "Not shown", off, y);
-        }
-        y
-    }
+        boards.push(Board { frame: R::new(self.cx, y, w * across as f32 + GAP * (across - 1) as f32, 38.0), on: On::New });
+        y += 38.0 + 18.0;
+        // The hidden ones are listed below, and any of that is where one is dropped to hide it.
+        let title = y;
+        c.text("Hidden", self.cx, y, self.cw, 24.0, &Text::new(13.0, theme::text_2()).w(600));
+        let off: Vec<_> = CONTROLS.iter().enumerate().filter(|(_, k)| !v.controls.iter().any(|e| config::entry_id(e) == k.id)).map(|(i, k)| (k.label.to_string(), icon::PLUS, Ctl::Control(i))).collect();
+        y = if off.is_empty() {
+            c.text("Nothing. A control dragged here is hidden.", self.cx, y + 26.0, self.cw, 22.0, &Text::new(12.5, theme::muted()));
+            y + 50.0
+        } else {
+            c.text("Click one to show it, or drag it to its place", self.cx + 54.0, y, self.cw - 54.0, 24.0, &Text::new(12.0, theme::muted()));
+            self.chips(c, &off, y + 28.0, None, true)
+        };
+        boards.push(Board { frame: R::new(self.cx - 10.0, title - 6.0, self.cw + 20.0, y - title + 16.0), on: On::Hidden });
 
-    fn group(&mut self, c: &mut Canvas, title: &str, chips: Vec<(String, &'static str, Ctl)>, y: f32) -> f32 {
-        c.text(title, self.cx, y, self.cw, 24.0, &Text::new(13.0, theme::text_2()).w(600));
-        self.chips(c, &chips, y + 28.0, None, true) + 20.0
+        let to = drag.and_then(|d| board::drop_at(&boards, d.1.0, d.1.1));
+        for b in &boards {
+            let f = b.frame;
+            match &b.on {
+                On::Page { placed, k, .. } => {
+                    c.rrect(f.x, f.y, f.w, f.h, 16.0, theme::solid());
+                    c.rrect_line(f.x, f.y, f.w, f.h, 16.0, theme::border().alpha(1.6), 1.0);
+                    let which = |at: usize| placed.iter().find(|p| p.at == at).and_then(|p| CONTROLS.iter().position(|x| x.id == p.id));
+                    v.hover = placed.iter().map(|p| p.at).find(|at| which(*at).is_some_and(|i| self.hot(Ctl::Control(i)))).map(Act::Remove);
+                    let (ox, oy) = (f.x + board::PAD, f.y + board::PAD);
+                    let mut own = Vec::new();
+                    c.with_transform(*k, 0.0, 0.0, ox, oy, |c| {
+                        if let Some(p) = placed.iter().find(|p| which(p.at).is_some_and(|i| self.hot(Ctl::Slot(i)))) {
+                            c.rrect_line(p.r.x - 3.0, p.r.y - 3.0, p.r.w + 6.0, p.r.h + 6.0, 15.0, theme::accent(), 1.5);
+                        }
+                        quick_view::controls(c, &v, placed, &mut own);
+                        if let Some(Drop::At(i)) = to.filter(|_| drag.is_some_and(|d| f.contains(d.1.0, d.1.1))) {
+                            quick_view::landing(c, placed, i, 0.0, 0.0);
+                        }
+                    });
+                    for (r, act) in own {
+                        let r = R::new(ox + r.x * k, oy + r.y * k, r.w * k, r.h * k);
+                        match act {
+                            Act::Remove(at) => self.hits.extend(which(at).map(|i| (r, Ctl::Control(i)))),
+                            Act::Slot(at) => {
+                                if let Some(i) = which(at) {
+                                    self.add(r, Ctl::Slot(i));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                On::New => {
+                    let on = to == Some(Drop::New);
+                    if on {
+                        c.rrect(f.x, f.y, f.w, f.h, 12.0, theme::accent().alpha(0.16));
+                    }
+                    c.rrect_line(f.x, f.y, f.w, f.h, 12.0, if on { theme::accent() } else { theme::border() }, 1.0);
+                    c.text(if on { "Let go for a new page" } else { "Drag a control here for a new page" }, f.x, f.y, f.w, f.h, &Text::new(12.0, if on { theme::text() } else { theme::muted() }).center());
+                }
+                On::Hidden => {
+                    let shown = drag.is_some_and(|d| v.controls.iter().any(|e| config::entry_id(e) == d.0));
+                    if to == Some(Drop::Hide) && shown {
+                        c.rrect(f.x, f.y, f.w, f.h, 12.0, theme::accent().alpha(0.1));
+                        c.rrect_line(f.x, f.y, f.w, f.h, 12.0, theme::accent(), 1.0);
+                    }
+                }
+            }
+        }
+        self.boards = boards;
+        y + 20.0
     }
 
     // ------------------------------------------------------------------------------------------ the picture of the screen

@@ -154,7 +154,7 @@ const PART_W: f32 = 130.0;
 const PART_GAP: f32 = 12.0;
 
 /// What the idle island shows, from left to right: at most one thing before the clock and one after it, the most pressing
-/// first, then what uses the microphone or the camera.
+/// first, then what uses the microphone or the camera. Nothing: there is no island until something goes on.
 pub fn parts(a: &App) -> Vec<Part> {
     let c = super::config::get();
     let x = &a.extras;
@@ -177,9 +177,11 @@ pub fn parts(a: &App) -> Vec<Part> {
         v.push(part("media", icon::MUSIC, m.title.clone(), Tone::Plain));
     }
     v.truncate(2);
-    let clock = part("clock", "", String::new(), Tone::Plain);
-    let at = v.len().min(1);
-    v.insert(at, clock);
+    // One clock is enough: with one of its own on the bar or the dock, only what goes on shows here.
+    if c.zone_of("clock").is_none() {
+        let at = v.len().min(1);
+        v.insert(at, part("clock", "", String::new(), Tone::Plain));
+    }
     if c.island_shows("in-use") {
         if !x.in_use.camera.is_empty() {
             v.push(part("in-use", icon::CAMERA, String::new(), Tone::Good));
@@ -206,17 +208,31 @@ fn tone(t: Tone) -> draw::Color {
 
 fn part_width(p: &Part) -> f32 {
     match p.id {
-        "clock" => {
-            let (d, t) = clock();
-            draw::measure(&d, &date_t()) + draw::measure(&t, &time_t()) + 10.0
-        }
+        "clock" => clock_width(),
         _ if p.text.is_empty() => 14.0,
         _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(PART_W),
     }
 }
 
-/// How wide the idle island is with these.
+/// How wide the date and the time are on one line.
+pub fn clock_width() -> f32 {
+    let (d, t) = clock();
+    draw::measure(&d, &date_t()) + draw::measure(&t, &time_t()) + 10.0
+}
+
+/// Draws them on one line, `x` being where it begins.
+pub fn draw_clock(c: &mut draw::Canvas, x: f32, y: f32, h: f32) {
+    let (d, t) = clock();
+    let dw = draw::measure(&d, &date_t());
+    c.text(&d, x, y, dw + 2.0, h, &date_t());
+    c.text(&t, x + dw + 10.0, y, draw::measure(&t, &time_t()) + 2.0, h, &time_t());
+}
+
+/// How wide the idle island is with these: nothing to say, no island.
 pub fn row_width(v: &[Part]) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
     v.iter().map(part_width).sum::<f32>() + PART_GAP * v.len().saturating_sub(1) as f32 + 32.0
 }
 
@@ -227,10 +243,7 @@ pub fn draw_row(c: &mut draw::Canvas, r: R, v: &[Part]) -> Vec<(R, &'static str)
     for p in v {
         let w = part_width(p);
         if p.id == "clock" {
-            let (d, t) = clock();
-            let dw = draw::measure(&d, &date_t());
-            c.text(&d, x, r.y, dw + 2.0, r.h, &date_t());
-            c.text(&t, x + dw + 10.0, r.y, w - dw - 8.0, r.h, &time_t());
+            draw_clock(c, x, r.y, r.h);
         } else {
             c.icon(p.icon, x + 7.0, r.cy(), 14.0, tone(p.colour), 1.9);
             c.text(&p.text, x + 20.0, r.y, w - 18.0, r.h, &part_t(p));
@@ -444,7 +457,7 @@ fn render(a: &mut App) {
     let row = std::mem::take(&mut is.row);
     let mut hits = Vec::new();
     is.surf.draw(WIN_W, WIN_H, |c| {
-        if bar && h < 1.0 {
+        if bar && h < 1.0 || w < 1.0 {
             return;
         }
         let r = if bar { (h / 2.0).min(16.0) } else { (h / 2.0).min(22.0) };

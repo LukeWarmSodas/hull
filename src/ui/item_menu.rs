@@ -28,12 +28,12 @@ pub fn for_item(item: &str, at: Anchor) {
     let sizes = config::sizes_offered(id);
     if sizes.len() > 1 {
         for (i, s) in sizes.iter().enumerate() {
-            let (icon, name) = match s {
-                config::Size::Small => (icon::SIZE_S, "Small"),
-                config::Size::Medium => (icon::SIZE_M, "Medium"),
-                _ => (icon::SIZE_L, "Large"),
+            let icon = match s {
+                config::Size::Small => icon::SIZE_S,
+                config::Size::Medium => icon::SIZE_M,
+                _ => icon::SIZE_L,
             };
-            e.push(Entry::choice(10 + i as u32, icon, name, c.item_size(id) == *s));
+            e.push(Entry::choice(10 + i as u32, icon, config::size_word(&c, id, *s), c.item_size(id) == *s));
         }
         e.push(Entry::Sep);
     }

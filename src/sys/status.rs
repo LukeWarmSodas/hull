@@ -99,13 +99,28 @@ pub fn battery() -> Option<Battery> {
 
 const PERSONALIZE: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
-pub fn dark_mode() -> bool {
+/// Where it is kept, for who follows it.
+pub const LOOK: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+/// A switch of Windows' look; on when it was never set.
+fn look(name: windows::core::PCWSTR) -> bool {
     let mut v: u32 = 1;
     let mut size = 4u32;
     unsafe {
-        let _ = RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut size));
+        let _ = RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE, name, RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut size));
     }
-    v == 0
+    v != 0
+}
+
+pub fn dark_mode() -> bool {
+    !look(w!("AppsUseLightTheme"))
+}
+
+/// Windows' "Transparency effects": without them it blurs nothing (nor while it saves energy).
+pub fn transparency() -> bool {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    let saving = unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.SystemStatusFlag == 1;
+    look(w!("EnableTransparency")) && !saving
 }
 
 /// Switches apps and the system between light and dark, then tells running programs (as Settings does).

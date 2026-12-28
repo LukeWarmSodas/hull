@@ -228,7 +228,8 @@ impl Extras {
                     let at = if day == today { time.clone() } else { format!("{} {time}", day_said(day, today)) };
                     Tell { full: e.title.clone(), sub: format!("{}, {at}", e.title), warn: e.start - now <= 10, ..say(icon::CALENDAR, at) }
                 }
-                None => Tell { sub: "Nothing this week".into(), nothing: true, ..say(icon::CALENDAR, "") },
+                // Its icon stays, as a to-do list's does: an item that was just put on the bar and is not seen looks lost.
+                None => Tell { sub: "Nothing this week".into(), ..say(icon::CALENDAR, "") },
             },
             "todo" => {
                 let left = self.plans.left();
@@ -245,7 +246,7 @@ impl Extras {
             _ => {
                 let worst = self.limits.iter().map(Account::worst).fold(0.0, f32::max);
                 if self.limits.is_empty() {
-                    return Tell { sub: "None found yet".into(), ..say(icon::GAUGE, "") };
+                    return Tell { sub: "Not set up yet".into(), ..say(icon::GAUGE, "") };
                 }
                 let sub = self.limits.iter().map(|a| format!("{} {}", a.name, percent(a.worst()))).collect::<Vec<_>>().join(", ");
                 Tell { level: Some(worst), sub, warn: worst > 0.9, ..say(icon::GAUGE, percent(worst)) }
@@ -256,9 +257,10 @@ impl Extras {
 
 // ---------------------------------------------------------------------------------------------------------------- following
 
-/// Whether an item shows somewhere now: on the bar or the dock, or in the control centre while that is open.
+/// Whether an item shows somewhere now: on the bar or the dock, or in the control centre while that is open (or its picture in Settings).
 fn wanted(a: &App, c: &config::Config, id: &str) -> bool {
-    c.zone_of(id).is_some() || a.quick.pres.open && (c.controls.iter().any(|e| config::entry_id(e) == id) || a.quick.shows_page(id))
+    let listed = || c.controls.iter().any(|e| config::entry_id(e) == id);
+    c.zone_of(id).is_some() || a.quick.pres.open && (listed() || a.quick.shows_page(id)) || a.settings.shows_controls() && listed()
 }
 
 const LOADS: [&str; 4] = ["cpu", "memory", "disk", "network"];
@@ -275,6 +277,9 @@ pub fn redraw(a: &App, ids: &[&str]) {
     }
     if a.quick.pres.open {
         gdi::invalidate(a.quick.hwnd);
+    }
+    if a.settings.shows_controls() {
+        gdi::invalidate(a.settings.hwnd);
     }
 }
 
@@ -887,7 +892,7 @@ mod tests {
             assert!(!t.icon.is_empty());
             assert!(config::BAR_ITEMS.iter().any(|b| b.0 == id), "{id}");
         }
-        assert!(x.tell("event", true).nothing && x.tell("in-use", true).nothing);
+        assert!(!x.tell("event", true).nothing && x.tell("in-use", true).nothing);
         assert!(!x.tell("weather", true).nothing, "it says what is missing");
     }
 

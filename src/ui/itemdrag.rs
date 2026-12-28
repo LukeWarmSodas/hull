@@ -23,6 +23,8 @@ pub enum Target {
     Zone(usize, usize),
     /// The control centre, at a place among its controls.
     Controls(usize),
+    /// The control centre's hidden controls, beside it while it is edited: dropped, the control leaves it (or an item the bar).
+    Hide,
     /// Off the bar: dropped, the item goes.
     Remove,
 }
@@ -136,6 +138,11 @@ fn find_target(src: &Source, pt: (i32, i32)) -> Target {
             }
         }
     }
+    if super::quick::over_hidden(pt) {
+        // One that is hidden already stays there.
+        let shown = |id: String| matches!(src, Source::Item(_)) || config::get().controls.iter().any(|e| config::entry_id(e) == id);
+        return if as_control(src).is_some_and(shown) { Target::Hide } else { Target::None };
+    }
     if let Some(at) = super::quick::drop_index(pt) {
         if as_control(src).is_some() {
             return Target::Controls(at);
@@ -246,7 +253,12 @@ pub fn dropped(c: &mut config::Config, src: &Source, t: Target) {
                 c.place_item(&id, None);
             }
         }
-        Target::Remove => {
+        // The page stays, even when it was the last on it, for as long as the control centre is edited.
+        Target::Hide if matches!(src, Source::Control(_)) => {
+            let Some(id) = as_control(src) else { return };
+            c.controls.retain(|e| config::entry_id(e) != id);
+        }
+        Target::Remove | Target::Hide => {
             if let Source::Item(item) = src {
                 c.place_item(item, None);
             }
@@ -292,6 +304,12 @@ mod tests {
         let last = c.controls.last().cloned().unwrap();
         dropped(&mut c, &Source::Control(last.clone()), Target::Controls(0));
         assert_eq!(c.controls[0], last);
+        // Onto the hidden ones: a control leaves the control centre, an item the bar.
+        let (id, n) = (config::entry_id(&c.controls[0]).to_string(), c.controls.len());
+        dropped(&mut c, &Source::Control(id.clone()), Target::Hide);
+        assert!(c.controls.len() == n - 1 && !c.controls.iter().any(|e| config::entry_id(e) == id));
+        dropped(&mut c, &Source::Item("clock".into()), Target::Hide);
+        assert_eq!((c.zone_of("clock"), c.controls.len()), (None, n - 1));
         // Hull settings cannot go on the bar.
         dropped(&mut c, &Source::Control("hullsettings".into()), Target::Zone(0, 0));
         assert_eq!(c.zone_of("hullsettings"), None);

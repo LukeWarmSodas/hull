@@ -16,11 +16,20 @@ pub const INNER: f32 = W - PAD * 2.0;
 const GAP: f32 = 8.0;
 const ROW_GAP: f32 = 10.0;
 const EDIT_HEAD: f32 = 44.0;
-const CHIP_H: f32 = 36.0;
+/// The panel of hidden controls: its title, a control, and where one is dropped to hide it.
+const SIDE_HEAD: f32 = 54.0;
+const SIDE_ROW: f32 = 38.0;
+const SIDE_DROP: f32 = 50.0;
+/// The list's greatest height: the last row cut in half says that there is more.
+const SIDE_MAX: f32 = SIDE_ROW * 7.5;
+/// Between its two columns.
+const SIDE_GAP: f32 = 4.0;
+/// Between a page's list and its last row, and around that row.
+const FOOT_GAP: f32 = 10.0;
 /// The detail pages' header and their list's greatest height.
 const HEAD_H: f32 = 44.0;
 const LIST_MAX: f32 = 372.0;
-const DETAIL_FOOT: f32 = 44.0;
+const DETAIL_FOOT: f32 = 1.0 + FOOT_GAP + 36.0 + FOOT_GAP;
 
 /// Everything the panel shows, copied out of the app before drawing.
 pub struct View {
@@ -67,6 +76,15 @@ pub struct View {
     pub layout: Option<extra::Layout>,
     pub hotspot: Option<bool>,
     pub scroll: f32,
+    /// The most the panel can be high here.
+    pub room: f32,
+    /// The page was opened by itself, from its item on the bar or the dock: there is nowhere to go back to.
+    pub alone: bool,
+    /// The hidden controls' list, scrolled; something dragged would be hidden if it were dropped now.
+    pub side_scroll: f32,
+    pub hiding: bool,
+    /// How Claude Code is set up to say its limits.
+    pub claude: sys::limits::Link,
     /// The screens that can be dimmed.
     pub lights: Vec<sys::monitors::Screen>,
     /// What the items that tell something say, and what their pages are made of (see `extras`).
@@ -180,8 +198,8 @@ pub fn place_for(placed: &[Placed], end: usize, x: f32, y: f32) -> usize {
 }
 
 /// The controls not in the control centre now (offered while editing).
-fn missing(v: &View) -> Vec<&'static str> {
-    config::CONTROLS.iter().map(|c| c.id).filter(|id| !v.controls.iter().any(|x| config::entry_id(x) == *id)).collect()
+fn missing(v: &View) -> Vec<usize> {
+    (0..config::CONTROLS.len()).filter(|i| !v.controls.iter().any(|x| config::entry_id(x) == config::CONTROLS[*i].id)).collect()
 }
 
 fn shows(v: &View, id: &str) -> bool {
@@ -196,25 +214,87 @@ fn shows(v: &View, id: &str) -> bool {
         }
 }
 
-/// The grid page's height, for the page that shows.
-pub fn grid_height(v: &View) -> f32 {
-    let mut h = PAD + if v.editing { EDIT_HEAD } else { 0.0 };
+/// The grid page that shows: (the panel's height, how tall its controls are, how much of them shows). They scroll when the
+/// screen has no room for all.
+pub fn grid_height(v: &View) -> (f32, f32, f32) {
+    let head = PAD + if v.editing { EDIT_HEAD } else { 0.0 };
     let (_, bottom) = layout(&v.controls, v.page, 0.0, 0.0, INNER, |id| shows(v, id));
-    h += bottom.max(if v.editing { 56.0 } else { 0.0 }) + 14.0;
+    let all = bottom.max(if v.editing { 56.0 } else { 0.0 });
+    let mut foot = 14.0;
     if v.editing || pages(&v.controls) > 1 {
-        h += 18.0;
+        foot += 18.0;
     }
     if v.editing {
-        let n = missing(v).len();
-        if n > 0 {
-            h += 22.0 + n.div_ceil(2) as f32 * (CHIP_H + 8.0) + 6.0;
-        }
+        foot += 4.0;
+    } else {
+        foot += 1.0 + 12.0 + 32.0 + if v.power_open { 8.0 + 36.0 } else { 0.0 } + PAD;
     }
-    h += 1.0 + 12.0 + 32.0;
-    if v.power_open && !v.editing {
-        h += 8.0 + 36.0;
+    let shown = all.min((v.room - head - foot).max(120.0));
+    (head + shown + foot, all, shown)
+}
+
+/// The panel of hidden controls: (its height, how tall its list is, how much of it shows), `room` at most.
+pub fn side_height(v: &View, room: f32) -> (f32, f32, f32) {
+    let list = missing(v).len().div_ceil(2) as f32 * SIDE_ROW;
+    let shown = list.min(SIDE_MAX).min((room - SIDE_HEAD - SIDE_DROP - PAD).max(SIDE_ROW));
+    (SIDE_HEAD + shown + SIDE_DROP + PAD, list, shown)
+}
+
+/// What a control is for, in a few words.
+fn about(id: &str) -> &'static str {
+    match id {
+        "wifi" => "Networks, on and off",
+        "bluetooth" => "Devices, on and off",
+        "airplane" => "Wi-Fi and Bluetooth off",
+        "dnd" => "Holds notifications back",
+        "dark" => "Dark or light windows",
+        "awake" => "The screen stays on",
+        "nightlight" => "Warmer colours at night",
+        "hullsettings" => "Opens Hull's settings",
+        "power" => "Longer battery or more speed",
+        "brightness" => "A slider for the screen",
+        "volume" => "A slider for the sound",
+        "media" => "What plays, and its buttons",
+        "mixer" => "A slider for each app",
+        "mic" => "Mutes the microphone",
+        "project" => "What a second screen shows",
+        "cast" => "Shows this on a wireless screen",
+        "keyboard" => "The language you type in",
+        "hotspot" => "Shares this PC's internet",
+        "screenshot" => "Takes a part of the screen",
+        "record" => "Films the screen",
+        "color-picker" => "Copies any colour you see",
+        "lock" => "Locks this PC",
+        "battery" => "How full it is",
+        "accessibility" => "Windows' own options",
+        "cpu" => "How busy the processor is",
+        "memory" => "How much of it is used",
+        "disk" => "How much is free",
+        "network" => "Down and up, right now",
+        "weather" => "Now, and the days to come",
+        "timer" => "Counts down and tells you",
+        "event" => "What is next in your calendar",
+        "todo" => "What is left to do",
+        "limits" => "What is left of an AI plan",
+        _ => "",
     }
-    h + PAD
+}
+
+/// Only what of a list shows inside `clip` can be pressed.
+fn clipped(own: Vec<(R, Act)>, clip: R) -> impl Iterator<Item = (R, Act)> {
+    own.into_iter().filter_map(move |(r, a)| {
+        let (t, b) = (r.y.max(clip.y), r.bottom().min(clip.bottom()));
+        (b > t).then_some((R::new(r.x, t, r.w, b - t), a))
+    })
+}
+
+/// How far a list that is `all` tall is scrolled, in the `clip` that shows of it, along `x`.
+fn thumb(c: &mut draw::Canvas, x: f32, clip: R, all: f32, scroll: f32) {
+    if all > clip.h + 1.0 {
+        let th = (clip.h * clip.h / all).max(24.0);
+        let ty = clip.y + (clip.h - th) * (scroll / (all - clip.h)).clamp(0.0, 1.0);
+        c.rrect(x, ty, 3.0, th, 1.5, theme::fill_hover().alpha(2.0));
+    }
 }
 
 fn press_scale(v: &View, act: Act) -> f32 {
@@ -396,12 +476,12 @@ fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     c.text(&when, r.right() - w - 12.0, r.y, w + 2.0, r.h, &t);
 }
 
-/// One limit of a plan: its name, how much is used, and when it starts over.
-fn limit_row(c: &mut draw::Canvas, name: &str, w: &sys::limits::Window, r: R) {
+/// One limit of a plan: its name, how much is used, and when it starts over. The line begins `from` along.
+fn limit_row(c: &mut draw::Canvas, name: &str, w: &sys::limits::Window, r: R, x: f32, from: f32) {
     let warn = w.used > 0.9;
-    c.text(name, r.x + 12.0, r.y, 92.0, r.h, &Text::new(12.0, theme::text_2()));
+    c.text(name, r.x + x, r.y, from - x - 10.0, r.h, &Text::new(12.0, theme::text_2()));
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
-    let m = R::new(r.x + 106.0, r.cy() - 3.0, r.w - 106.0 - 96.0, 6.0);
+    let m = R::new(r.x + from, r.cy() - 3.0, r.w - from - 96.0, 6.0);
     meter(c, m, w.used, if warn { theme::low() } else { theme::accent() });
     c.text(&extras::percent(w.used), m.right() + 6.0, r.y, 38.0, r.h, &Text::new(11.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
     c.text(&resets, r.right() - 50.0, r.y, 40.0, r.h, &Text::new(11.0, theme::faint()).num().right());
@@ -464,10 +544,10 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
         _ => {
             let all: Vec<(String, &sys::limits::Window)> = v.limits.iter().flat_map(|a| a.windows.iter().map(move |w| (format!("{} {}", a.name, w.label), w))).collect();
             if all.is_empty() {
-                note(c, "None found yet. The guide says how to connect Claude Code and others.");
+                note(c, "Not set up yet. Click to see how.");
             }
             for (k, (name, w)) in all.iter().take(4).enumerate() {
-                limit_row(c, name, w, R::new(r.x, top + k as f32 * 30.0, r.w, 30.0));
+                limit_row(c, name, w, R::new(r.x, top + k as f32 * 30.0, r.w, 30.0), 8.0, 106.0);
             }
         }
     }
@@ -912,10 +992,14 @@ enum Row {
     Limit(usize, usize),
 }
 
+/// Between two plans in the list of limits.
+const PLAN_GAP: f32 = 8.0;
+
 fn row_h(v: &View, r: &Row) -> f32 {
     match r {
         Row::Label(_) => 26.0,
-        Row::Note(t) => 20.0 + 17.0 * (t.chars().count() as f32 / 46.0).ceil(),
+        // Lines end at a word: a little short of the full width.
+        Row::Note(t) => 13.0 + 17.0 * (draw::measure(t, &Text::new(12.0, theme::muted())) / (INNER - 24.0)).ceil().max(1.0),
         Row::NetOpen(i) => {
             let field = v.nets.iter().flatten().flatten().nth(*i).is_some_and(|n| wants_password(n, v.retype.as_deref()));
             let err = v.error.is_some();
@@ -926,12 +1010,13 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Volume => 48.0,
         Row::Button(..) => 40.0,
         Row::Screen(_) => 70.0,
-        Row::Meter(_) => 58.0,
+        Row::Meter(_) => 34.0,
         Row::Sky => 74.0,
         Row::Clock => 92.0,
         Row::Buttons => 42.0,
-        Row::Name(_) => 30.0,
-        Row::Limit(..) => 32.0,
+        Row::Name(_) => 24.0,
+        // A little air between two plans.
+        Row::Limit(a, w) => 26.0 + if *a > 0 && *w == 0 { PLAN_GAP } else { 0.0 },
         _ => 38.0,
     }
 }
@@ -1051,11 +1136,36 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
         }
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
-                out.push(Row::Name(x.name.clone()));
                 out.extend((0..x.windows.len()).map(|w| Row::Limit(a, w)));
             }
-            if v.limits.is_empty() {
-                out.push(Row::Note("Nothing found on this PC yet. Codex is read by itself; Claude Code needs hull limits claude as its status line.".into()));
+            use sys::limits::Link;
+            let bare = v.limits.is_empty();
+            if bare {
+                out.push(Row::Note("How much of your Claude or Codex plan is used, and when it starts over. Hull reads what they leave on this PC: no sign-in and no key.".into()));
+                out.push(Row::Name("Codex".into()));
+                out.push(Row::Note("Nothing to set up. It shows here once you have used Codex on this PC.".into()));
+            }
+            if v.limits.iter().any(|a| a.name == "Claude") {
+                return out;
+            }
+            if bare {
+                out.push(Row::Name("Claude Code".into()));
+            }
+            match v.claude {
+                Link::Ours => out.push(Row::Note("Claude Code is connected. Ask it something in a terminal, and its limits show here within a minute. It gives them with a Pro, Max or Ultra plan.".into())),
+                Link::Other => {
+                    out.push(Row::Note("Claude Code has a status line of its own already, and Hull leaves it alone. To use Hull's in its place, copy it and put it into the settings file.".into()));
+                    out.push(Row::Button(Act::LimitsCopy, "Copy Hull's status line", icon::CLIPBOARD));
+                    out.push(Row::Button(Act::LimitsFile, "Open Claude's settings file", icon::PENCIL));
+                }
+                Link::Can => {
+                    if bare {
+                        out.push(Row::Note("Connect it once, then ask it something in a terminal. This sets Hull as its status line, in .claude\\settings.json. It works with a Pro, Max or Ultra plan.".into()));
+                    }
+                    out.push(Row::Button(Act::LimitsConnect, "Connect Claude Code", icon::LINK));
+                }
+                Link::Missing if bare => out.push(Row::Note("Not found on this PC. Install Claude Code and use it once, then come back here to connect it.".into())),
+                Link::Missing => {}
             }
         }
     }
@@ -1065,8 +1175,8 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
 /// (the page's height, how tall its list is, how much of it shows).
 pub fn detail_height(v: &View, d: Detail) -> (f32, f32, f32) {
     let list: f32 = rows(v, d).iter().map(|r| row_h(v, r)).sum();
-    let shown = list.min(LIST_MAX);
-    (PAD + HEAD_H + shown + 10.0 + 1.0 + DETAIL_FOOT + 4.0, list, shown)
+    let shown = list.min(LIST_MAX).min((v.room - PAD - HEAD_H - 6.0 - DETAIL_FOOT).max(80.0));
+    (PAD + HEAD_H - 4.0 + shown + 10.0 + DETAIL_FOOT, list, shown)
 }
 
 fn pill(c: &mut draw::Canvas, v: &View, act: Act, label: &str, r: R, strong: bool, danger: bool) {
@@ -1093,7 +1203,7 @@ fn switch(c: &mut draw::Canvas, r: R, on: f32, hot: bool) {
 
 /// Where a page's list begins and ends, from the row under it.
 pub fn list_span(foot: R) -> (f32, f32) {
-    (M + PAD + HEAD_H - 4.0, foot.y - 15.0)
+    (M + PAD + HEAD_H - 4.0, foot.y - 1.0 - FOOT_GAP - 10.0)
 }
 
 /// Around the control the keyboard is on.
@@ -1108,14 +1218,16 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     let y0 = M + PAD - 4.0;
     // Back, the title, and its switch.
     let back = R::new(x0 - 6.0, y0, 32.0, 32.0);
-    c.with_transform(press_scale(v, Act::Back), back.cx(), back.cy(), 0.0, 0.0, |c| {
-        if v.hot(Act::Back) {
-            c.rrect(back.x, back.y, back.w, back.h, 10.0, theme::fill_hover());
-        }
-        c.icon(icon::CHEVRON_LEFT, back.cx(), back.cy(), 15.0, theme::text(), 2.0);
-    });
-    hits.push((back, Act::Back));
-    c.text(d.title(), back.right() + 6.0, y0, 160.0, 32.0, &Text::new(14.5, theme::text()).w(600));
+    if !v.alone {
+        c.with_transform(press_scale(v, Act::Back), back.cx(), back.cy(), 0.0, 0.0, |c| {
+            if v.hot(Act::Back) {
+                c.rrect(back.x, back.y, back.w, back.h, 10.0, theme::fill_hover());
+            }
+            c.icon(icon::CHEVRON_LEFT, back.cx(), back.cy(), 15.0, theme::text(), 2.0);
+        });
+        hits.push((back, Act::Back));
+    }
+    c.text(d.title(), if v.alone { x0 + 2.0 } else { back.right() + 6.0 }, y0, 160.0, 32.0, &Text::new(14.5, theme::text()).w(600));
     let mut rx = x0 + INNER;
     if let Some(id) = match d {
         Detail::Wifi => Some("wifi"),
@@ -1155,22 +1267,17 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
         y += h;
     }
     c.pop_clip();
-    if list_h > shown + 1.0 {
-        let th = (shown * shown / list_h).max(24.0);
-        let ty = clip.y + (shown - th) * (v.scroll / (list_h - shown)).clamp(0.0, 1.0);
-        c.rrect(M + W - 6.0, ty, 3.0, th, 1.5, theme::fill_hover().alpha(2.0));
-    }
-    // Only what shows can be clicked.
-    hits.extend(own.into_iter().filter_map(|(r, a)| {
-        let (t, b) = (r.y.max(clip.y), r.bottom().min(clip.bottom()));
-        (b > t).then_some((R::new(r.x, t, r.w, b - t), a))
-    }));
+    thumb(c, M + W - 6.0, clip, list_h, v.scroll);
+    hits.extend(clipped(own, clip));
     // Windows' own settings for it.
     let fy = clip.bottom() + 10.0;
     c.rect(x0, fy, INNER, 1.0, theme::border());
-    let f = R::new(x0 - 6.0, fy + 5.0, INNER + 12.0, DETAIL_FOOT - 8.0);
+    // As far from the line as from the panel's sides.
+    let f = R::new(M + FOOT_GAP, fy + 1.0 + FOOT_GAP, W - FOOT_GAP * 2.0, 36.0);
     let act = Act::WindowsSettings(d);
-    row_bg(c, f, v.hot(act), false);
+    if v.hot(act) {
+        c.rrect(f.x, f.y, f.w, f.h, 9.0, theme::fill_hover());
+    }
     c.text(d.more(), f.x + 10.0, f.y, f.w - 40.0, f.h, &Text::new(12.5, theme::text_2()).w(500));
     c.icon(icon::CHEVRON, f.right() - 14.0, f.cy(), 12.0, theme::faint(), 1.8);
     hits.push((f, act));
@@ -1320,20 +1427,26 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let l = &v.load;
             let (ic, name, value, sub, part, g) = match i {
                 0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), String::new(), l.cpu, Some(v.graphs[0].clone())),
-                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), format!("{} of {}", sys::load::size(l.memory_used), sys::load::size(l.memory_total)), l.memory, Some(v.graphs[1].clone())),
-                2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}/s   ↑ {}/s", sys::load::size(l.down), sys::load::size(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
+                1 => {
+                    // "10.0 of 16.0 GB": the unit once, where it is the same.
+                    let (used, all) = (sys::load::size(l.memory_used), sys::load::size(l.memory_total));
+                    let used = used.split_once(' ').filter(|(_, u)| all.ends_with(u)).map(|(n, _)| n.to_string()).unwrap_or(used);
+                    (icon::MEMORY, "Memory".into(), extras::percent(l.memory), format!("{used} of {all}"), l.memory, Some(v.graphs[1].clone()))
+                }
+                2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
                 n => {
                     let Some(d) = l.disks.get(n - 3) else { return };
-                    (icon::DISK, format!("Disk {}:", d.letter), extras::percent(d.full()), format!("{} free of {}", sys::load::size(d.free), sys::load::size(d.total)), d.full(), None)
+                    (icon::DISK, format!("Disk {}:", d.letter), extras::percent(d.full()), format!("{} free", sys::load::size(d.free)), d.full(), None)
                 }
             };
             let warn = part > 0.92;
             let col = if warn { theme::low() } else { theme::accent() };
-            c.icon(ic, r.x + 20.0, r.cy(), 17.0, theme::text_2(), 1.7);
-            c.text(&name, r.x + 42.0, r.y + 9.0, 110.0, 20.0, &Text::new(12.5, theme::text()).w(500));
-            c.text(&sub, r.x + 42.0, r.y + 28.0, 170.0, 16.0, &Text::new(11.0, theme::muted()).num());
-            c.text(&value, r.right() - 52.0, r.y, 44.0, r.h, &Text::new(13.0, if warn { theme::low() } else { theme::text() }).w(600).num().right());
-            let m = R::new(r.right() - 146.0, r.y + 14.0, if value.is_empty() { 138.0 } else { 90.0 }, 30.0);
+            // All on one line: what it is, how much, its last minute, and the share.
+            c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
+            c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
+            c.text(&sub, r.x + 104.0, r.y, 100.0, r.h, &Text::new(11.0, theme::muted()).num());
+            c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
+            let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
                 Some(g) => c.bars(m, &g, col.alpha(0.85)),
                 None => meter(c, R::new(m.x, r.cy() - 3.0, m.w, 6.0), part, col),
@@ -1363,11 +1476,20 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Buttons => timer_buttons(c, v, R::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
-        Row::Name(n) => c.text(n, r.x + 12.0, r.y + 4.0, r.w - 24.0, r.h - 4.0, &Text::new(12.5, theme::text()).w(600)),
+        Row::Name(n) => c.text(n, r.x + 8.0, r.y + 4.0, r.w - 24.0, r.h - 4.0, &Text::new(12.5, theme::text()).w(600)),
         Row::Limit(a, w) => {
-            if let Some(w) = v.limits.get(*a).and_then(|a| a.windows.get(*w)) {
-                limit_row(c, &w.label, w, r);
+            let Some((plan, l)) = v.limits.get(*a).and_then(|p| Some((p, p.windows.get(*w)?))) else { return };
+            let first = *w == 0;
+            let r = if first && *a > 0 { R::new(r.x, r.y + PLAN_GAP, r.w, r.h - PLAN_GAP) } else { r };
+            // The plan's name once, before its first limit; the lines of all plans begin at the same place.
+            let t = Text::new(12.5, theme::text()).w(600);
+            let names = v.limits.iter().map(|p| draw::measure(&p.name, &t)).fold(0.0, f32::max).min(90.0) + 2.0;
+            let labels = v.limits.iter().flat_map(|p| &p.windows).map(|l| draw::measure(&l.label, &Text::new(12.0, theme::text_2()))).fold(0.0, f32::max).min(60.0) + 2.0;
+            if first {
+                c.text(&plan.name, r.x + 8.0, r.y, names, r.h, &t);
             }
+            let x = 8.0 + names + 12.0;
+            limit_row(c, &l.label, l, r, x, x + labels + 10.0);
         }
         Row::Lay(i) => {
             let Some(l) = v.layouts.get(*i) else { return };
@@ -1385,44 +1507,46 @@ pub fn paint_grid(c: &mut draw::Canvas, v: &View, page_x: f32, hits: &mut Vec<(R
     let x0 = M + PAD;
     let mut y = M + PAD;
     if v.editing {
-        c.text("Edit controls", x0, y, INNER, 20.0, &Text::new(14.0, theme::text()).w(600));
-        c.text("Drag to move, onto the bar or the dock too. Right-click for sizes.", x0, y + 20.0, INNER, 16.0, &Text::new(11.0, theme::muted()));
+        edit_head(c, v, x0, y, hits);
         y += EDIT_HEAD;
     }
     let n = pages(&v.controls);
     let mut out = (Vec::new(), v.controls.len());
-    let mut bottom = y;
+    let (_, all, shown) = grid_height(v);
+    let scrolls = all > shown + 0.5;
+    let clip = R::new(M, y, W, shown);
+    if scrolls {
+        // The badges of the first row reach a little past it.
+        c.push_clip(R::new(clip.x, clip.y - 5.0, clip.w, clip.h + 5.0));
+    }
+    let top = y - if scrolls { v.scroll } else { 0.0 };
     for p in 0..n {
         let off = (p as f32 - page_x) * W;
         if off.abs() >= W - 0.5 && p != v.page {
             continue;
         }
-        let (placed, b) = layout(&v.controls, p, x0 + off, y, INNER, |id| shows(v, id));
+        let (placed, _) = layout(&v.controls, p, x0 + off, top, INNER, |id| shows(v, id));
         let mut own = Vec::new();
         controls(c, v, &placed, &mut own);
         if p == v.page {
-            bottom = b;
             if v.editing && placed.is_empty() {
-                let r = R::new(x0 + off, y, INNER, 56.0);
+                let r = R::new(x0 + off, top, INNER, 56.0);
                 c.rrect_line(r.x, r.y, r.w, r.h, 12.0, theme::border(), 1.0);
                 c.text("A new page: drag controls here", r.x, r.y, r.w, r.h, &Text::new(12.0, theme::faint()).center());
             }
-            hits.extend(own);
+            hits.extend(clipped(own, R::new(clip.x, clip.y - 7.0, clip.w, clip.h + 7.0)));
             out = (placed, page_range(&v.controls, p).1);
         }
     }
     // Where a control being moved would land.
     if let Some(t) = v.target {
-        let mark = match (out.0.iter().find(|p| p.at >= t), out.0.last()) {
-            (Some(p), _) if span(p.size) < 4 => R::new(p.r.x - 5.5, p.r.y + 4.0, 3.0, p.r.h - 8.0),
-            (Some(p), _) => R::new(p.r.x, p.r.y - 6.5, p.r.w, 3.0),
-            (None, Some(p)) if p.r.right() < x0 + INNER - 60.0 => R::new(p.r.right() + 2.5, p.r.y + 4.0, 3.0, p.r.h - 8.0),
-            (None, Some(p)) => R::new(x0, p.r.bottom() + 3.5, INNER, 3.0),
-            (None, None) => R::new(x0, y, INNER, 3.0),
-        };
-        c.rrect(mark.x, mark.y, mark.w, mark.h, 1.5, theme::accent());
+        landing(c, &out.0, t, x0, top);
     }
-    y = bottom.max(y + if v.editing { 56.0 } else { 0.0 }) + 14.0;
+    if scrolls {
+        c.pop_clip();
+        thumb(c, M + W - 6.0, clip, all, v.scroll);
+    }
+    y += shown + 14.0;
 
     // The pages: a dot each, and a way to add one while editing.
     if v.editing || n > 1 {
@@ -1445,32 +1569,100 @@ pub fn paint_grid(c: &mut draw::Canvas, v: &View, page_x: f32, hits: &mut Vec<(R
         y += 18.0;
     }
 
-    // Editing: the controls not shown, to add back.
-    if v.editing {
-        let miss = missing(v);
-        if !miss.is_empty() {
-            c.text("More controls", x0, y, INNER, 16.0, &Text::new(11.5, theme::faint()).w(600));
-            y += 22.0;
-            let cw = (INNER - 8.0) / 2.0;
-            for (k, id) in miss.iter().enumerate() {
-                let r = R::new(x0 + (k % 2) as f32 * (cw + 8.0), y + (k / 2) as f32 * (CHIP_H + 8.0), cw, CHIP_H);
-                let idx = config::CONTROLS.iter().position(|c| c.id == *id).unwrap_or(0);
-                let hv = v.hot(Act::Add(idx));
-                card(c, r, 10.0, hv);
-                c.icon(super::topbar::icon_of(id), r.x + 18.0, r.cy(), 14.0, theme::text_2(), 1.7);
-                c.text(config::CONTROLS[idx].label, r.x + 34.0, r.y, r.w - 58.0, r.h, &Text::new(12.0, theme::text_2()).w(500));
-                c.icon(icon::PLUS, r.right() - 16.0, r.cy(), 12.0, if hv { theme::accent() } else { theme::muted() }, 2.0);
-                hits.push((r, Act::Add(idx)));
-            }
-            y += miss.len().div_ceil(2) as f32 * (CHIP_H + 8.0) + 6.0;
-        }
+    if !v.editing {
+        footer(c, v, x0, y, hits);
     }
-    footer(c, v, x0, y, hits);
     out
 }
 
+/// Marks where a control being moved would land: before entry `t`, or after the last of `placed`, which begin at (x0, y0).
+pub fn landing(c: &mut draw::Canvas, placed: &[Placed], t: usize, x0: f32, y0: f32) {
+    let mark = match (placed.iter().find(|p| p.at >= t), placed.last()) {
+        (Some(p), _) if span(p.size) < 4 => R::new(p.r.x - 5.5, p.r.y + 4.0, 3.0, p.r.h - 8.0),
+        (Some(p), _) => R::new(p.r.x, p.r.y - 6.5, p.r.w, 3.0),
+        (None, Some(p)) if p.r.right() < x0 + INNER - 60.0 => R::new(p.r.right() + 2.5, p.r.y + 4.0, 3.0, p.r.h - 8.0),
+        (None, Some(p)) => R::new(x0, p.r.bottom() + 3.5, INNER, 3.0),
+        (None, None) => R::new(x0, y0, INNER, 3.0),
+    };
+    c.rrect(mark.x, mark.y, mark.w, mark.h, 1.5, theme::accent());
+}
+
+/// Above the controls while they are edited: what can be done, back to the defaults, and done. Up here nothing covers them.
+fn edit_head(c: &mut draw::Canvas, v: &View, x0: f32, y: f32, hits: &mut Vec<(R, Act)>) {
+    let t = Text::new(14.0, theme::text()).w(600);
+    c.text("Edit controls", x0, y - 4.0, 140.0, 20.0, &t);
+    c.text("Drag to move", x0, y + 15.0, 120.0, 16.0, &Text::new(11.5, theme::muted()));
+    let i = R::new(x0 + draw::measure("Edit controls", &t) + 4.0, y - 5.0, 22.0, 22.0);
+    c.icon(icon::INFO, i.cx(), i.cy(), 14.0, if v.hot(Act::Hint) { theme::text() } else { theme::faint() }, 1.6);
+    hits.push((i, Act::Hint));
+    let done = R::new(x0 + INNER - 62.0, y - 3.0, 62.0, 32.0);
+    c.with_transform(press_scale(v, Act::Done), done.cx(), done.cy(), 0.0, 0.0, |c| {
+        c.rrect(done.x, done.y, done.w, done.h, 10.0, if v.hot(Act::Done) { theme::accent().alpha(0.88) } else { theme::accent() });
+        c.text("Done", done.x, done.y, done.w, done.h, &Text::new(12.5, theme::on_accent()).w(600).center());
+    });
+    hits.push((done, Act::Done));
+    let hot = v.hot(Act::ResetControls);
+    let t = Text::new(12.5, if hot { theme::text() } else { theme::muted() }).w(500);
+    let w = draw::measure("Reset", &t) + 20.0;
+    let r = R::new(done.x - 4.0 - w, done.y, w, 32.0);
+    if hot {
+        c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_hover());
+    }
+    c.text("Reset", r.x, r.y, r.w, r.h, &t.center());
+    hits.push((r, Act::ResetControls));
+}
+
+/// The controls that are hidden, in a panel of their own at `p`: a click or a drag shows one, and one dragged here is hidden.
+pub fn paint_side(c: &mut draw::Canvas, v: &View, p: R, hits: &mut Vec<(R, Act)>) {
+    let x0 = p.x + PAD;
+    c.text("Hidden", x0, p.y + PAD - 4.0, INNER, 20.0, &Text::new(14.0, theme::text()).w(600));
+    let miss = missing(v);
+    // What the one under the pointer is for; it may be hidden here because it is out there.
+    let cfg = config::get();
+    let pointed = miss.iter().find(|i| v.hot(Act::Add(**i))).map(|i| config::CONTROLS[*i].id);
+    let sub = match pointed {
+        Some(id) => match cfg.zone_of(id) {
+            Some(0..=2) => "On the top bar now",
+            Some(_) => "On the dock now",
+            None => about(id),
+        },
+        None if miss.is_empty() => "Every control is shown",
+        None => "Click or drag one to show it",
+    };
+    c.text(sub, x0, p.y + PAD + 15.0, INNER, 16.0, &Text::new(11.5, theme::muted()));
+    let (_, all, shown) = side_height(v, p.h);
+    let clip = R::new(p.x + FOOT_GAP, p.y + SIDE_HEAD, p.w - FOOT_GAP * 2.0, shown);
+    let col = (clip.w - SIDE_GAP) / 2.0;
+    let mut own = Vec::new();
+    c.push_clip(clip);
+    for (k, idx) in miss.into_iter().enumerate() {
+        let r = R::new(clip.x + (k % 2) as f32 * (col + SIDE_GAP), clip.y - v.side_scroll + (k / 2) as f32 * SIDE_ROW, col, SIDE_ROW);
+        if r.bottom() < clip.y || r.y > clip.bottom() {
+            continue;
+        }
+        let (k, act) = (&config::CONTROLS[idx], Act::Add(idx));
+        let hot = v.hot(act);
+        // One being dragged away is dimmed where it was.
+        let dim = if v.dragging.as_deref() == Some(k.id) { 0.35 } else { 1.0 };
+        row_bg(c, r, hot, false);
+        c.circle(r.x + 20.0, r.cy(), 13.5, theme::fill_sel().alpha(dim));
+        c.icon(super::topbar::icon_of(k.id), r.x + 20.0, r.cy(), 14.0, theme::text_2().alpha(dim), 1.7);
+        c.text(k.label, r.x + 41.0, r.y, r.w - 41.0 - 22.0, r.h, &Text::new(12.5, theme::text().alpha(dim)).w(500));
+        c.icon(icon::PLUS, r.right() - 13.0, r.cy(), 11.0, if hot { theme::accent() } else { theme::faint() }, 2.0);
+        own.push((r, act));
+    }
+    c.pop_clip();
+    thumb(c, p.right() - 6.0, clip, all, v.side_scroll);
+    hits.extend(clipped(own, clip));
+    // Where one is dropped to hide it (anywhere on this panel will do).
+    let d = R::new(x0, clip.bottom() + 12.0, INNER, SIDE_DROP - 12.0);
+    c.rrect(d.x, d.y, d.w, d.h, 10.0, if v.hiding { theme::accent().alpha(0.16) } else { theme::fill() });
+    c.rrect_line(d.x, d.y, d.w, d.h, 10.0, if v.hiding { theme::accent() } else { theme::border() }, 1.0);
+    c.text(if v.hiding { "Let go to hide it" } else { "Drag a control here to hide it" }, d.x, d.y, d.w, d.h, &Text::new(12.0, if v.hiding { theme::text() } else { theme::faint() }).center());
+}
+
 /// One page's controls.
-fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Vec<(R, Act)>) {
+pub fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Vec<(R, Act)>) {
     // While editing, a press anywhere on a control takes it (to move it), and its badge takes it away.
     let mut badges: Vec<(R, Act)> = Vec::new();
     let mut slots: Vec<(R, Act)> = Vec::new();
@@ -1499,27 +1691,10 @@ fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Vec<(R
     hits.extend(slots);
 }
 
-/// Battery, then edit, lock, settings and power; while editing, Reset and Done.
+/// Battery, then edit, lock, settings and power.
 fn footer(c: &mut draw::Canvas, v: &View, x0: f32, mut y: f32, hits: &mut Vec<(R, Act)>) {
     c.rect(x0, y, INNER, 1.0, theme::border());
     y += 12.0;
-    if v.editing {
-        let hot = v.hot(Act::ResetControls);
-        let t = Text::new(12.5, if hot { theme::text() } else { theme::muted() }).w(500);
-        let rr = R::new(x0, y, draw::measure("Reset", &t) + 20.0, 32.0);
-        if hot {
-            c.rrect(rr.x, rr.y, rr.w, rr.h, 10.0, theme::fill_hover());
-        }
-        c.text("Reset", rr.x, rr.y, rr.w, rr.h, &t.center());
-        hits.push((rr, Act::ResetControls));
-        let dr = R::new(x0 + INNER - 70.0, y, 70.0, 32.0);
-        c.with_transform(press_scale(v, Act::Done), dr.cx(), dr.cy(), 0.0, 0.0, |c| {
-            c.rrect(dr.x, dr.y, dr.w, dr.h, 16.0, if v.hot(Act::Done) { theme::accent().alpha(0.88) } else { theme::accent() });
-            c.text("Done", dr.x, dr.y, dr.w, dr.h, &Text::new(12.5, theme::on_accent()).w(600).center());
-        });
-        hits.push((dr, Act::Done));
-        return;
-    }
     match v.snap.battery.and_then(|b| b.percent.map(|p| (p, b))) {
         Some((p, b)) => {
             super::topbar::battery(c, x0 + 2.0, y + 16.0, p, b);

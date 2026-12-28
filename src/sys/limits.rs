@@ -120,6 +120,102 @@ pub fn keep(file: &str, a: &Account) -> std::io::Result<()> {
     std::fs::rename(&new, p)
 }
 
+/// How Claude Code is set up: whether Hull is its status line, which is where it says its limits.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Link {
+    /// It is not on this PC.
+    #[default]
+    Missing,
+    /// It has no status line yet.
+    Can,
+    Ours,
+    /// It has another one, or settings that cannot be read: they are left alone.
+    Other,
+}
+
+/// Claude Code's folder and its settings.
+pub fn claude_settings() -> PathBuf {
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")));
+    home.unwrap_or_default().join("settings.json")
+}
+
+/// What its settings (None: there is no file) say of the status line. Pure.
+fn link_in(text: Option<&str>) -> Link {
+    let Some(t) = text.map(|t| t.trim_start_matches('\u{feff}')).filter(|t| !t.trim().is_empty()) else { return Link::Can };
+    match J::parse(t) {
+        Some(j @ J::O(_)) => match j.get("statusLine") {
+            None => Link::Can,
+            Some(l) if l.get("command").and_then(J::str).is_some_and(|c| c.contains("limits claude")) => Link::Ours,
+            Some(_) => Link::Other,
+        },
+        _ => Link::Other,
+    }
+}
+
+fn settings_text(p: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(p) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Claude's settings could not be read ({e})")),
+    }
+}
+
+pub fn link() -> Link {
+    let p = claude_settings();
+    if !p.parent().is_some_and(Path::is_dir) {
+        return Link::Missing;
+    }
+    settings_text(&p).map_or(Link::Other, |t| link_in(t.as_deref()))
+}
+
+/// Hull's status line as it stands in the settings of Claude Code.
+pub fn status_line() -> String {
+    let exe = std::env::current_exe().unwrap_or_default().with_file_name("hull.com");
+    // Claude Code runs it in Git Bash or PowerShell: whole slashes, and no spaces to quote, are read alike by both.
+    let short = if exe.to_string_lossy().contains(' ') { short_path(&exe) } else { None };
+    let p = short.unwrap_or_else(|| exe.to_string_lossy().into_owned()).replace('\\', "/");
+    let p = if p.contains(' ') { format!("\"{p}\"") } else { p };
+    let line = J::obj([("type", J::s("command")), ("command", J::s(format!("{p} limits claude")))]);
+    format!("\"statusLine\": {line}")
+}
+
+fn short_path(p: &Path) -> Option<String> {
+    let w = crate::util::wide(&p.to_string_lossy());
+    let mut b = [0u16; 512];
+    let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(windows::core::PCWSTR(w.as_ptr()), Some(&mut b)) } as usize;
+    (n > 0 && n < b.len()).then(|| String::from_utf16_lossy(&b[..n]))
+}
+
+/// The settings with the status line put in first; everything else stays as it is written. None: not without breaking them.
+/// Pure.
+fn with_line(text: Option<&str>, line: &str) -> Option<String> {
+    let t = text.unwrap_or("");
+    if t.trim_start_matches('\u{feff}').trim().is_empty() {
+        return Some(format!("{{\n  {line}\n}}\n"));
+    }
+    if link_in(Some(t)) != Link::Can {
+        return None;
+    }
+    let (before, after) = t.split_at(t.find('{')? + 1);
+    let comma = if after.trim_start().starts_with('}') { "\n" } else { "," };
+    let new = format!("{before}\n  {line}{comma}{after}");
+    (link_in(Some(&new)) == Link::Ours).then_some(new)
+}
+
+/// Makes Hull the status line of Claude Code. Its settings as they were stay beside them.
+pub fn connect() -> Result<(), String> {
+    let p = claude_settings();
+    let old = settings_text(&p)?;
+    let new = with_line(old.as_deref(), &status_line()).ok_or("Claude's settings could not be changed")?;
+    let failed = |e: std::io::Error| format!("Claude's settings could not be written ({e})");
+    if old.is_some() {
+        std::fs::copy(&p, p.with_file_name("settings.json.before-hull")).map_err(failed)?;
+    }
+    let tmp = p.with_file_name("settings.json.hull-new");
+    std::fs::write(&tmp, new).map_err(failed)?;
+    std::fs::rename(&tmp, &p).map_err(failed)
+}
+
 /// The end of a file: sessions grow to many megabytes.
 fn tail(p: &Path, most: u64) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
@@ -211,6 +307,26 @@ pub fn told(j: &J) -> Option<Told> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_code_is_connected_without_touching_the_rest() {
+        let line = status_line();
+        assert!(line.ends_with("hull.com limits claude\"}") && !line.contains('\\'), "{line}");
+        for old in [None, Some(""), Some("{}"), Some("{ }"), Some("{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n"), Some("\u{feff}{\"a\":1}")] {
+            assert_eq!(link_in(old), Link::Can);
+            let new = with_line(old, &line).unwrap();
+            assert_eq!(link_in(Some(&new)), Link::Ours, "{new}");
+            // What was there is all still there, as it was written.
+            if let Some(o) = old.filter(|o| o.contains(':')) {
+                assert!(new.ends_with(o.trim_start_matches('\u{feff}').trim_start_matches('{')), "{new}");
+            }
+            assert_eq!(with_line(Some(&new), &line), None);
+        }
+        // Another status line, or settings with a mistake in them, are left alone.
+        for other in ["{\"statusLine\":{\"type\":\"command\",\"command\":\"mine\"}}", "{\"a\":", "[1]"] {
+            assert_eq!((link_in(Some(other)), with_line(Some(other), &line)), (Link::Other, None));
+        }
+    }
 
     #[test]
     fn claude_and_codex_are_read() {

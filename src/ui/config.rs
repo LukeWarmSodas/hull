@@ -30,7 +30,7 @@ pub struct Config {
     pub clock_24h: bool,
     pub show_app_name: bool,
     pub reduce_motion: bool,
-    /// How much of the blurred wallpaper is seen through panels and bars: 0 (none) to 100.
+    /// How see-through panels and bars are: 0 (not at all) to 100.
     pub glass: u32,
     /// The background, text and accent come from the wallpaper (the three above are kept for when it is off).
     pub wallpaper_colours: bool,
@@ -260,7 +260,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 pub const BAR_ITEMS: [(&str, &str); 38] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
-    ("island", "Island (date and time)"),
+    ("island", "Island (what goes on now)"),
     ("clock", "Clock"),
     ("search", "Search button"),
     ("media", "Now playing"),
@@ -392,6 +392,21 @@ pub enum Size {
 }
 
 pub const SIZES: [(Size, &str, &str); 4] = [(Size::Small, "s", "Small"), (Size::Medium, "m", "Medium"), (Size::Large, "l", "Large"), (Size::Full, "xl", "Extra large")];
+
+/// What a size of an item is called. The clock's say what they look like: on the dock it is the time over the date, or both on one
+/// line.
+pub fn size_word(c: &Config, item: &str, s: Size) -> &'static str {
+    let on_dock = c.zone_of(item).is_some_and(|z| z > 2);
+    match (item, s) {
+        ("clock", Size::Small) if on_dock => "Time over date",
+        ("clock", Size::Small) => "Time",
+        ("clock", _) if on_dock => "Side by side",
+        ("clock", _) => "Date and time",
+        (_, Size::Small) => "Small",
+        (_, Size::Medium) => "Medium",
+        _ => "Large",
+    }
+}
 
 /// One control the control centre can show.
 pub struct Control {
@@ -813,7 +828,7 @@ impl Config {
         o += &format!("corners = {}   # sharp, soft, round\n", q(&self.corners));
         o += &format!("text_size = {}   # percent, 80..130\n", self.text_size);
         o += &format!("clock_24h = {}\nshow_app_name = {}\nreduce_motion = {}\n", b(self.clock_24h), b(self.show_app_name), b(self.reduce_motion));
-        o += &format!("glass = {}   # 0..100: how much of the blurred wallpaper is seen through panels and bars\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
+        o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
         o += "\n[items]\n";
         o += &format!("sizes = {}   # items in another size than they come in: \"cpu:l\" (s, m, l)\n", l(&self.item_sizes));
         o += "\n[island]\n";
@@ -1193,18 +1208,17 @@ pub fn read_file() -> Config {
     std::fs::read_to_string(path()).map(|t| Config::parse(&t)).unwrap_or_default()
 }
 
-/// What was read of the wallpaper, while the settings ask for its colours or for glass.
+/// What was read of the wallpaper, while the settings ask for its colours.
 static WALLPAPER: std::sync::Mutex<Option<(crate::sys::wallpaper::Colours, crate::sys::wallpaper::Colours)>> = std::sync::Mutex::new(None);
 static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The wallpaper was read (None: it is not needed, or it has no picture). On the UI thread.
 pub fn set_wallpaper(w: Option<crate::sys::wallpaper::Wallpaper>) {
     let c = get();
-    ASKED.store(c.glass > 0 || c.wallpaper_colours, Ordering::Relaxed);
+    ASKED.store(c.wallpaper_colours, Ordering::Relaxed);
     if let Ok(mut now) = WALLPAPER.lock() {
         *now = w.as_ref().map(|w| (w.dark, w.light));
     }
-    crate::ui::draw::set_glass_picture(w.map(|w| w.blurred));
     publish(&c);
 }
 

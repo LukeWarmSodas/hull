@@ -1,6 +1,6 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
-//! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "search", "clipboard", "shelf", "picker", "settings",
+//! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
 //! "themes", "apps", "notes", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
@@ -642,6 +642,63 @@ fn battery_steps() -> Vec<Step> {
     v
 }
 
+/// The control centre in Settings, the clock's two forms, and see-through panels.
+fn centre_steps() -> Vec<Step> {
+    let many = || list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "awake:s", "nightlight:s", "brightness", "volume", "media", "|", "project", "cast", "keyboard", "hotspot", "cpu:l", "weather:m", "timer:m", "event:m", "todo:m"]);
+    let mut v = vec![step_(&[], || {
+        look(|_| {})();
+        super::extras::shot();
+        with_app(|a| {
+            a.quick.media = Some(crate::sys::media::Now { title: "Evening song".into(), artist: "Studio".into(), playing: true, at: Some((74.0, 212.0)) });
+            a.taskbar.volume = Some(crate::sys::audio::Volume { level: 0.62, muted: false });
+            a.taskbar.brightness = Some(70);
+        });
+        super::settings::open();
+    })];
+    for (name, pages, what) in [("two", true, ""), ("over", true, "over:volume"), ("move", true, "move:wifi"), ("one", false, "")] {
+        v.push(step_(&[], look(move |c| {
+            c.controls = many();
+            if !pages {
+                c.controls.truncate(9);
+            }
+        })));
+        v.push(step_(&[], || super::settings::shot("control", 0.0)));
+        v.push(step_(&[], move || {
+            if !what.is_empty() {
+                super::settings::shot(what, 0.0);
+            }
+        }));
+        v.push(step_(&[(Win::Settings, &format!("centre-{name}"))], || {}));
+    }
+    v.push(step_(&[], || super::settings::shot("control", 400.0)));
+    v.push(step_(&[(Win::Settings, "centre-hidden")], || {}));
+    v.push(step_(&[], super::settings::close));
+    for (name, size, zone) in [("dock-stacked", super::config::Size::Small, 6), ("dock-line", super::config::Size::Medium, 6), ("bar-time", super::config::Size::Small, 2), ("bar-line", super::config::Size::Medium, 2)] {
+        v.push(step_(&[], look(move |c| {
+            (c.left, c.center, c.right) = (list(&["app"]), list(&["island"]), list(&["status", "event"]));
+            c.place_item("clock", Some((zone, 0)));
+            c.set_item_size("clock", size);
+        })));
+        v.push(step_(&[(Win::Scene, &format!("clock-{name}"))], || {}));
+    }
+    // See-through, with a window behind the panel.
+    for glass in [40, 100] {
+        v.push(step_(&[], look(move |c| c.glass = glass)));
+        v.push(step_(&[], || {
+            super::settings::open();
+            super::settings::shot("look", 0.0);
+        }));
+        v.push(step_(&[], super::quick::toggle));
+        v.push(step_(&[(Win::Scene, &format!("glass-{glass}"))], || {}));
+        v.push(step_(&[], || {
+            super::quick::close(false);
+            super::settings::close();
+        }));
+    }
+    v.push(step_(&[], look(|_| {})));
+    v
+}
+
 /// The items that tell something: in each size on the bar and the dock, on the island, as tiles and as pages.
 fn extra_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
@@ -748,6 +805,79 @@ fn control_steps() -> Vec<Step> {
             look(|_| {})();
         }),
     ]);
+    v
+}
+
+/// The control centre being edited, its hidden controls beside it, from every place it can open at; and pages open by themselves.
+fn edit_steps() -> Vec<Step> {
+    use super::config::Edge;
+    use super::itemdrag::{self, Source, Target};
+    use super::quick;
+    use crate::sys::limits::Link;
+    let mut v = Vec::new();
+    // Where it opens: the edge, the item's zone, and what else is on the screen.
+    let at: [(&'static str, Edge, Edge, usize); 7] = [
+        ("edit-dock-bottom-right", Edge::Bottom, Edge::Top, 6),
+        ("edit-dock-bottom-left", Edge::Bottom, Edge::Top, 5),
+        ("edit-dock-left", Edge::Left, Edge::Top, 6),
+        ("edit-dock-right", Edge::Right, Edge::Top, 5),
+        ("edit-bar-top-left", Edge::Bottom, Edge::Top, 0),
+        ("edit-bar-top-centre", Edge::Bottom, Edge::Top, 1),
+        ("edit-bar-right", Edge::Bottom, Edge::Right, 2),
+    ];
+    for (name, dock, bar, zone) in at {
+        v.push(step_(&[], move || {
+            quick::close(false);
+            look(move |c| {
+                c.dock_edge = dock;
+                c.bar_edge = bar;
+                c.set_zone("status", Some(zone));
+                c.controls = list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "brightness", "volume", "|", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "airplane", "limits", "cpu", "memory", "disk", "network", "weather", "timer", "event", "todo"]);
+            })();
+        }));
+        v.push(step_(&[(Win::Scene, name)], || {
+            quick::edit_controls();
+            quick::film_page(1);
+        }));
+    }
+    v.push(step_(&[(Win::Quick, "edit-hiding")], || {
+        let q = with_app(|a| gdi_rect(a.quick.hwnd)).unwrap_or_default();
+        itemdrag::shot(Some(Source::Control("weather".into())), Target::Hide, (q.left + 200, q.top + 120));
+    }));
+    v.push(step_(&[], || {
+        itemdrag::shot(None, Target::None, (0, 0));
+        quick::close(false);
+        look(|c| c.controls = list(&["wifi:m"]))();
+    }));
+    v.push(step_(&[(Win::Scene, "edit-nearly-all-hidden")], quick::edit_controls));
+    v.push(step_(&[], || {
+        look(|c| c.controls = super::config::CONTROLS.iter().map(|k| k.id.to_string()).collect())();
+    }));
+    // The height eases there first.
+    v.push(step_(&[(Win::Scene, "edit-none-hidden")], || {}));
+    v.push(step_(&[(Win::Scene, "control-scrolls")], || {
+        quick::close(false);
+        quick::toggle();
+    }));
+    v.push(step_(&[], || {
+        quick::close(false);
+        look(|c| c.center = list(&["limits", "memory", "disk", "network", "timer", "weather", "todo", "cpu", "project"]))();
+    }));
+    v.push(step_(&[(Win::Scene, "alone-this-pc")], || quick::toggle_detail("cpu")));
+    v.push(step_(&[], || quick::toggle_detail("limits")));
+    v.push(step_(&[(Win::Scene, "alone-limits")], || {}));
+    // Taking a whole screen is slow: without a step between, the next picture catches the page still growing.
+    v.push(step_(&[], || quick::shot_link(Link::Can)));
+    for (name, l) in [("alone-limits-connect", Link::Can), ("alone-limits-connected", Link::Ours), ("alone-limits-other", Link::Other), ("alone-limits-missing", Link::Missing)] {
+        v.push(step_(&[(Win::Quick, name)], move || {
+            with_app(|a| a.extras.limits.clear());
+            quick::shot_link(l);
+        }));
+    }
+    v.push(step_(&[], || {
+        quick::close(false);
+        look(|_| {})();
+    }));
     v
 }
 
@@ -1068,6 +1198,8 @@ pub fn step() {
             *s.borrow_mut() = match part.as_str() {
                 "layout" => layout_steps(),
                 "control" => control_steps(),
+                "edit" => edit_steps(),
+                "centre" => centre_steps(),
                 "extras" => extra_steps(),
                 "battery" => battery_steps(),
                 "round" => hint_steps(),
@@ -1180,7 +1312,7 @@ fn save_scene(wins: &[HWND], part: Win, dir: &std::path::Path, name: &str) {
     let w = s.right - s.left;
     let y0 = if matches!(part, Win::SceneBottom) { s.bottom - h } else { s.top };
     let mut px = vec![0u8; (w * h * 4) as usize];
-    // The made-up wallpaper, as Windows would fill the screen with it: the glass of the panels shows the same one.
+    // The made-up wallpaper, as Windows would fill the screen with it. See-through panels are put over it.
     let back = crate::sys::wallpaper::sample();
     let (bw, bh) = (back.w as f32, back.h as f32);
     let k = (w as f32 / bw).max((s.bottom - s.top) as f32 / bh);

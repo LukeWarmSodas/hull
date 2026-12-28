@@ -533,6 +533,8 @@ pub struct Ctx {
     /// The tray arrow's turn now: 0 down, 1 up.
     arrow: f32,
     quick_open: bool,
+    /// The item whose page is open.
+    page_of: Option<&'static str>,
     notif_open: bool,
     calendar_open: bool,
     focus: bool,
@@ -601,6 +603,11 @@ impl Ctx {
         if self.vertical() { R::new(cc - self.half, x, self.half * 2.0, l) } else { R::new(x, cc - self.half, l, self.half * 2.0) }
     }
 
+    /// The clock has the date and the time side by side: its medium size, where there is room for a line.
+    fn clock_on_a_line(&self) -> bool {
+        !self.vertical() && self.size("clock") == Size::Medium
+    }
+
     /// The length of an item that is one icon.
     fn one(&self) -> f32 {
         if self.on_dock { self.half * 2.0 } else { 30.0 }
@@ -622,7 +629,8 @@ struct Run<'a> {
 
 /// A part of the bar cut into runs at the island. Pure.
 fn runs<'a>(sized: &[(&'a str, f32)], bar: bool) -> Vec<Run<'a>> {
-    let pad = if bar { 0.0 } else { 6.0 };
+    // As far from the pill's end as a lit item is from its sides.
+    let pad = if bar { 0.0 } else { 2.0 };
     let mut out: Vec<Run> = Vec::new();
     let mut cur: Vec<(&str, f32)> = Vec::new();
     let close = |cur: &mut Vec<(&'a str, f32)>, out: &mut Vec<Run<'a>>| {
@@ -857,11 +865,14 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
     match item {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
-        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::new(12.5, theme::text_2()).w(500)).min(280.0) + 8.0,
+        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::new(12.5, theme::text_2()).w(500)).min(280.0) + 16.0,
+        // Where it cannot say what goes on, the island is a clock; not a second one.
+        "island" if (v || cx.on_dock) && cx.island_w <= 0.0 => 0.0,
+        "clock" if cx.clock_on_a_line() => super::island::clock_width() + 20.0,
         "island" | "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + 10.0,
         "island" | "clock" if cx.on_dock => clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max) + 20.0,
         "island" => cx.island_w,
-        "clock" => draw::measure(&clock_word(cx), &Text::new(12.5, theme::text_2()).w(600).num()) + 20.0,
+        "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
         "search" => worded("search"),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
@@ -913,11 +924,6 @@ fn button(c: &mut draw::Canvas, cx: &Ctx, r: R, hover: bool, pressed: bool, acti
     });
 }
 
-/// The time, with the date before it in the medium size.
-fn clock_word(cx: &Ctx) -> String {
-    if cx.size("clock") == Size::Medium { format!("{}  {}", super::island::clock().0, cx.clock) } else { cx.clock.clone() }
-}
-
 /// What is playing, in full.
 fn media_word(m: &sys::media::Now) -> String {
     if m.artist.is_empty() { m.title.clone() } else { format!("{}  ·  {}", m.title, m.artist) }
@@ -958,8 +964,13 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             }
         }
         "app" => {
-            c.text(&cx.title, x + 4.0, slot.y, w - 4.0, slot.h, &Text::new(12.5, theme::text_2()).w(500));
+            c.text(&cx.title, x + 8.0, slot.y, w - 8.0, slot.h, &Text::new(12.5, theme::text_2()).w(500));
             hits.push((slot, Hit::App));
+        }
+        "clock" if cx.clock_on_a_line() => {
+            let (hv, pr) = is(Hit::Clock);
+            button(c, cx, slot, hv, pr, cx.calendar_open, |c| super::island::draw_clock(c, slot.x + 10.0, slot.y, slot.h));
+            hits.push((slot, Hit::Clock));
         }
         // On the dock and the side edges: the time over the date.
         "island" | "clock" if cx.on_dock || v => {
@@ -985,7 +996,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
         }
         "clock" => {
             let (hv, pr) = is(Hit::Clock);
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| c.text(&clock_word(cx), slot.x, slot.y, slot.w, slot.h, &Text::new(12.5, theme::text_2()).w(600).num().center()));
+            button(c, cx, slot, hv, pr, cx.calendar_open, |c| c.text(&cx.clock, slot.x, slot.y, slot.w, slot.h, &super::island::time_t().center()));
             hits.push((slot, Hit::Clock));
         }
         "search" => {
@@ -1115,7 +1126,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::new(11.5, theme::text_2()).w(600).center()),
                 _ => c.icon(icon_of(id), x, slot.cy(), 15.0, col, 1.7),
             };
-            button(c, cx, slot, hv, pr, false, |c| {
+            button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| {
                 if !slides {
                     return with_word(c, cx, id, slot, picture);
                 }
@@ -1148,7 +1159,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let Some(id) = extras::ITEMS.iter().find(|i| **i == name).copied() else { return };
             let h = Hit::Extra(id);
             let (hv, pr) = is(h);
-            button(c, cx, slot, hv, pr, false, |c| draw_extra(c, id, slot, cx));
+            button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| draw_extra(c, id, slot, cx));
             hits.push((slot, h));
         }
     }
@@ -1212,7 +1223,8 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         more,
         flyout_open: tb.flyout.pres.open,
         arrow: tb.arrow.value(),
-        quick_open: a.quick.pres.open,
+        quick_open: a.quick.pres.open && a.quick.alone.is_none(),
+        page_of: a.quick.alone.filter(|_| a.quick.pres.open),
         notif_open: a.notif.pres.open,
         calendar_open: a.calendar.open,
         focus: a.quick.focus,

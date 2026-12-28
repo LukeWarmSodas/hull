@@ -150,6 +150,7 @@ pub fn run(part: &str, args: &[String]) {
         "banner" => banner(),
         "notes" => notes(),
         "panels" => panels(),
+        "glass" => glass(),
         "speed" => speed(),
         "dock" => dock(),
         "shelf" => shelf(),
@@ -163,7 +164,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | swipes | dock | shelf | picker | speed"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed"),
     }
 }
 
@@ -1286,6 +1287,53 @@ fn panels() {
     ui::run(ui::Options { win_keys: true, no_startup: true, quit_after: Some(60), sample_notes: 14, ..Default::default() });
     let _ = driver.join();
     sys::keys::accept_test_input(false);
+    finish();
+}
+
+/// The glass under see-through panels: made for each, always right under it, and gone with it. Touches no mouse and no key.
+fn glass() {
+    let driver = std::thread::spawn(|| {
+        if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+            check("setup", false, "Hull did not start");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        let want = |on: bool| {
+            ask(move || {
+                ui::glass::TRYING.store(on, std::sync::atomic::Ordering::SeqCst);
+                ui::config::preview(&ui::config::Config { glass: if on { 100 } else { 0 }, ..Default::default() });
+                ui::glass::on()
+            })
+        };
+        check("glass is made", want(true) == Some(true), format!("Windows' transparency effects: {}", sys::status::transparency()));
+        let state = |class: PCWSTR| {
+            let h = ours(class).0 as isize;
+            ask(move || ui::glass::state(HWND(h as *mut _))).flatten()
+        };
+        let good = Some((true, true, true));
+        check("under the dock", wait_until(2000, || state(w!("HullTaskbar")) == good), format!("{:?}", state(w!("HullTaskbar"))));
+        check("under the top bar", wait_until(2000, || state(w!("HullTopbar")) == good), format!("{:?}", state(w!("HullTopbar"))));
+        ask(|| ui::settings::open_at("look"));
+        check("under Settings", wait_until(2000, || state(w!("HullSettings")) == good), format!("{:?}", state(w!("HullSettings"))));
+        // Behind another window, then brought to the front: the glass comes along.
+        let h = ours(w!("HullSettings")).0 as isize;
+        let front = ask(move || unsafe {
+            let h = HWND(h as *mut _);
+            let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let below = ui::glass::state(h);
+            let _ = SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            (below, ui::glass::state(h))
+        });
+        check("it follows a window to the back and to the front", front == Some((good, good)), format!("{front:?}"));
+        ask(ui::settings::close);
+        check("away with the window", wait_until(2000, || state(w!("HullSettings")).is_some_and(|s| !s.0)), format!("{:?}", state(w!("HullSettings"))));
+        check("none once it is off", want(false) == Some(false) && state(w!("HullTaskbar")).is_none(), format!("{:?}", state(w!("HullTaskbar"))));
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(60), ..Default::default() });
+    let _ = driver.join();
     finish();
 }
 

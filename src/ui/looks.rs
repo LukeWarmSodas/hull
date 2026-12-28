@@ -1,5 +1,5 @@
 //! Themes: whole looks, ten of them. Each sets the backdrop (background and foreground), the accent, the fonts, how round
-//! corners are and how much of the wallpaper shows through, together. Anything can be changed afterwards; nothing remembers
+//! corners are and how see-through panels are, together. Anything can be changed afterwards; nothing remembers
 //! which theme it was, a theme is "on" when everything it sets is as it sets it.
 //!
 //! How they are made, so that a new one fits: greys, borders and fills are mixed from the backdrop's two colours, so each
@@ -21,7 +21,7 @@ pub struct Look {
     pub mono: &'static str,
     /// "sharp", "soft" or "round".
     pub corners: &'static str,
-    /// How much of the wallpaper shows through (0 to 100).
+    /// How see-through panels and bars are (0 to 100).
     pub glass: u32,
     /// Its colours are the wallpaper's; those above are for when there is none.
     pub wallpaper: bool,
@@ -38,7 +38,7 @@ pub const LOOKS: [Look; 10] = [
     look("studio", "Studio", "Hull as it comes: graphite and indigo, quiet.", [0x141417, 0xfafafa, 0x7c8cff], ["", ""], "soft", 0),
     Look {
         wallpaper: true,
-        ..look("wallpaper", "Wallpaper", "The colours of your wallpaper, behind frosted glass. Change the picture and Hull follows.", [0x141417, 0xfafafa, 0x7c8cff], ["", ""], "round", 45)
+        ..look("wallpaper", "Wallpaper", "The colours of your wallpaper, on see-through panels. Change the picture and Hull follows.", [0x141417, 0xfafafa, 0x7c8cff], ["", ""], "round", 45)
     },
     look("harbour", "Harbour", "Deep water before dawn, with a cold light on it.", [0x0c1821, 0xdfebf1, 0x62c6e3], ["", "Cascadia Code"], "soft", 30),
     look("nocturne", "Nocturne", "A violet night, round and a little see-through.", [0x16141f, 0xebe8f5, 0xb7a1ff], ["Segoe UI Variable Display", "Cascadia Mono"], "round", 35),

@@ -105,8 +105,8 @@ pub fn spots_for(z: Option<usize>) -> (&'static [&'static str], &'static [usize]
 }
 
 /// The names of the sizes an item comes in.
-pub fn size_names(id: &str) -> Vec<&'static str> {
-    config::sizes_offered(id).iter().filter_map(|s| ITEM_SIZES.iter().find(|x| x.0 == *s)).map(|s| s.1).collect()
+pub fn size_names(c: &Config, id: &str) -> Vec<&'static str> {
+    config::sizes_offered(id).into_iter().map(|s| config::size_word(c, id, s)).collect()
 }
 
 pub fn item_label(id: &str) -> &'static str {
@@ -122,7 +122,6 @@ const CLIP_ITEMS: [u32; 5] = [50, 100, 200, 500, 1000];
 const REMIND: [u32; 5] = [0, 5, 10, 15, 30];
 /// What the island shows, each a switch: "island_" and its id among `config::ISLAND_SHOWS`.
 const ISLAND: [&str; 7] = ["island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents"];
-const ITEM_SIZES: [(config::Size, &str); 3] = [(config::Size::Small, "Small"), (config::Size::Medium, "Medium"), (config::Size::Large, "Large")];
 /// In days; 0: always.
 const CLIP_DAYS: [u32; 5] = [1, 7, 30, 365, 0];
 
@@ -648,7 +647,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             if let Some(id) = st.selected.filter(|i| c.zone_of(i).is_some()) {
                 v.push(set(Kind::Place, id, item_label(id), "Drag it in the picture to change its order.", ""));
                 if config::sizes_of(id).len() > 1 {
-                    v.push(set(Kind::Size, id, "Its size", "", ""));
+                    v.push(set(Kind::Size, id, if id == "clock" { "How it shows" } else { "Its size" }, "", ""));
                 }
             }
             v.push(Row::Adder);
@@ -656,7 +655,8 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.extend(if dock { dock_rows(c, st, pins) } else { bar_rows(c, st) });
             v
         }
-        P_LOOK => vec![
+        P_LOOK => {
+            let mut v = vec![
             Row::Looks,
             Row::Head("Colours"),
             set(Kind::Colour, "accent", "Accent", "Used only for what is on, selected or where you are.", "colour color highlight hex"),
@@ -664,7 +664,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             set(Kind::Colour, "foreground", "Text and icons", "Every label and icon in Hull.", "colour color foreground hex"),
             set(Kind::Colour, "icon_color", "Hull's logo", "The logo in the dock, Alt+Tab and the search palette. The program file keeps the colour it came with.", "colour color icon app start hex"),
             toggle("wallpaper_colours", "Colours from my wallpaper", "The accent, the background and the text are taken from the picture on your desktop, and change with it.", "colour color dynamic adaptive desktop background picture"),
-            set(Kind::Slider, "glass", "Glass", "How much of your wallpaper shows through panels and bars, blurred. Off at the far left.", "transparent transparency blur acrylic mica see-through opacity"),
+            set(Kind::Slider, "glass", "Glass", "How see-through panels and bars are: what is behind them shows, frosted when Windows can blur it. Off at the far left.", "transparent transparency blur acrylic mica see-through opacity"),
             Row::Head("Text"),
             set(Kind::Font, "font", "Font", font_info(&st.fonts, &c.font, crate::ui::draw::own_font(false)), "typeface family"),
             set(Kind::Font, "mono_font", "Font for numbers and keys", font_info(&st.fonts, &c.mono_font, crate::ui::draw::own_font(true)), "typeface monospace"),
@@ -673,15 +673,24 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             Row::Head("Shape and motion"),
             seg("corners", "Corners", "How round panels, tiles, switches and buttons are.", "radius round square sharp"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
-        ],
+            ];
+            // Glass without Windows' blur: what is missing, right under it.
+            if c.glass > 0 && !crate::sys::status::transparency() {
+                if let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "glass")) {
+                    v.insert(i + 1, set(Kind::Button("Open Windows settings"), "transparency", "To blur what is behind too", "Turn on \u{201c}Transparency effects\u{201d} there. Windows makes the blur, and only while that is on and it is not saving energy. Until then panels are see-through without it.", "glass blur frosted acrylic"));
+                }
+            }
+            v
+        }
         P_CONTROL => vec![
+            Row::Note("This is your control centre. Click a control to change its size or hide it, and drag it to move it."),
             Row::Controls,
-            set(Kind::Button("Arrange"), "edit_controls", "Sizes, order and pages", "Opens the control centre to move and resize them. Drag one out onto the bar or the dock to keep it there too.", "controls edit resize move quick settings"),
+            set(Kind::Button("Open"), "edit_controls", "Arrange it in place", "Opens the control centre itself to do the same there. Drag a control out onto the bar or the dock to keep it there too.", "controls edit resize move quick settings"),
             set(Kind::Place, "status", "Its button", "Where the button that opens the control centre is.", "control centre quick settings"),
         ],
         P_ISLAND => {
-            let mut v = vec![Row::Note("The pill with the date and time. What goes on right now shows beside the clock, and leaves when it is over.")];
-            v.push(set(Kind::Place, "island", "The island", "On the top bar, or off. It needs the bar at the top of the screen.", "island dynamic clock date time pill"));
+            let mut v = vec![Row::Note("The island is a pill on the top bar for what goes on right now: a running timer, a code to copy, what uses your microphone. Each shows while it lasts and leaves when it is over. The island has the date and time too, unless a Clock is on the dock or the bar: then there is just that one.")];
+            v.push(set(Kind::Place, "island", "The island", "On the top bar, or off. Off: none of this shows. It needs the bar at the top of the screen.", "island dynamic clock date time pill"));
             v.push(Row::Head("What it shows"));
             v.extend(config::ISLAND_SHOWS.iter().zip(ISLAND).map(|(s, key)| toggle(key, s.1, s.2, "island dynamic live activity")));
             v

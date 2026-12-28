@@ -104,6 +104,12 @@ pub enum Act {
     TodoAdd,
     /// The place whose weather is shown.
     Place,
+    /// Claude Code says its limits to Hull from now on; the setting for it, copied; the file it goes into.
+    LimitsConnect,
+    LimitsCopy,
+    LimitsFile,
+    /// How controls are edited: only something to rest on.
+    Hint,
 }
 
 /// Whether it is a slider: held and moved, not pressed.
@@ -174,7 +180,7 @@ impl Detail {
             Detail::Weather => "Weather data by Open-Meteo.com",
             Detail::Timer => "Clock app",
             Detail::Todo => "Calendar",
-            Detail::Limits => "Where these come from",
+            Detail::Limits => "How to add more",
         }
     }
     fn id(self) -> &'static str {
@@ -259,6 +265,16 @@ pub struct Quick {
     anchor: super::screens::Anchor,
     /// The panel's height, which eases between pages.
     h: Tween,
+    /// The panel of hidden controls beside it while they are edited: how far it is out, its list, and where it is (DIPs in the
+    /// window; None: not there). The control centre itself is `off` from its usual place in the window then.
+    side_t: Tween,
+    side_scroll: Tween,
+    side_max: f32,
+    side: Option<R>,
+    off: (f32, f32),
+    /// The item of the bar or the dock whose page is open by itself, with no control centre to go back to.
+    pub alone: Option<&'static str>,
+    claude: sys::limits::Link,
     page: usize,
     page_x: Tween,
     swipe: Swipe,
@@ -327,6 +343,13 @@ impl Quick {
             origin: (0, 0),
             anchor: Default::default(),
             h: Tween::new(0.0),
+            side_t: Tween::new(0.0),
+            side_scroll: Tween::new(0.0),
+            side_max: 0.0,
+            side: None,
+            off: (0.0, 0.0),
+            alone: None,
+            claude: Default::default(),
             page: 0,
             page_x: Tween::new(0.0),
             swipe: Swipe::default(),
@@ -405,6 +428,9 @@ pub fn redraw(a: &App) {
     gdi::invalidate(a.quick.hwnd);
     gdi::invalidate(a.topbar.hwnd);
     gdi::invalidate(a.taskbar.hwnd);
+    if a.settings.shows_controls() {
+        gdi::invalidate(a.settings.hwnd);
+    }
 }
 
 /// Hull started, or a screen came or went: they are asked now only for an item on the bar or the dock; the control centre asks
@@ -785,16 +811,18 @@ pub fn toggle_animated() {
 }
 
 fn toggle_with(animate: bool) {
-    let Some(open) = with_app(|a| a.quick.pres.open) else { return };
+    // An item's own page is not the control centre: that takes its place.
+    let Some(open) = with_app(|a| a.quick.pres.open && a.quick.alone.is_none()) else { return };
     if open {
         close(animate);
         return;
     }
-    open_at(animate, &["status", "wifi", "volume"]);
+    open_at(animate, &["status", "wifi", "volume"], None);
 }
 
-/// Opens it at what was just clicked, else at the first of `items` that is on the bar or the dock.
-fn open_at(animate: bool, items: &[&str]) {
+/// Opens it at what was just clicked, else at the first of `items` that is on the bar or the dock. `alone`: only the page of
+/// this item.
+fn open_at(animate: bool, items: &[&str], alone: Option<(&'static str, Detail)>) {
     super::autohide::wake();
     let hwnd = with_app(|a| a.quick.hwnd).unwrap_or_default();
     let before = unsafe { GetForegroundWindow() };
@@ -802,11 +830,17 @@ fn open_at(animate: bool, items: &[&str]) {
     let at = super::screens::panel_anchor(items);
     with_app(|a| {
         let q = &mut a.quick;
-        q.before = before;
+        // Opened again at another item, the window in front is the panel itself.
+        if before != hwnd {
+            q.before = before;
+        }
+        q.alone = alone.map(|x| x.0);
+        q.editing = false;
+        q.side_t.set(0.0);
         (q.key, q.going) = (None, None);
         q.power_open = false;
         q.armed = None;
-        q.detail = None;
+        q.detail = alone.map(|x| x.1);
         q.detail_t.set(1.0);
         q.page = 0;
         q.page_x.set(0.0);
@@ -838,18 +872,16 @@ pub fn warm(a: &mut App) {
     render(a);
 }
 
-/// A control on the bar with a page of its own: opens the control centre there, or closes it when that page shows.
+/// A control on the bar or the dock with a page of its own: that page opens there by itself, or closes when it shows.
 pub fn toggle_detail(id: &str) {
-    let Some(d) = Detail::of(id) else { return };
-    let Some((open, now)) = with_app(|a| (a.quick.pres.open, a.quick.detail)) else { return };
-    if open && now == Some(d) {
+    let (Some(d), Some(k)) = (Detail::of(id), config::control(id)) else { return };
+    let Some((open, now)) = with_app(|a| (a.quick.pres.open, a.quick.alone)) else { return };
+    if open && now == Some(k.id) {
         close(true);
         return;
     }
-    if !open {
-        open_at(true, &[id, "status"]);
-    }
-    show_detail(Some(d), open);
+    open_at(true, &[id, "status"], Some((k.id, d)));
+    ask_for(Some(d));
 }
 
 fn show_detail(d: Option<Detail>, animate: bool) {
@@ -873,9 +905,29 @@ fn show_detail(d: Option<Detail>, animate: bool) {
         }
         gdi::invalidate(q.hwnd);
     });
+    ask_for(d);
+}
+
+/// What a page needs to know when it opens.
+fn ask_for(d: Option<Detail>) {
     if d == Some(Detail::Wifi) {
         refresh_nets(true);
+    } else if d == Some(Detail::Limits) {
+        refresh_link();
     }
+}
+
+/// How Claude Code is set up, for the page of the limits.
+fn refresh_link() {
+    spawn("hull-limits-link", || {
+        let l = sys::limits::link();
+        ui_call(move || {
+            with_app(|a| {
+                a.quick.claude = l;
+                gdi::invalidate(a.quick.hwnd);
+            });
+        });
+    });
 }
 
 pub fn close(animate: bool) {
@@ -994,6 +1046,8 @@ pub fn edit_controls() {
     }
     with_app(|a| {
         a.quick.editing = true;
+        a.quick.scroll.set(0.0);
+        a.quick.side_scroll.set(0.0);
         a.quick.detail = None;
         a.quick.power_open = false;
         gdi::invalidate(a.quick.hwnd);
@@ -1545,6 +1599,8 @@ pub fn act(which: Act) {
         }
         Act::Edit => with_app(|x| {
             x.quick.editing = true;
+            x.quick.scroll.set(0.0);
+            x.quick.side_scroll.set(0.0);
             x.quick.power_open = false;
         })
         .unwrap_or(()),
@@ -1587,7 +1643,26 @@ pub fn act(which: Act) {
                 super::settings::refresh();
             }
         }
-        Act::Slot(_) | Act::Bright | Act::Volume | Act::AppVol(_) | Act::Screen(_) | Act::Seek => {}
+        Act::LimitsConnect => spawn("hull-limits-connect", || {
+            crate::cli::refresh_launcher();
+            let r = sys::limits::connect();
+            ui_call(move || {
+                match r {
+                    Ok(()) => super::island::hint(icon::CHECK, "Claude Code is connected"),
+                    Err(e) => super::island::hint(icon::WARN, e),
+                }
+                refresh_link();
+            });
+        }),
+        Act::LimitsCopy => {
+            let ok = sys::clip::write(hwnd, &sys::limits::status_line());
+            super::island::hint(icon::CLIPBOARD, if ok { "Copied. Put it where statusLine is now" } else { "Another program holds the clipboard" });
+        }
+        Act::LimitsFile => {
+            close(false);
+            super::opening::program("notepad.exe".into(), format!("\"{}\"", sys::limits::claude_settings().display()));
+        }
+        Act::Hint | Act::Slot(_) | Act::Bright | Act::Volume | Act::AppVol(_) | Act::Screen(_) | Act::Seek => {}
     }
     gdi::invalidate(hwnd);
 }
@@ -1856,6 +1931,7 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         Act::MediaToggle => ("Play or pause", "play"),
         Act::MediaNext => ("Next track", "next"),
         Act::AddPage => ("Add a page", ""),
+        Act::Hint => ("Drag a control to move it, onto the bar or the dock too.\nHeld at a side, it goes to the next page.\nRight-click one for its sizes.", ""),
         Act::Remove(_) => ("Remove", ""),
         _ => return None,
     };
@@ -1893,16 +1969,24 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
         slide_to(which, next);
         return;
     }
-    if detail {
-        if !sideways {
-            with_app(|a| {
-                let q = &mut a.quick;
-                let to = (q.scroll.target() - delta as f32 / 120.0 * 60.0).max(0.0);
-                // Fingers are followed as they go; a wheel's jump is smoothed.
-                if notch { q.scroll.to(to, 160, Curve::Out) } else { q.scroll.set(to) }
-                gdi::invalidate(hwnd);
-            });
+    // A list: the hidden controls', a page's, or the controls themselves where the screen has no room for all of them.
+    let took = with_app(|a| {
+        let q = &mut a.quick;
+        let (px, py) = q.surf.dip(x, y);
+        let over = q.side.is_some_and(|s| s.contains(px, py));
+        if !(over || detail || !sideways && q.scroll_max > 0.0) {
+            return false;
         }
+        if !sideways {
+            let (t, max) = if over { (&mut q.side_scroll, q.side_max) } else { (&mut q.scroll, q.scroll_max) };
+            let to = (t.target() - delta as f32 / 120.0 * 60.0).clamp(0.0, max);
+            // Fingers are followed as they go; a wheel's jump is smoothed.
+            if notch { t.to(to, 160, Curve::Out) } else { t.set(to) }
+            gdi::invalidate(hwnd);
+        }
+        true
+    });
+    if took == Some(true) {
         return;
     }
     let pages = view::pages(&config::get().controls);
@@ -1963,6 +2047,7 @@ fn go_page(p: i32, animate: bool) {
             return;
         }
         q.page = p;
+        q.scroll.set(0.0);
         q.hover = None;
         // One the fingers are moving already only has to arrive.
         let curve = if q.page_x.done() && q.page_x.value().fract() != 0.0 { Curve::Out } else { Curve::InOut };
@@ -2103,6 +2188,8 @@ fn set_app_volume(path: String, v: f32) {
 // Where each control of the page was drawn last (DIPs in the panel), and where the page ends, for drops.
 thread_local! {
     static PLACED: std::cell::RefCell<(Vec<Placed>, usize)> = const { std::cell::RefCell::new((Vec::new(), 0)) };
+    /// Something dragged is held where the controls scroll.
+    static SCROLLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Since when something dragged has been held at the panel's left (-1) or right (1) side, to turn the page.
     static TURN: std::cell::Cell<Option<(i32, std::time::Instant)>> = const { std::cell::Cell::new(None) };
 }
@@ -2110,11 +2197,26 @@ thread_local! {
 /// A control (or an item of the bar) dragged to the screen point `pt`: the place among the settings' entries it would
 /// take, when it is over the open control centre. Held at a side, the page turns.
 pub fn drop_index(pt: (i32, i32)) -> Option<usize> {
-    let (hwnd, origin, scale, open, h) = with_app(|a| (a.quick.hwnd, a.quick.origin, a.quick.surf.scale, a.quick.pres.open && a.quick.detail.is_none(), a.quick.h.value()))?;
+    let (hwnd, origin, scale, open, h, off) = with_app(|a| (a.quick.hwnd, a.quick.origin, a.quick.surf.scale, a.quick.pres.open && a.quick.detail.is_none(), a.quick.h.value(), a.quick.off))?;
     if !open {
         return None;
     }
-    let (x, y) = ((pt.0 - origin.0) as f32 / scale, (pt.1 - origin.1) as f32 / scale);
+    let (x, y) = ((pt.0 - origin.0) as f32 / scale - off.0, (pt.1 - origin.1) as f32 / scale - off.1);
+    let inside = x >= M && x <= M + W && y >= M && y <= M + h;
+    // Held near the top or the bottom, the controls scroll there, when they do.
+    let by = if !inside { 0.0 } else if y < M + 64.0 { -1.0 } else if y > M + h - 48.0 { 1.0 } else { 0.0 };
+    let scrolled = by != 0.0
+        && with_app(|a| {
+            let q = &mut a.quick;
+            let to = (q.scroll.target() + by * 14.0).clamp(0.0, q.scroll_max);
+            let moves = to != q.scroll.target();
+            if moves {
+                q.scroll.set(to);
+                gdi::invalidate(hwnd);
+            }
+            moves
+        })
+        .unwrap_or(false);
     let side = if y < M || y > M + h {
         0
     } else if (x - M).abs() < 16.0 {
@@ -2140,7 +2242,8 @@ pub fn drop_index(pt: (i32, i32)) -> Option<usize> {
             }
         }
     });
-    if side != 0 {
+    if side != 0 || scrolled {
+        SCROLLS.with(|s| s.set(scrolled));
         // Asks again while the pointer rests there.
         unsafe {
             let _ = SetTimer(Some(hwnd), TIMER_DRAG, 120, None);
@@ -2149,7 +2252,7 @@ pub fn drop_index(pt: (i32, i32)) -> Option<usize> {
     if held {
         go_page(with_app(|a| a.quick.page).unwrap_or(0) as i32 + side, true);
     }
-    if x < M || x > M + W || y < M || y > M + h {
+    if !inside {
         return None;
     }
     Some(PLACED.with(|p| {
@@ -2158,63 +2261,39 @@ pub fn drop_index(pt: (i32, i32)) -> Option<usize> {
     }))
 }
 
-fn render(a: &mut App) {
-    let q = &mut a.quick;
-    let hwnd = q.hwnd;
-    if q.pres.gone() {
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        }
-        if q.surf.w > 0 {
-            q.surf.rest();
-        }
-        q.editing = false;
-        q.detail = None;
-        q.found.clear();
-        return;
-    }
-    if !q.pres.open {
-        // Closing: whatever was pressed here is let go.
-        super::itemdrag::cancel();
-    }
-    let s = q.snapshot.clone().unwrap_or_default();
-    let keep_awake = a.keep_awake;
-    let states = SWITCHES.map(|id| match id {
-        "wifi" => radio_on(s.wifi),
-        "bluetooth" => radio_on(s.bluetooth),
+/// Whether a screen point is over the hidden controls (they are there only while the control centre is edited).
+pub fn over_hidden(pt: (i32, i32)) -> bool {
+    with_app(|a| {
+        let q = &a.quick;
+        let (x, y) = q.surf.dip(pt.0 - q.origin.0, pt.1 - q.origin.1);
+        q.pres.open && q.editing && q.side.is_some_and(|s| s.contains(x, y))
+    })
+    .unwrap_or(false)
+}
+
+/// Which of `SWITCHES` are on.
+fn switched(a: &App) -> [bool; SWITCHES.len()] {
+    let q = &a.quick;
+    let (wifi, bluetooth, dark) = q.snapshot.as_ref().map(|s| (radio_on(s.wifi), radio_on(s.bluetooth), s.dark)).unwrap_or_default();
+    SWITCHES.map(|id| match id {
+        "wifi" => wifi,
+        "bluetooth" => bluetooth,
         "airplane" => q.airplane,
         "dnd" => q.focus,
-        "dark" => s.dark,
-        "awake" => keep_awake,
+        "dark" => dark,
+        "awake" => a.keep_awake,
         "mic" => q.mic_muted == Some(true),
         _ => q.hotspot == Some(true),
-    });
-    let mut moving = q.pres.moving() || !q.power_x.done() || !q.page_x.done() || !q.detail_t.done() || !q.scroll.done();
-    for (t, on) in q.toggles.iter_mut().zip(states) {
-        let target = if on { 1.0 } else { 0.0 };
-        if (t.target() - target).abs() > f32::EPSILON {
-            t.to(target, 180, Curve::Out);
-        }
-        moving |= !t.done();
-    }
-    if let Some((_, until)) = q.armed {
-        if std::time::Instant::now() >= until {
-            q.armed = None;
-        }
-    }
-    let dragging = match super::itemdrag::moving() {
-        Some(super::itemdrag::Source::Control(id)) => Some(id),
-        _ => None,
-    };
-    let target = match super::itemdrag::target() {
-        super::itemdrag::Target::Controls(i) => Some(i),
-        _ => None,
-    };
-    let controls = config::get().controls.clone();
-    q.page = q.page.min(view::pages(&controls) - 1);
+    })
+}
+
+/// Everything the panel shows, as it is now.
+fn view_of(a: &App) -> View {
+    let q = &a.quick;
+    let s = q.snapshot.clone().unwrap_or_default();
     let sound = q.sound.clone();
     let pics = sound.apps.iter().map(|x| if x.path.is_empty() { super::icons::Icon::None } else { super::icons::get(&x.picture, 32) }).collect();
-    let mut v = View {
+    View {
         snap: s.clone(),
         vol: a.taskbar.volume,
         bright: s.brightness.or(a.taskbar.brightness),
@@ -2227,11 +2306,11 @@ fn render(a: &mut App) {
         hover: q.hover,
         pressed: q.pressed,
         on: SWITCHES.iter().copied().zip(q.toggles.iter().map(|t| t.value())).collect(),
-        controls,
+        controls: config::get().controls.clone(),
         page: q.page,
         editing: q.editing,
-        dragging,
-        target,
+        dragging: None,
+        target: None,
         nets: q.nets.clone(),
         sel: q.sel.clone(),
         busy: q.busy.clone(),
@@ -2254,6 +2333,11 @@ fn render(a: &mut App) {
         layout: q.layout_now.clone(),
         hotspot: q.hotspot,
         scroll: 0.0,
+        room: f32::MAX,
+        alone: q.alone.is_some(),
+        side_scroll: 0.0,
+        hiding: super::itemdrag::target() == super::itemdrag::Target::Hide,
+        claude: q.claude,
         lights: q.lights.clone(),
         tells: super::extras::ITEMS.iter().map(|i| (*i, a.extras.tell(i, config::get().clock_24h))).collect(),
         load: a.extras.load.clone(),
@@ -2266,20 +2350,100 @@ fn render(a: &mut App) {
             a.extras.events(now - 5, now + 7 * sys::when::DAY).into_iter().take(4).collect()
         },
         limits: a.extras.limits.clone(),
-    };
-    let want = match q.detail {
-        Some(d) => {
-            let (h, list, shown) = view::detail_height(&v, d);
-            let max = (list - shown).max(0.0);
-            q.scroll_max = max;
-            if q.scroll.target() > max {
-                q.scroll.set(max);
-            }
-            h
+    }
+}
+
+/// The same for the picture of it in Settings: every control, nothing lit but what is on.
+pub fn picture_view(a: &App) -> View {
+    let on = SWITCHES.iter().copied().zip(switched(a).map(|on| if on { 1.0 } else { 0.0 })).collect();
+    View { on, editing: true, hover: None, pressed: None, armed: None, ..view_of(a) }
+}
+
+/// What the controls show is asked again (Settings shows them).
+pub fn ask_again() {
+    if !super::shots::active() {
+        refresh_async();
+        refresh_more();
+    }
+}
+
+fn render(a: &mut App) {
+    let q = &mut a.quick;
+    let hwnd = q.hwnd;
+    if q.pres.gone() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        if q.surf.w > 0 {
+            q.surf.rest();
+        }
+        q.editing = false;
+        q.detail = None;
+        (q.alone, q.side) = (None, None);
+        q.side_t.set(0.0);
+        q.found.clear();
+        return;
+    }
+    if !q.pres.open {
+        // Closing: whatever was pressed here is let go.
+        super::itemdrag::cancel();
+    }
+    let states = switched(a);
+    let q = &mut a.quick;
+    let out = if q.editing && q.detail.is_none() { 1.0 } else { 0.0 };
+    if q.detail.is_some() || anim::reduced() {
+        q.side_t.set(out);
+    } else if q.side_t.target() != out {
+        q.side_t.to(out, if out > 0.5 { 200 } else { 120 }, Curve::Out);
+    }
+    let mut moving = q.pres.moving() || !q.side_t.done() || !q.side_scroll.done() || !q.power_x.done() || !q.page_x.done() || !q.detail_t.done() || !q.scroll.done();
+    for (t, on) in q.toggles.iter_mut().zip(states) {
+        let target = if on { 1.0 } else { 0.0 };
+        if (t.target() - target).abs() > f32::EPSILON {
+            t.to(target, 180, Curve::Out);
+        }
+        moving |= !t.done();
+    }
+    if let Some((_, until)) = q.armed {
+        if std::time::Instant::now() >= until {
+            q.armed = None;
+        }
+    }
+    let dragging = match super::itemdrag::moving() {
+        Some(super::itemdrag::Source::Control(id)) => Some(id),
+        _ => None,
+    };
+    let target = match super::itemdrag::target() {
+        super::itemdrag::Target::Controls(i) => Some(i),
+        _ => None,
+    };
+    let controls = config::get().controls.clone();
+    q.page = q.page.min(view::pages(&controls) - 1);
+    // Clear of what is at the screen's other end. Two panels one past the other share the room, three to two.
+    let gap = q.surf.px(super::screens::GAP);
+    let anchor = q.anchor.clear(q.surf.scale);
+    let whole = anchor.room(gap) as f32 / q.surf.scale;
+    let two = q.side_t.value() > 0.0;
+    let over = two && !anchor.fits_two(q.surf.px(W), q.surf.px(W), gap);
+    let room = if over { (whole - super::screens::GAP) * 0.6 } else { whole };
+    let mut v = view_of(a);
+    (v.dragging, v.target, v.room) = (dragging, target, room);
+    let q = &mut a.quick;
+    let kept = |t: &mut Tween, list: f32, shown: f32| {
+        let max = (list - shown).max(0.0);
+        if t.target() > max {
+            t.set(max);
+        }
+        max
+    };
+    let (want, list, shown) = match q.detail {
+        Some(d) => view::detail_height(&v, d),
         None => view::grid_height(&v),
     };
-    v.scroll = q.scroll.value();
+    q.scroll_max = kept(&mut q.scroll, list, shown);
+    let (side_h, list, shown) = view::side_height(&v, if over { whole - super::screens::GAP - want } else { whole });
+    q.side_max = kept(&mut q.side_scroll, list, shown);
+    (v.scroll, v.side_scroll) = (q.scroll.value(), q.side_scroll.value());
     if q.h.value() == 0.0 || anim::reduced() {
         q.h.set(want);
     } else if (q.h.target() - want).abs() > 0.5 {
@@ -2291,40 +2455,70 @@ fn render(a: &mut App) {
     let dk = q.detail_t.value();
     let page_x = q.page_x.value();
     let detail = q.detail;
-    let mut hits = Vec::new();
+    let (mut hits, mut side_hits) = (Vec::new(), Vec::new());
     let mut placed = (Vec::new(), 0);
     let (mut key, mut going) = (q.key, q.going);
     // Placed each time: whatever its height, it keeps its distance from the bar it opened from.
-    let (px, py) = q.anchor.place(q.surf.px(W), q.surf.px(ph), q.surf.px(super::screens::GAP));
-    q.origin = (px - q.surf.px(M), py - q.surf.px(M));
+    let size = (q.surf.px(W), q.surf.px(ph));
+    let (at, at2) = if two { anchor.place_two(size, (size.0, q.surf.px(side_h)), gap) } else { (anchor.place(size.0, size.1, gap), (0, 0)) };
+    // The window is as large as what it holds.
+    let first = if two { (at.0.min(at2.0), at.1.min(at2.1)) } else { at };
+    q.origin = (first.0 - q.surf.px(M), first.1 - q.surf.px(M));
+    let dips = |p: (i32, i32)| ((p.0 - first.0) as f32 / q.surf.scale, (p.1 - first.1) as f32 / q.surf.scale);
+    let off = dips(at);
+    q.off = off;
+    q.side = two.then(|| R::new(M + dips(at2).0, M + dips(at2).1, W, side_h));
+    let (side, st) = (q.side, q.side_t.value());
+    let (ww, wh) = side.map_or((W, ph), |s| ((off.0 + W).max(s.right() - M), (off.1 + ph).max(s.bottom() - M)));
     let (ox, oy) = q.anchor.origin(W, ph, M);
+    let (ox, oy) = (ox + off.0, oy + off.1);
     let (tx, ty) = q.anchor.toward(4.0 * (1.0 - k));
-    q.surf.draw(W + M * 2.0, ph + M * 2.0, |c| {
-        c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
-            c.panel(M, M, W, ph, 16.0);
-            let body = |c: &mut draw::Canvas, hits: &mut Vec<(R, Act)>, placed: &mut (Vec<Placed>, usize)| match detail {
-                Some(d) => view::paint_detail(c, &v, d, hits),
-                None => *placed = view::paint_grid(c, &v, page_x, hits),
+    q.surf.draw(ww + M * 2.0, wh + M * 2.0, |c| {
+        if let Some(s) = side {
+            // It comes out from behind the control centre.
+            let (dx, dy) = if s.x < M + off.0 { (1.0, 0.0) } else if s.x > M + off.0 { (-1.0, 0.0) } else if s.y < M + off.1 { (0.0, 1.0) } else { (0.0, -1.0) };
+            let d = 16.0 * (1.0 - st);
+            let mut paint = |c: &mut draw::Canvas| {
+                c.with_transform(1.0, 0.0, 0.0, dx * d, dy * d, |c| {
+                    c.panel(s.x, s.y, s.w, s.h, 16.0);
+                    view::paint_side(c, &v, s, &mut side_hits);
+                })
             };
-            let still = dk >= 1.0 && (ph - want).abs() < 0.5 && (page_x - v.page as f32).abs() < 0.001;
-            if still {
-                body(c, &mut hits, &mut placed);
-                // The keyboard's place: a new page's first control is known only now.
-                if let Some(go) = going.take() && !hits.iter().any(|h| Some(h.1) == key) {
-                    key = focus::step(&hits, None, go);
+            if st < 1.0 { c.with_clip(0.0, 0.0, ww + M * 2.0, wh + M * 2.0, 0.0, st.max(0.02), paint) } else { paint(c) }
+        }
+        c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
+            c.panel(M + off.0, M + off.1, W, ph, 16.0);
+            // Its contents are placed as if it were alone.
+            c.with_transform(1.0, 0.0, 0.0, off.0, off.1, |c| {
+                let body = |c: &mut draw::Canvas, hits: &mut Vec<(R, Act)>, placed: &mut (Vec<Placed>, usize)| match detail {
+                    Some(d) => view::paint_detail(c, &v, d, hits),
+                    None => *placed = view::paint_grid(c, &v, page_x, hits),
+                };
+                let still = dk >= 1.0 && (ph - want).abs() < 0.5 && (page_x - v.page as f32).abs() < 0.001;
+                if still {
+                    body(c, &mut hits, &mut placed);
+                    // The keyboard's place: a new page's first control is known only now.
+                    if let Some(go) = going.take() && !hits.iter().any(|h| Some(h.1) == key) {
+                        key = focus::step(&hits, None, go);
+                    }
+                    if let Some((r, _)) = hits.iter().find(|h| Some(h.1) == key) {
+                        view::focus_ring(c, *r);
+                    }
+                } else {
+                    // Between pages and heights: kept inside the panel; a page that opens slides in from its side.
+                    c.with_clip(M, M, W, ph, 16.0, dk.clamp(0.02, 1.0), |c| {
+                        let dx = (1.0 - dk) * if detail.is_some() { 22.0 } else { -22.0 };
+                        c.with_transform(1.0, 0.0, 0.0, dx, 0.0, |c| body(c, &mut hits, &mut placed));
+                    });
                 }
-                if let Some((r, _)) = hits.iter().find(|h| Some(h.1) == key) {
-                    view::focus_ring(c, *r);
-                }
-            } else {
-                // Between pages and heights: kept inside the panel; a page that opens slides in from its side.
-                c.with_clip(M, M, W, ph, 16.0, dk.clamp(0.02, 1.0), |c| {
-                    let dx = (1.0 - dk) * if detail.is_some() { 22.0 } else { -22.0 };
-                    c.with_transform(1.0, 0.0, 0.0, dx, 0.0, |c| body(c, &mut hits, &mut placed));
-                });
-            }
+            });
         });
     });
+    // Where they are in the window. The hidden ones come last, for the keyboard too.
+    hits.iter_mut().for_each(|h| (h.0.x, h.0.y) = (h.0.x + off.0, h.0.y + off.1));
+    if q.editing {
+        hits.extend(side_hits);
+    }
     q.hits = hits;
     (q.key, q.going) = (key, going);
     PLACED.with(|p| *p.borrow_mut() = placed);
@@ -2359,7 +2553,10 @@ fn control_of(act: Act) -> Option<&'static str> {
 
 /// The control at a point of the panel: its place among the settings' entries, and its id.
 fn control_at(x: i32, y: i32) -> Option<(usize, &'static str)> {
-    let (dx, dy) = with_app(|a| a.quick.surf.dip(x, y))?;
+    let (dx, dy) = with_app(|a| {
+        let (p, off) = (a.quick.surf.dip(x, y), a.quick.off);
+        (p.0 - off.0, p.1 - off.1)
+    })?;
     PLACED.with(|p| p.borrow().0.iter().find(|p| p.r.contains(dx, dy)).and_then(|p| config::control(&p.id).map(|c| (p.at, c.id))))
 }
 
@@ -2439,12 +2636,7 @@ fn context_menu(x: i32, y: i32) {
                 if !e.is_empty() {
                     e.push(Entry::Sep);
                 }
-                let mut sizes: Vec<_> = k.sizes.to_vec();
-                sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                for s in sizes {
-                    let n = config::SIZES.iter().position(|x| x.0 == s).unwrap_or(0);
-                    e.push(Entry::choice(10 + n as u32, [icon::MINUS, icon::PAGE, icon::WINDOW, icon::GRID][n], config::SIZES[n].2, s == now));
-                }
+                e.extend(size_entries(k, now));
             }
             if !e.is_empty() {
                 e.push(Entry::Sep);
@@ -2478,18 +2670,29 @@ fn context_menu(x: i32, y: i32) {
                 4 => act(Act::Edit),
                 5 => act(Act::Remove(at_entry)),
                 n if n >= 10 => {
-                    let s = config::SIZES[(n - 10) as usize].0;
-                    config::update(|c| {
-                        if let Some(e) = c.controls.get_mut(at_entry) {
-                            *e = config::entry_of(id, s);
-                        }
-                    });
+                    config::update(|c| resize(c, id, n));
                     with_app(|a| gdi::invalidate(a.quick.hwnd));
                     super::settings::refresh();
                 }
                 _ => {}
             }, back);
         }
+    }
+}
+
+/// The sizes a control can have, the smallest first, for its menu: numbered from 10 (see `resize`).
+pub fn size_entries(k: &config::Control, now: config::Size) -> Vec<Entry> {
+    let mut sizes: Vec<_> = k.sizes.to_vec();
+    sizes.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = |s| config::SIZES.iter().position(|x| x.0 == s).unwrap_or(0);
+    sizes.into_iter().map(|s| Entry::choice(10 + n(s) as u32, [icon::MINUS, icon::PAGE, icon::WINDOW, icon::GRID][n(s)], config::SIZES[n(s)].2, s == now)).collect()
+}
+
+/// Gives a control the size picked in its menu.
+pub fn resize(c: &mut config::Config, id: &str, picked: u32) {
+    let Some(s) = config::SIZES.get((picked as usize).wrapping_sub(10)).map(|s| s.0) else { return };
+    if let Some(e) = c.controls.iter_mut().find(|e| config::entry_id(e) == id) {
+        *e = config::entry_of(id, s);
     }
 }
 
@@ -2542,7 +2745,21 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             with_app(render);
             LRESULT(0)
         }
-        WM_NCHITTEST => draw::panel_hit(hwnd, lparam, M),
+        WM_NCHITTEST => {
+            // Two panels: what is between them, or beside the shorter one, is not theirs.
+            let r = gdi::window_rect(hwnd);
+            let (x, y) = util::lparam_point(lparam);
+            let inside = with_app(|a| {
+                let q = &a.quick;
+                let s = q.side?;
+                let (x, y) = q.surf.dip(x - r.left, y - r.top);
+                Some(s.contains(x, y) || R::new(M + q.off.0, M + q.off.1, W, q.h.value()).contains(x, y))
+            });
+            match inside.flatten() {
+                Some(yes) => LRESULT(if yes { 1 } else { -1 }),
+                None => draw::panel_hit(hwnd, lparam, M),
+            }
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let (x, y) = util::lparam_point(lparam);
             super::tips::close();
@@ -2553,6 +2770,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 Some((Act::Slot(i), _)) => {
                     if let Some(e) = config::get().controls.get(i) {
                         super::itemdrag::press(super::itemdrag::Source::Control(config::entry_id(e).to_string()));
+                    }
+                }
+                // A hidden one, too (a press that does not move shows it).
+                Some((Act::Add(i), _)) => {
+                    if let Some(k) = config::CONTROLS.get(i) {
+                        super::itemdrag::press(super::itemdrag::Source::Control(k.id.to_string()));
                     }
                 }
                 Some((which, dx)) if slides(which) => {
@@ -2651,7 +2874,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         WM_TIMER if wparam.0 == TIMER_DRAG => {
             // Something held at a side: ask again where it is (the page turns), until it is let go or moves away.
-            if super::itemdrag::moving().is_none() || !super::itemdrag::on_move() || TURN.with(|t| t.get()).is_none() {
+            if super::itemdrag::moving().is_none() || !super::itemdrag::on_move() || TURN.with(|t| t.get()).is_none() && !SCROLLS.with(|s| s.replace(false)) {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_DRAG);
                 }
@@ -2719,6 +2942,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     with_app(|a| open_row(&mut a.quick, None));
                     gdi::invalidate(hwnd);
                 }
+                // A page open by itself has nothing behind it.
+                0x1B if detail.is_some() && with_app(|a| a.quick.alone.is_some()).unwrap_or(false) => close(false),
                 // Back to the control the page was opened from, when the keyboard is in use.
                 0x1B if detail.is_some() && key.is_some() => press_key(Act::Back),
                 0x1B if detail.is_some() => show_detail(None, false),
@@ -2776,6 +3001,13 @@ pub fn film_page(page: usize) {
 /// Filming: the picture of what is playing.
 pub fn film_art(title: &str, img: Option<std::sync::Arc<sys::image::Image>>) {
     with_app(|a| a.quick.art = img.map(|i| (title.to_string(), i)));
+}
+
+pub fn shot_link(l: sys::limits::Link) {
+    with_app(|a| {
+        a.quick.claude = l;
+        gdi::invalidate(a.quick.hwnd);
+    });
 }
 
 pub fn shot_scanning(on: bool) {

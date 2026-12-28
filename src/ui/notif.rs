@@ -67,8 +67,8 @@ fn own_icon(app_id: &str) -> Option<&'static str> {
 pub fn tile(c: &mut draw::Canvas, it: &Item, r: R) {
     const CORNER: f32 = 10.0;
     match (&it.logo, own_icon(&it.app_id)) {
-        (Some(img), _) => c.logo_tile(img, &it.app, r, CORNER),
-        (None, Some(ic)) => c.icon_tile(ic, &it.app, r, CORNER),
+        (Some(img), _) => c.logo_tile(img, r, CORNER),
+        (None, Some(ic)) => c.icon_tile(ic, r, CORNER),
         (None, None) => c.letter_tile(&it.app, r, CORNER),
     }
 }

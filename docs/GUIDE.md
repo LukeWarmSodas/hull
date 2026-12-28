@@ -51,7 +51,7 @@ mono_font = ""           # "" = JetBrains Mono
 text_size = 100          # percent, 80..130
 clock_24h = true
 reduce_motion = false
-glass = 0                # 0..100: how much of the blurred wallpaper shows through panels and bars
+glass = 0                # 0..100: how see-through panels and bars are
 wallpaper_colours = false # true: background, text and accent come from the wallpaper
 
 [dock]
@@ -196,7 +196,7 @@ corners and glass together; change any of them afterwards and the mix is your ow
 | Theme | Look |
 |---|---|
 | Studio | Graphite and indigo: Hull as it comes |
-| Wallpaper | The colours of your wallpaper, behind frosted glass |
+| Wallpaper | The colours of your wallpaper, on see-through panels |
 | Harbour | Deep water before dawn, with a cold light on it |
 | Nocturne | A violet night, round and a little see-through |
 | Ember | Charcoal with the last of the fire in it |
@@ -206,10 +206,12 @@ corners and glass together; change any of them afterwards and the mix is your ow
 | Broadsheet | Newsprint and ink, set in a book face |
 | Sorbet | Pale rose and berry, soft all over |
 
-**Glass** is your wallpaper, blurred, behind every panel and bar: not what is on the windows under them, which would have to be
-taken from the screen at every moment. **Colours from my wallpaper** takes a background, a text colour and an accent from the
-picture, as light or dark as your apps are, and keeps text easy to read whatever the picture. Both follow the wallpaper when it
-changes. Solid-colour desktops have no picture, so there is no glass on them.
+**Glass** makes every panel and bar see-through: what is behind them shows, as it is at that moment. With Windows'
+"Transparency effects" on (Windows Settings > Personalisation > Colours) it is frosted: Windows' compositor blurs it live and Hull
+draws nothing for it. With them off, or while Windows saves energy, there is no blur to be had and panels are plainly see-through.
+**Colours from my wallpaper**
+takes a background, a text colour and an accent from the picture, as light or dark as your apps are, and keeps text easy to read
+whatever the picture. They follow the wallpaper when it changes.
 
 A **backdrop** (Ink, Slate, Midnight, Void, Paper, Snow) changes only the background and foreground. Hull's logo takes
 the theme's corners too.
@@ -232,7 +234,8 @@ the theme's corners too.
 
 ## Items that tell something
 
-Nothing is read or asked for an item that is nowhere. Each opens its page of the control centre.
+Nothing is read or asked for an item that is nowhere. Each opens its own page, by itself, at the item; the same item again
+(or Esc) closes it.
 
 | Item | What it tells |
 |---|---|
@@ -262,7 +265,12 @@ each can be switched off (Settings > Island).
 What is on this PC already is read; Hull asks nobody and reads no key.
 
 - **Codex** writes its limits into its sessions, and Hull finds them there.
-- **Claude Code** gives them to its status line. In `~/.claude/settings.json`:
+- **Claude Code** gives them to its status line, with a Pro, Max or Ultra plan. Click the AI limits item, then **Connect
+  Claude Code**: Hull adds its line to `~/.claude/settings.json`, changes nothing else there, and keeps the file as it was
+  beside it (`settings.json.before-hull`). Then ask Claude Code something in a terminal; the limits come with its first
+  answer. A status line of your own is left alone: the page then lets you copy Hull's and put it in yourself.
+
+  By hand, and with the island told when an agent is done:
 
 ```json
 {
@@ -454,6 +462,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
 | `hull selftest banner` | A notification posted through Windows shows in the island with its app's logo (the test removes it again) |
 | `hull selftest notes` | A click on a notification (corner card, island, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
+| `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
@@ -611,7 +620,9 @@ to the bar (`notifications = "top"`), or as a card in a corner (`"top-right"`, `
   an inch or more) to take them off. Settings > Layout does the same in a picture. On the dock the clock shows
   the time over the date. The wheel over a volume or brightness item turns it.
 - **The control centre's controls**: the pencil at its foot (or Settings > Control centre > Arrange) lets you
-  rearrange them by dragging, take one away with its "−", and add one back from "More controls". A toggle dragged
+  arrange them. Hidden controls wait in a panel of their own beside the control centre: drag one across to show it, or
+  back to hide it, or click its "+" or "−". Drag within the control centre to order them. The panel opens on whichever side
+  has room, and past the control centre where neither side does. Reset and Done are at the top. A toggle dragged
   out onto the bar or the dock stays in the control centre too. A control on the bar dragged into the control
   centre leaves the bar. Round toggles go four to a row, wide ones two to a row, sliders and the rest across. Each is
   saved to `[control_centre] controls`, and `[dock] left` / `right` hold the dock's ends.

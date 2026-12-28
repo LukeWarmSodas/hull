@@ -1,12 +1,9 @@
-//! The wallpaper: its colours, for a look that goes with it, and a small blurred copy of it, which stands behind Hull's panels
-//! as frosted glass (see `draw::Canvas::ground`). Both are made from one small picture, so a wallpaper of any size costs a few
-//! kilobytes once it is read. On a worker: reading a big one takes a moment.
-
-use std::sync::Arc;
+//! The wallpaper's colours, for a look that goes with it. They are taken from a small copy of the picture, which is not kept. On
+//! a worker: reading a big one takes a moment.
 
 use windows::Win32::UI::WindowsAndMessaging::{SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
 
-use super::image::{self, Image};
+use super::image;
 use crate::util;
 
 /// Windows notes here that the wallpaper changed.
@@ -23,8 +20,6 @@ pub struct Colours {
 pub struct Wallpaper {
     pub dark: Colours,
     pub light: Colours,
-    /// Blurred, for the glass.
-    pub blurred: Arc<Image>,
 }
 
 /// The file it is in: the one chosen, or the copy Windows made of it.
@@ -47,7 +42,7 @@ pub fn read() -> Option<Wallpaper> {
 /// What is taken from a picture, given small.
 pub fn of(small: &image::Image) -> Option<Wallpaper> {
     let (dark, light) = colours(&small.px)?;
-    Some(Wallpaper { dark, light, blurred: image::new(small.w, small.h, blur(&small.px, small.w as usize, small.h as usize, small.w as usize / 26)) })
+    Some(Wallpaper { dark, light })
 }
 
 /// A made-up one, for pictures of Hull: hills at dusk. Pure.
@@ -161,35 +156,6 @@ fn colours(px: &[u8]) -> Option<(Colours, Colours)> {
     ))
 }
 
-/// Blurs a picture (BGRA) by `r` pixels each way, three times over, which is as good as a real blur.
-pub fn blur(px: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
-    let mut a = px.to_vec();
-    if w == 0 || h == 0 || r == 0 {
-        return a;
-    }
-    let mut b = a.clone();
-    let line = |from: &[u8], to: &mut [u8], start: usize, step: usize, n: usize| {
-        for c in 0..4 {
-            let at = |i: isize| from[start + (i.clamp(0, n as isize - 1) as usize) * step + c] as u32;
-            let r = r as isize;
-            let mut sum: u32 = (-r..=r).map(at).sum();
-            for i in 0..n as isize {
-                to[start + i as usize * step + c] = (sum / (2 * r as u32 + 1)) as u8;
-                sum = sum + at(i + r + 1) - at(i - r);
-            }
-        }
-    };
-    for _ in 0..3 {
-        for y in 0..h {
-            line(&a, &mut b, y * w * 4, 4, w);
-        }
-        for x in 0..w {
-            line(&b, &mut a, x * 4, w * 4, h);
-        }
-    }
-    a
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,17 +184,6 @@ mod tests {
         let (d, _) = colours(&picture(&[(0x808080, 100)])).unwrap();
         assert_eq!((d.accent >> 16, d.accent >> 8 & 255), (d.accent & 255, d.accent & 255), "grey stays grey");
         assert!(colours(&[]).is_none());
-    }
-
-    #[test]
-    fn a_blur_keeps_what_is_even() {
-        let p = picture(&[(0x336699, 64)]);
-        assert_eq!(blur(&p, 8, 8, 2), p);
-        let mut q = p.clone();
-        q[0..4].copy_from_slice(&[0, 0, 0, 255]);
-        let b = blur(&q, 8, 8, 2);
-        assert!(b[0] > 0 && b[4] < p[4], "it spreads");
-        assert_eq!(blur(&p, 8, 8, 20), p, "wider than the picture");
     }
 
     #[test]

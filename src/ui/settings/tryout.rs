@@ -202,6 +202,25 @@ pub fn try_out() -> Vec<String> {
         let off = click(Ctl::Control(i)) && !get().controls.iter().any(|c| c.starts_with("wifi"));
         off && click(Ctl::Control(i)) && get().controls.last().is_some_and(|c| c == "wifi")
     });
+    // The control centre's picture: a control moved, to a page of its own, hidden and back.
+    let before = with(|s| std::mem::replace(&mut s.size, (1100.0, 1400.0))).unwrap_or(SMALLEST);
+    with(|s| s.scroll = 0.0);
+    draw();
+    let wifi = CONTROLS.iter().position(|c| c.id == "wifi").unwrap_or(0);
+    let part = |want: fn(&board::On) -> bool| with(|s| s.boards.iter().find(|b| want(&b.on)).map(|b| b.frame)).flatten().unwrap_or_default();
+    let page = |c: &Config| c.controls.iter().take_while(|e| config::entry_id(e) != "wifi").filter(|e| *e == config::PAGE).count();
+    let first = part(|b| matches!(b, board::On::Page { .. }));
+    check("a control is dragged to the front", drag(Ctl::Slot(wifi), (first.x + 16.0, first.y + 20.0)) && get().controls[0].starts_with("wifi"));
+    let pages = crate::ui::quick_view::pages(&get().controls);
+    let new = part(|b| matches!(b, board::On::New));
+    check("to a page of its own", drag(Ctl::Slot(wifi), (new.cx(), new.cy())) && page(&get()) == pages);
+    let hidden = part(|b| matches!(b, board::On::Hidden));
+    check("to the hidden ones", drag(Ctl::Slot(wifi), (hidden.cx(), hidden.bottom() - 4.0)) && !get().controls.iter().any(|c| c.starts_with("wifi")));
+    let first = part(|b| matches!(b, board::On::Page { .. }));
+    check("and back", drag(Ctl::Control(wifi), (first.x + 16.0, first.y + 20.0)) && get().controls[0] == "wifi");
+    check("a click opens its sizes", click(Ctl::Slot(wifi)) && with_app(|a| a.menu.open) == Some(true));
+    menu::close();
+    with(|s| s.size = before);
     check("there were controls", n > 0);
     // Saved copies: deleted at the second press, when nothing else was pressed in between.
     crate::ui::clipboard::shot_items();

@@ -58,7 +58,8 @@ right click for the rest: run as administrator, pin, show in folder, uninstall.
 ### A control centre you arrange
 
 <kbd>Win</kbd> <kbd>A</kbd>. Wi-Fi and Bluetooth with their lists in place, sound for each app, brightness, what is playing,
-projecting, keyboard layouts and more. Click the pencil and drag things about; drag a control out onto the bar or the dock.
+projecting, keyboard layouts and more. Click the pencil and drag things about, or do it in Settings, where you see the real thing;
+drag a control out onto the bar or the dock.
 <kbd>Tab</kbd>, the arrows and <kbd>Enter</kbd> work it without a mouse.
 
 <img src="docs/screenshots/control-centre.webp" width="900" alt="The control centre with toggles, brightness, volume and what is playing">
@@ -72,7 +73,7 @@ waits under the bar for a few seconds: drag it into any window, or draw on it fi
 
 ### Ten looks, and your own
 
-Each sets the colours, the fonts, how round corners are and how much of your wallpaper shows through. One takes its colours
+Each sets the colours, the fonts, how round corners are and how see-through panels are. One takes its colours
 from the wallpaper itself. Change anything after that.
 
 ### A dock and a bar for any edge

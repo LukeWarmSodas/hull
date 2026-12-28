@@ -7,6 +7,7 @@
 //! whatever it was. Everything can be reached with Tab and the arrows.
 
 pub mod colour;
+mod board;
 mod model;
 mod picture;
 mod tryout;
@@ -29,7 +30,8 @@ use super::looks::{self, BACKDROPS, LOOKS};
 use super::menu::{self, Entry};
 use super::{gdi, with_app};
 use crate::util;
-use model::{P_LAYOUT, What};
+use board::Board;
+use model::{P_CONTROL, P_LAYOUT, What};
 pub use model::{PAGES, page_of};
 use picture::Picture;
 pub use tryout::try_out;
@@ -115,13 +117,16 @@ enum Ctl {
     Part(bool),
     Add(&'static str),
     More,
-    /// A control of the control centre, taken away or added.
+    /// A control of the control centre, taken away or added; one in the picture of it, to change or to move.
     Control(usize),
+    Slot(usize),
 }
 
 /// An item being dragged: from the picture or from what can be added.
 struct Drag {
     item: &'static str,
+    /// It is a control of the control centre.
+    control: bool,
     from: (f32, f32),
     at: (f32, f32),
     /// Moved far enough to be a drag rather than a click.
@@ -201,6 +206,8 @@ pub struct State {
     /// The settings before a slider or a colour began to be dragged.
     before: Option<Config>,
     pic: Option<Picture>,
+    /// The control centre's pages, and where else a control can be dropped.
+    boards: Vec<Board>,
     /// What this Hull started with, of the settings only a new start applies.
     started: [bool; 5],
     /// Being pictured: the pointer does nothing.
@@ -226,6 +233,11 @@ thread_local! {
 }
 
 impl Settings {
+    /// The control centre is pictured here now.
+    pub fn shows_controls(&self) -> bool {
+        self.s.pres.open && self.s.page == P_CONTROL
+    }
+
     pub fn create() -> Settings {
         let class = gdi::register_class("HullSettings", Some(proc_));
         let hwnd = unsafe {
@@ -276,6 +288,7 @@ impl Settings {
                 drag: None,
                 before: None,
                 pic: None,
+                boards: Vec::new(),
                 started: model::at_start(&config::get()),
                 still: false,
             },
@@ -346,6 +359,9 @@ pub fn open() {
         }
         view::render(a);
     });
+    if with_app(|a| a.settings.shows_controls()) == Some(true) {
+        super::quick::ask_again();
+    }
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     }
@@ -370,6 +386,9 @@ fn go(page: usize, dock: Option<bool>) {
         (s.help, s.picking, s.selected, s.more) = (false, None, None, false);
         s.query.clear();
     });
+    if page == P_CONTROL {
+        super::quick::ask_again();
+    }
 }
 
 /// Shows a part of the window as it is when used (screenshots): a page and how far down it is, the search, a picker…
@@ -389,7 +408,20 @@ pub fn shot(what: &str, at: f32) {
             with(|s| {
                 let Some(p) = &s.pic else { return };
                 let to = (p.bar.r.right() - 60.0, p.bar.r.cy() + 6.0);
-                s.drag = Some(Drag { item, from: to, at: to, on: true, added: false });
+                s.drag = Some(Drag { item, control: false, from: to, at: to, on: true, added: false });
+            });
+        }
+        // The control centre's picture: a control under the pointer, or moved to the start of the last page.
+        Some((how @ ("over" | "move"), id)) => {
+            let i = CONTROLS.iter().position(|c| c.id == id).unwrap_or(0);
+            with(|s| {
+                if how == "over" {
+                    s.hover = Some(Ctl::Slot(i));
+                    return;
+                }
+                let Some(f) = s.boards.iter().rev().find(|b| matches!(b.on, board::On::Page { .. })).map(|b| b.frame) else { return };
+                let to = (f.x + 30.0, f.y + 40.0);
+                s.drag = Some(Drag { item: CONTROLS[i].id, control: true, from: to, at: to, on: true, added: false });
             });
         }
         Some(("pick", key)) => {
@@ -725,6 +757,7 @@ fn act(c: Ctl) {
                 config::tidy_pages(&mut c.controls);
             });
         }
+        Ctl::Slot(i) => control_menu(i),
         Ctl::Button("show_apps") => apply(|c| c.dock_apps = true),
         Ctl::Button("win_keys_on") => apply(|c| c.take_win_keys = true),
         Ctl::Button("choose_image") => choose_image(),
@@ -745,20 +778,41 @@ fn act(c: Ctl) {
                 let _ = crate::sys::apps::shell_execute(&dir.to_string_lossy(), None);
             }
         }
+        Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),
         Ctl::Button("edit_controls") => super::quick::edit_controls(),
         Ctl::Button(_) => {}
     }
 }
 
-/// What a gesture opens, from a menu under its button.
-fn pick_menu(key: &'static str) {
-    let at = with_app(|a| {
+/// A control's sizes, and hiding it, from a menu under it.
+fn control_menu(i: usize) {
+    let Some((x, y)) = below(Ctl::Slot(i)) else { return };
+    let k = &CONTROLS[i];
+    let c = config::get();
+    let Some((_, now)) = c.controls.iter().find(|e| config::entry_id(e) == k.id).and_then(|e| config::control_entry(e)) else { return };
+    let mut e = Vec::new();
+    if k.sizes.len() > 1 {
+        e = super::quick::size_entries(k, now);
+        e.push(Entry::Sep);
+    }
+    e.push(Entry::item(1, icon::MINUS, "Hide"));
+    let pick = move |id: u32| if id == 1 { act(Ctl::Control(i)) } else { apply(|c| super::quick::resize(c, CONTROLS[i].id, id)) };
+    menu::open((k.label.into(), String::new(), Some(menu::Mark::Icon(super::topbar::icon_of(k.id)))), e, menu::At::Point(x, y), pick, || {});
+}
+
+/// The screen's point just under something on the page.
+fn below(what: Ctl) -> Option<(i32, i32)> {
+    with_app(|a| {
         let st = &a.settings;
-        let r = st.s.hits.iter().find(|h| h.1 == Ctl::Pick(key)).map(|h| h.0)?;
+        let r = st.s.hits.iter().find(|h| h.1 == what).map(|h| h.0)?;
         Some((st.s.origin.0 + st.surf.px(r.x), st.s.origin.1 + st.surf.px(r.bottom() + 4.0)))
     })
-    .flatten();
-    let Some((x, y)) = at else { return };
+    .flatten()
+}
+
+/// What a gesture opens, from a menu under its button.
+fn pick_menu(key: &'static str) {
+    let Some((x, y)) = below(Ctl::Pick(key)) else { return };
     let now = model::pick_value(&config::get(), key);
     let e = GESTURES.iter().enumerate().map(|(i, g)| Entry::choice(i as u32 + 1, commands::find(g.0).map(|c| c.icon).unwrap_or(icon::CLOSE), g.1, g.0 == now)).collect();
     let swipe = config::SWIPES.iter().find(|s| s.key == key);
@@ -807,6 +861,12 @@ fn slide(ctl: Ctl, x: f32, y: f32, save: bool) {
 /// Lets the dragged item go: into the nearest place on the dock or the top bar; taken away when it came from there and is
 /// let go elsewhere in the picture.
 fn let_go(d: Drag) {
+    if d.control {
+        if let Some(to) = with(|s| board::drop_at(&s.boards, d.at.0, d.at.1)).flatten() {
+            apply(|c| board::place(c, d.item, to));
+        }
+        return;
+    }
     let Some((gap, inside)) = with(|s| s.pic.as_ref().map(|p| (p.drop_at(d.at.0, d.at.1, d.item == "island"), p.frame.contains(d.at.0, d.at.1)))).flatten() else { return };
     match gap {
         Some(g) => {
@@ -1152,6 +1212,7 @@ fn key(vk: u32) -> bool {
                 Ctl::Item(id) if ctrl => {
                     apply(|c| move_along(c, id, d));
                 }
+                Ctl::Slot(i) if ctrl => apply(|c| board::step(c, CONTROLS[i].id, d)),
                 _ => match beside(f, d) {
                     // Only a choice there is.
                     Some(to) if with(|s| s.hits.iter().any(|h| h.1 == to)).unwrap_or(false) => {
@@ -1176,6 +1237,7 @@ fn key(vk: u32) -> bool {
         // Delete puts the setting back; an item in the picture is taken away.
         0x2E => match now {
             Some(Ctl::Item(id)) => apply(|c| c.place_item(id, None)),
+            Some(Ctl::Slot(i)) => act(Ctl::Control(i)),
             Some(Ctl::Unpin(i)) => act(Ctl::Unpin(i)),
             Some(Ctl::Uncalendar(i)) => act(Ctl::Uncalendar(i)),
             Some(Ctl::Button(_)) | None => return false,
@@ -1256,7 +1318,10 @@ fn press(hwnd: HWND, x: f32, y: f32) {
         Some(c @ (Ctl::Slider(_) | Ctl::Sv(_) | Ctl::Hue(_))) => slide(c, x, y, false),
         Some(Ctl::Item(item) | Ctl::Add(item)) => {
             let added = matches!(h, Some(Ctl::Add(_)));
-            with(|s| s.drag = Some(Drag { item, from: (x, y), at: (x, y), on: false, added }));
+            with(|s| s.drag = Some(Drag { item, control: false, from: (x, y), at: (x, y), on: false, added }));
+        }
+        Some(Ctl::Slot(i) | Ctl::Control(i)) => {
+            with(|s| s.drag = Some(Drag { item: CONTROLS[i].id, control: true, from: (x, y), at: (x, y), on: false, added: false }));
         }
         _ => {}
     }

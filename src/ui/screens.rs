@@ -116,6 +116,69 @@ impl Anchor {
         }
     }
 
+    /// The same anchor, keeping clear of a bar or the dock at the top and the bottom of its screen, shown or hidden, `scale`
+    /// pixels to a DIP: a tall panel then ends before it.
+    pub fn clear(mut self, scale: f32) -> Anchor {
+        let c = super::config::get();
+        let main = self.screen == gdi::screen();
+        for e in [Edge::Top, Edge::Bottom] {
+            if e == self.edge {
+                continue;
+            }
+            // One bar per screen, or this one's.
+            let bar = if c.bar_edge == e && !super::config::empty().1 && (main || c.bar_all_monitors) { super::topbar::visible_thickness() } else { 0.0 };
+            let dock = if c.dock_edge == e && !super::config::empty().0 && (main || c.dock_all_monitors) { super::taskbar::visible_thickness() } else { 0.0 };
+            let d = (bar.max(dock) * scale).round() as i32;
+            if e == Edge::Top { self.screen.top += d } else { self.screen.bottom -= d }
+        }
+        self
+    }
+
+    /// Whether two panels this wide fit beside each other. Pure.
+    pub fn fits_two(&self, w: i32, w2: i32, gap: i32) -> bool {
+        let s = self.screen;
+        let taken = match self.edge {
+            Edge::Left => self.line - s.left,
+            Edge::Right => s.right - self.line,
+            _ => 0,
+        };
+        w + w2 + gap * 3 <= s.right - s.left - taken
+    }
+
+    /// Where a panel goes (as in `place`) and a second one that belongs to it, given as (width, height). Beside it, where there
+    /// is more room: away from a bar at a side, else the emptier side, the first giving way when it is short. Their ends at the
+    /// bar line up. On a screen too narrow for both, past the first as seen from the bar. Pure.
+    pub fn place_two(&self, a: (i32, i32), b: (i32, i32), gap: i32) -> ((i32, i32), (i32, i32)) {
+        let s = self.screen;
+        let (mut x, mut y) = self.place(a.0, a.1, gap);
+        let (lo, hi) = (s.left + gap, s.right - gap);
+        let (top, bottom) = (s.top + gap, s.bottom - gap);
+        if self.fits_two(a.0, b.0, gap) {
+            let before = match self.edge {
+                Edge::Left => false,
+                Edge::Right => true,
+                _ => x - lo >= hi - (x + a.0),
+            };
+            let mut x2 = if before { x - gap - b.0 } else { x + a.0 + gap };
+            let by = (lo - x2).max(0) - (x2 + b.0 - hi).max(0);
+            (x, x2) = (x + by, x2 + by);
+            let low = match self.edge {
+                Edge::Top => false,
+                Edge::Bottom => true,
+                _ => y + a.1 / 2 > (s.top + s.bottom) / 2,
+            };
+            let y2 = if low { y + a.1 - b.1 } else { y };
+            return ((x, y), (x2, y2.clamp(top, (bottom - b.1).max(top))));
+        }
+        if self.edge == Edge::Bottom {
+            return ((x, y), (x, (y - gap - b.1).max(top)));
+        }
+        if self.edge.vertical() {
+            y = y.clamp(top, (bottom - a.1 - gap - b.1).max(top));
+        }
+        ((x, y), (x, y + a.1 + gap))
+    }
+
     /// How high a panel can be without lying over the bar it is at or leaving the screen, `gap` pixels free at both ends. Pure.
     pub fn room(&self, gap: i32) -> i32 {
         let (top, bottom) = match self.edge {
@@ -226,6 +289,20 @@ mod place_tests {
         // Beside a side bar.
         assert_eq!(at(4, 480, Edge::Left, 52).place(400, 300, 10), (62, 345));
         assert_eq!(at(1760, 980, Edge::Right, 1748).place(400, 300, 10), (1338, 690));
+        // Two that belong together: the second on the emptier side, their ends at the bar in line.
+        let (a, b) = ((300, 500), (300, 200));
+        assert_eq!(at(1750, 950, Edge::Bottom, 942).place_two(a, b, 10), ((1490, 432), (1180, 732)));
+        assert_eq!(at(1750, 2, Edge::Top, 30).place_two(a, b, 10), ((1490, 40), (1180, 40)));
+        assert_eq!(at(4, 2, Edge::Top, 30).place_two(a, b, 10), ((10, 40), (320, 40)));
+        assert_eq!(at(885, 2, Edge::Top, 30).place_two(a, b, 10), ((750, 40), (440, 40)));
+        // Away from a bar at a side, and never off the screen.
+        assert_eq!(at(4, 900, Edge::Left, 52).place_two(a, b, 10), ((62, 490), (372, 790)));
+        assert_eq!(at(1760, 2, Edge::Right, 1748).place_two(a, b, 10), ((1438, 10), (1128, 10)));
+        // Too little room on either side: the first moves over. None at all: past it.
+        let small = |edge, line, w| Anchor { item: RECT { left: w / 2, top: 0, right: w / 2, bottom: 0 }, edge, line, screen: RECT { right: w, ..S }, host: None };
+        assert_eq!(small(Edge::Top, 30, 700).place_two(a, b, 10), ((320, 40), (10, 40)));
+        assert_eq!(small(Edge::Top, 30, 500).place_two(a, b, 10), ((100, 40), (100, 550)));
+        assert_eq!(small(Edge::Bottom, 942, 500).place_two(a, b, 10), ((100, 432), (100, 222)));
         // Taller than the room above the dock: kept on the screen.
         assert_eq!(at(885, 950, Edge::Bottom, 942).place(400, 2000, 10).1, 10);
     }

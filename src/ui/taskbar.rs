@@ -2175,6 +2175,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize {
                 battery_changed();
+                // Windows blurs nothing while it saves energy.
+                super::see_through();
             }
             match super::idle::on_power(wparam.0, lparam) {
                 // Off: the clock and the polling stop (nothing is drawn).
