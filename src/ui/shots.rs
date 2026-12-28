@@ -1,7 +1,7 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
 //! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
-//! "themes", "apps", "notes", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
+//! "themes", "apps", "notes", "corners", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -642,6 +642,45 @@ fn battery_steps() -> Vec<Step> {
     v
 }
 
+/// The same things in each of the three shapes: the control centre, a page of it, the pop-ups, the calendar and Settings.
+fn corner_steps() -> Vec<Step> {
+    use super::quick::{self, Detail};
+    let mut v = Vec::new();
+    for (shape, _) in super::looks::CORNERS {
+        let name = |s: &str| format!("corners-{shape}-{s}");
+        let mut add = |win: Option<Win>, s: &str, f: Box<dyn Fn()>| v.push(Step { setup: Box::new(f), save: win.map(|w| (w, name(s))).into_iter().collect() });
+        add(None, "", Box::new(move || {
+            look(move |c| {
+                c.corners = shape.into();
+                c.controls = list(&["wifi:m", "bluetooth:m", "cpu", "memory", "timer", "dark", "power", "brightness:l", "volume:l", "todo:xl"]);
+                (c.osd_pos, c.note_pos) = ("bottom".into(), "bottom-right".into());
+            })();
+            super::extras::shot();
+            quick::toggle();
+        }));
+        add(Some(Win::Quick), "control", Box::new(|| quick::shot(None, "", 0)));
+        add(Some(Win::Quick), "sound", Box::new(|| quick::shot(Some(Detail::Sound), "", 0)));
+        add(Some(Win::SceneBottom), "popups", Box::new(|| {
+            quick::close(false);
+            super::notif::SAMPLES.store(true, std::sync::atomic::Ordering::SeqCst);
+            super::island::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
+            super::island::level(super::island::Level::Volume, Some(0.64));
+            super::popup::hold();
+        }));
+        add(Some(Win::Calendar), "calendar", Box::new(|| {
+            super::popup::clear();
+            super::calendar::open();
+        }));
+        add(None, "", Box::new(|| {
+            super::calendar::close();
+            super::settings::open();
+        }));
+        add(Some(Win::Settings), "settings", Box::new(|| super::settings::shot("look", 1e5)));
+        add(Some(Win::SceneTop), "bar", Box::new(super::settings::close));
+    }
+    v
+}
+
 /// The accounts with an AI plan: their panel, their tile, and their page in Settings.
 fn limit_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
@@ -656,7 +695,12 @@ fn limit_steps() -> Vec<Step> {
         }),
         step_(&[(Win::Quick, "limits-tile")], || quick::shot(None, "", 0)),
         step_(&[(Win::Quick, "limits-panel")], || quick::shot(Some(Detail::Limits), "", 0)),
+        step_(&[(Win::Quick, "limits-five")], || {
+            super::extras::shot_five();
+            quick::shot(Some(Detail::Limits), "", 0);
+        }),
         step_(&[(Win::Quick, "limits-emails")], || {
+            super::extras::shot();
             look(|c| c.limit_emails = true)();
             quick::shot(Some(Detail::Limits), "", 0);
         }),
@@ -1234,6 +1278,7 @@ pub fn step() {
                 "edit" => edit_steps(),
                 "centre" => centre_steps(),
                 "limits" => limit_steps(),
+                "corners" => corner_steps(),
                 "extras" => extra_steps(),
                 "battery" => battery_steps(),
                 "round" => hint_steps(),

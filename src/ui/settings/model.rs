@@ -689,7 +689,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             seg("text_size", "Text size", "Every label in Hull.", "bigger smaller scale zoom"),
             toggle("clock_24h", "24-hour clock", "14:30 rather than 2:30 PM.", "time am pm"),
             Row::Head("Shape and motion"),
-            seg("corners", "Corners", "How round panels, tiles, switches and buttons are.", "radius round square sharp"),
+            seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles.", "radius round square sharp"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
             ];
             // Glass without Windows' blur: what is missing, right under it.

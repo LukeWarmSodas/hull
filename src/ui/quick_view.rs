@@ -413,7 +413,7 @@ fn round(c: &mut draw::Canvas, v: &View, act: Act, sp: &Spec, b: R, size: f32) {
     // How full it is, around it.
     if let Act::Toggle(id) = act {
         if let Some((l, warn)) = v.tell(id).and_then(|t| Some((t.level?, t.warn))) {
-            c.arc(b.cx(), b.cy(), b.w / 2.0 - 1.0, l, if warn { theme::low() } else { theme::accent() }, 2.4);
+            c.knob_arc(b.cx(), b.cy(), b.w / 2.0, b.w / 2.0 - 1.0, l, if warn { theme::low() } else { theme::accent() }, 2.4);
         }
     }
 }
@@ -614,7 +614,7 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
                 let b = R::new(r.right() - 40.0, r.y, 40.0, 40.0);
                 let act = Act::Open(if id == "volume" { Detail::Sound } else { Detail::Screens });
                 c.with_transform(press_scale(v, act), b.cx(), b.cy(), 0.0, 0.0, |c| {
-                    card(c, b, 12.0, v.hot(act));
+                    card(c, b, 20.0, v.hot(act));
                     c.icon(if id == "volume" { icon::MIXER } else { icon::DESKTOP }, b.cx(), b.cy(), 17.0, theme::text_2(), 1.7);
                 });
                 hits.push((b, act));
@@ -823,7 +823,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
     let button = |c: &mut draw::Canvas, act: Act, ic: &'static str, b: R, s: f32, hits: &mut Vec<(R, Act)>| {
         c.with_transform(press_scale(v, act), b.cx(), b.cy(), 0.0, 0.0, |c| {
             if v.hot(act) {
-                c.circle(b.cx(), b.cy(), b.w / 2.0, theme::fill_hover());
+                c.knob(b.cx(), b.cy(), b.w / 2.0, theme::fill_hover(), None);
             }
             c.icon(ic, b.cx(), b.cy(), s, theme::text(), 1.8);
         });
@@ -1701,7 +1701,7 @@ pub fn paint_side(c: &mut draw::Canvas, v: &View, p: R, hits: &mut Vec<(R, Act)>
         // One being dragged away is dimmed where it was.
         let dim = if v.dragging.as_deref() == Some(k.id) { 0.35 } else { 1.0 };
         row_bg(c, r, hot, false);
-        c.circle(r.x + 20.0, r.cy(), 13.5, theme::fill_sel().alpha(dim));
+        c.knob(r.x + 20.0, r.cy(), 13.5, theme::fill_sel().alpha(dim), None);
         c.icon(super::topbar::icon_of(k.id), r.x + 20.0, r.cy(), 14.0, theme::text_2().alpha(dim), 1.7);
         c.text(k.label, r.x + 41.0, r.y, r.w - 41.0 - 22.0, r.h, &Text::new(12.5, theme::text().alpha(dim)).w(500));
         c.icon(icon::PLUS, r.right() - 13.0, r.cy(), 11.0, if hot { theme::accent() } else { theme::faint() }, 2.0);
@@ -1737,8 +1737,8 @@ pub fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Ve
         let (bx, by) = if p.size == Size::Small { (r.cx() - 24.0, r.y + 2.0) } else { (r.x - 5.0, r.y - 5.0) };
         let act = Act::Remove(p.at);
         let hot = v.hot(act);
-        c.circle(bx + 9.0, by + 9.0, 9.5, theme::stage());
-        c.circle(bx + 9.0, by + 9.0, 8.5, if hot { theme::DANGER } else { theme::fill_sel().alpha(2.0) });
+        c.knob(bx + 9.0, by + 9.0, 9.5, theme::stage(), None);
+        c.knob(bx + 9.0, by + 9.0, 8.5, if hot { theme::DANGER } else { theme::fill_sel().alpha(2.0) }, None);
         c.icon(icon::MINUS, bx + 9.0, by + 9.0, 10.0, if hot { theme::white_fill() } else { theme::text() }, 2.0);
         badges.push((R::new(bx - 2.0, by - 2.0, 22.0, 22.0), act));
         slots.push((r, Act::Slot(p.at)));

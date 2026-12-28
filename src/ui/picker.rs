@@ -554,16 +554,16 @@ fn render_lens(p: &mut Picker, at: (i32, i32)) {
         // The colour, the way it is preferred.
         let n = R::new(ROOM + if right { 0.0 } else { w - name_w }, r.bottom() + NAME_GAP, name_w, NAME_H);
         c.panel_close(n.x, n.y, n.w, n.h, 10.0);
-        c.circle(n.x + 19.0, n.cy(), 7.0, draw::hex(here, 1.0));
-        c.circle_line(n.x + 19.0, n.cy(), 7.0, theme::text().alpha(0.25), 1.0);
+        c.knob(n.x + 19.0, n.cy(), 7.0, draw::hex(here, 1.0), None);
+        c.knob(n.x + 19.0, n.cy(), 7.0, theme::text().alpha(0.25), Some(1.0));
         c.text(name, n.x + 34.0, n.y, n.w - 36.0, n.h, &look);
         if !kept.is_empty() {
             let b = R::new(ROOM + if right { 0.0 } else { w - kept_w }, n.bottom() + 6.0, kept_w, KEPT_H);
             c.panel_close(b.x, b.y, b.w, b.h, 10.0);
             for (i, k) in shown.iter().enumerate() {
                 let x = b.x + 17.0 + i as f32 * 18.0;
-                c.circle(x, b.cy(), 6.5, draw::hex(*k, 1.0));
-                c.circle_line(x, b.cy(), 6.5, theme::text().alpha(0.25), 1.0);
+                c.knob(x, b.cy(), 6.5, draw::hex(*k, 1.0), None);
+                c.knob(x, b.cy(), 6.5, theme::text().alpha(0.25), Some(1.0));
             }
             c.text(&count, b.x + 14.0 + shown.len() as f32 * 18.0, b.y, b.w, b.h, &small);
         }

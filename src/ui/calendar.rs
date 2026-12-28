@@ -327,13 +327,13 @@ fn render(a: &mut App) {
                     let key = Hit::Day(*off * 100 + *d as i32);
                     let (cx, cy) = (r.cx(), r.cy());
                     if is_today {
-                        cv.circle(cx, cy, 15.0, theme::accent());
+                        cv.knob(cx, cy, 15.0, theme::accent(), None);
                     } else if hover == Some(key) {
-                        cv.circle(cx, cy, 15.0, theme::fill_hover().alpha(1.5));
+                        cv.knob(cx, cy, 15.0, theme::fill_hover().alpha(1.5), None);
                     }
                     let n = day_number((sy, sm), *d, *off);
                     if n == day && !is_today {
-                        cv.circle_line(cx, cy, 14.0, theme::accent().alpha(0.8), 1.4);
+                        cv.knob(cx, cy, 14.7, theme::accent().alpha(0.8), Some(1.4));
                     }
                     if on(n).next().is_some() {
                         cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::accent() } else { theme::dim() });

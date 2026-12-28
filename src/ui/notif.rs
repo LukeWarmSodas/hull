@@ -384,7 +384,7 @@ fn render(a: &mut App) {
             let top = M + HEAD;
             if items.is_empty() {
                 let cy = top + 30.0;
-                c.circle(M + W / 2.0, cy, 22.0, theme::fill());
+                c.knob(M + W / 2.0, cy, 22.0, theme::fill(), None);
                 c.icon(icon::BELL, M + W / 2.0, cy, 20.0, theme::faint(), 1.7);
                 c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::new(13.0, theme::muted()).w(500).center());
                 let sub = match access {
@@ -407,7 +407,7 @@ fn render(a: &mut App) {
                         let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
                         let over = hover_card == Some(it.id);
                         if over {
-                            c.circle(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6));
+                            c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
                             c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
                         }
                         if y >= top - 1.0 {

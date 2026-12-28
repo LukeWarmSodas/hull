@@ -907,6 +907,22 @@ pub fn shot() {
     });
 }
 
+/// Five plans of four companies, for a picture.
+pub fn shot_five() {
+    with_app(|a| {
+        let w = |label: &str, used, h: i64| limits::Window { label: label.into(), used, resets: Some(limits::unix_now() + h * 3600) };
+        let acc = |id: &str, name: &str, email: &str, plan: &str, windows| Account { id: id.into(), name: name.into(), email: email.into(), plan: plan.into(), windows };
+        a.extras.limits = vec![
+            acc("claude-00000001.json", "Claude", "ana.smith@mail.example", "Max 5x", vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)]),
+            acc("claude-00000002.json", "Claude", "studio@work.example", "Pro", vec![w("5 h", 0.08, 3), w("7 d", 0.27, 120)]),
+            acc(limits::CODEX, "Codex", "", "Plus", vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)]),
+            acc("opencode.json", "OpenCode", "", "Go", vec![w("5 h", 0.35, 1), w("7 d", 0.51, 96)]),
+            acc("gemini.json", "Gemini", "", "AI Pro", vec![w("24 h", 0.18, 9)]),
+        ];
+        super::quick::redraw(a);
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -46,7 +46,7 @@ accent = "#7c8cff"
 background = "#141417"   # panels and bars; every grey and border is mixed from it and the foreground
 foreground = "#fafafa"   # text and icons (a light background and dark foreground give a light theme)
 font = ""                # "" = Segoe UI Variable; any installed family
-corners = "soft"         # sharp | soft | round
+corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles)
 mono_font = ""           # "" = JetBrains Mono
 text_size = 100          # percent, 80..130
 clock_24h = true

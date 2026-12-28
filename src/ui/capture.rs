@@ -451,10 +451,10 @@ fn render_edit(a: &mut App) {
         x += 10.0;
         for (i, col) in INKS.iter().enumerate() {
             let b = R::new(x, y + 4.0, 26.0, 26.0);
-            cv.circle(b.cx(), b.cy(), 8.0, draw::hex(*col, 1.0));
-            cv.circle_line(b.cx(), b.cy(), 8.0, theme::border(), 1.0);
+            cv.knob(b.cx(), b.cy(), 8.0, draw::hex(*col, 1.0), None);
+            cv.knob(b.cx(), b.cy(), 8.0, theme::border(), Some(1.0));
             if ink == i {
-                cv.circle_line(b.cx(), b.cy(), 11.5, theme::accent(), 2.0);
+                cv.knob(b.cx(), b.cy(), 12.5, theme::accent(), Some(2.0));
             }
             hits.push((b, Hit::Ink(i)));
             x += 28.0;

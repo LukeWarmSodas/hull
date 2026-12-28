@@ -775,8 +775,8 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
     if on {
         let x = R::new(b.right() - 22.0, b.y + 3.0, 19.0, 19.0);
         let hot = look.hover == Some(Hit::Remove(it.id));
-        c.circle(x.cx(), x.cy(), 9.5, theme::solid());
-        c.circle_line(x.cx(), x.cy(), 9.0, theme::border(), 1.0);
+        c.knob(x.cx(), x.cy(), 9.5, theme::solid(), None);
+        c.knob(x.cx(), x.cy(), 9.5, theme::border(), Some(1.0));
         c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 2.2);
         hits.push((shown(x), Hit::Remove(it.id)));
     }

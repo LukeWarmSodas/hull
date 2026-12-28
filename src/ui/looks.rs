@@ -62,15 +62,6 @@ pub const BACKDROPS: [(&str, u32, u32); 6] = [
 
 pub const CORNERS: [(&str, &str); 3] = [("sharp", "Sharp"), ("soft", "Soft"), ("round", "Round")];
 
-/// How much corners are scaled for each choice.
-pub fn corner_scale(c: &str) -> f32 {
-    match c {
-        "sharp" => 0.22,
-        "round" => 1.45,
-        _ => 1.0,
-    }
-}
-
 pub fn apply(c: &mut Config, l: &Look) {
     c.background = l.background;
     c.foreground = l.foreground;
