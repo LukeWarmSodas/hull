@@ -67,6 +67,8 @@ pub struct Extras {
     pub calendar_trouble: Option<String>,
     pub in_use: InUse,
     pub limits: Vec<Account>,
+    /// Where Claude Code and Codex are on this PC, looked up when Settings or the page of the limits opens.
+    pub places: Vec<limits::Place>,
     pub timer: Option<Timer>,
     pub code: Option<Code>,
     /// Events that were spoken of already.
@@ -248,7 +250,12 @@ impl Extras {
                 if self.limits.is_empty() {
                     return Tell { sub: "Not set up yet".into(), ..say(icon::GAUGE, "") };
                 }
-                let sub = self.limits.iter().map(|a| format!("{} {}", a.name, percent(a.worst()))).collect::<Vec<_>>().join(", ");
+                // Two of one company go by their addresses.
+                let name = |a: &Account| match a.who(false) {
+                    who if !who.is_empty() && self.limits.iter().filter(|b| b.name == a.name).count() > 1 => who.split('@').next().unwrap_or("").to_string(),
+                    _ => a.name.clone(),
+                };
+                let sub = self.limits.iter().map(|a| format!("{} {}", name(a), percent(a.worst()))).collect::<Vec<_>>().join(", ");
                 Tell { level: Some(worst), sub, warn: worst > 0.9, ..say(icon::GAUGE, percent(worst)) }
             }
         }
@@ -260,7 +267,24 @@ impl Extras {
 /// Whether an item shows somewhere now: on the bar or the dock, or in the control centre while that is open (or its picture in Settings).
 fn wanted(a: &App, c: &config::Config, id: &str) -> bool {
     let listed = || c.controls.iter().any(|e| config::entry_id(e) == id);
-    c.zone_of(id).is_some() || a.quick.pres.open && (listed() || a.quick.shows_page(id)) || a.settings.shows_controls() && listed()
+    c.zone_of(id).is_some() || a.quick.pres.open && (listed() || a.quick.shows_page(id)) || a.settings.shows_controls() && listed() || id == "limits" && a.settings.shows_limits()
+}
+
+/// Reads the limits now, and looks where else there are some: a page about them opened, or an account came or went.
+pub fn ask_limits() {
+    if super::shots::active() || super::film::on() {
+        return;
+    }
+    let c = config::get().limits_choice();
+    spawn("hull-limits-places", move || {
+        let (v, p) = (limits::read(&c), limits::places(&c));
+        ui_call(move || {
+            with_app(|a| {
+                (a.extras.limits, a.extras.places) = (v, p);
+                redraw(a, &["limits"]);
+            });
+        });
+    });
 }
 
 const LOADS: [&str; 4] = ["cpu", "memory", "disk", "network"];
@@ -278,7 +302,7 @@ pub fn redraw(a: &App, ids: &[&str]) {
     if a.quick.pres.open {
         gdi::invalidate(a.quick.hwnd);
     }
-    if a.settings.shows_controls() {
+    if a.settings.shows_controls() || ids.contains(&"limits") && a.settings.shows_limits() {
         gdi::invalidate(a.settings.hwnd);
     }
 }
@@ -359,8 +383,9 @@ pub fn tick() {
         ask_weather();
     }
     if l {
-        spawn("hull-limits", || {
-            let v = limits::read();
+        let choice = c.limits_choice();
+        spawn("hull-limits", move || {
+            let v = limits::read(&choice);
             ui_call(move || {
                 with_app(|a| {
                     if a.extras.limits != v {
@@ -863,7 +888,19 @@ pub fn shot() {
             own: vec![Own { title: "Design review".into(), start: now + 25, length: 45 }, Own { title: "Dentist".into(), start: (today + 1) * DAY + 900, length: 60 }, Own { title: "Lena's birthday".into(), start: (today + 2) * DAY, length: 0 }],
         };
         let w = |label: &str, used, h: i64| limits::Window { label: label.into(), used, resets: Some(limits::unix_now() + h * 3600) };
-        x.limits = vec![Account { name: "Claude".into(), windows: vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)] }, Account { name: "Codex".into(), windows: vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)] }];
+        let acc = |id: &str, name: &str, email: &str, plan: &str, windows| Account { id: id.into(), name: name.into(), email: email.into(), plan: plan.into(), windows };
+        x.limits = vec![
+            acc("claude-00000001.json", "Claude", "ana.smith@mail.example", "Max 5x", vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)]),
+            acc("claude-00000002.json", "Claude", "studio@work.example", "Pro", vec![w("5 h", 0.08, 3), w("7 d", 0.27, 120)]),
+            acc(limits::CODEX, "Codex", "", "Plus", vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)]),
+        ];
+        let place = |tool, folder: &str, usual, email: &str, link| limits::Place { tool, folder: folder.into(), usual, email: email.into(), link };
+        x.places = vec![
+            place(limits::Tool::Claude, r"C:\Users\ana\.claude", true, "ana.smith@mail.example", limits::Link::Ours),
+            place(limits::Tool::Claude, r"C:\Users\ana\.claude-lab", false, "lab@mail.example", limits::Link::Can),
+            place(limits::Tool::Claude, r"C:\Users\ana\.claude-old", false, "", limits::Link::Other),
+            place(limits::Tool::Codex, r"C:\Users\ana\.codex-work", false, "", limits::Link::Can),
+        ];
         x.in_use = InUse { mic: vec!["Video call".into()], camera: vec!["Video call".into()] };
         x.timer = Some(Timer { ends: 0, total: 1500, held: Some(1123), name: "Tea".into() });
         super::quick::redraw(a);

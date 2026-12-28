@@ -55,6 +55,12 @@ pub struct Config {
     pub calendars: Vec<String>,
     /// How many minutes before an event the island says so (0: it does not).
     pub remind: u32,
+    // [limits]
+    /// Whose plan it is: the whole address, or only its beginning.
+    pub limit_emails: bool,
+    /// More folders of Codex and Claude Code, for more accounts; and accounts that are not to show.
+    pub limit_folders: Vec<String>,
+    pub limits_off: Vec<String>,
     // [dock]
     /// A window that asks for attention lights its tile up.
     pub dock_attention: bool,
@@ -546,6 +552,9 @@ impl Default for Config {
             fahrenheit: false,
             calendars: Vec::new(),
             remind: 10,
+            limit_emails: false,
+            limit_folders: Vec::new(),
+            limits_off: Vec::new(),
             dock_attention: true,
             dock_auto_hide: false,
             dock_reserve: true,
@@ -688,6 +697,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.calendars = d.calendars;
             c.remind = d.remind;
         }
+        // The accounts stay, as pinned apps do.
+        "limits" => c.limit_emails = d.limit_emails,
         "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
@@ -761,6 +772,11 @@ impl Config {
         if all.contains(&size) && all.first() != Some(&size) {
             self.item_sizes.push(format!("{item}:{}", SIZES.iter().find(|s| s.0 == size).map(|s| s.1).unwrap_or("s")));
         }
+    }
+
+    /// Which accounts' limits are read.
+    pub fn limits_choice(&self) -> crate::sys::limits::Choice {
+        crate::sys::limits::Choice { folders: self.limit_folders.clone(), off: self.limits_off.clone() }
     }
 
     /// Whether the island may show this (see `ISLAND_SHOWS`).
@@ -839,6 +855,8 @@ impl Config {
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
         o += "\n[calendar]\n";
         o += &format!("calendars = {}   # .ics files or https addresses, only read\nremind = {}   # minutes before an event; 0: never\n", l(&self.calendars), self.remind);
+        o += "\n[limits]\n";
+        o += &format!("emails = {}   # true: whole addresses, not only how they begin\nfolders = {}   # more accounts: other folders of Codex or Claude Code\noff = {}   # accounts taken away\n", b(self.limit_emails), l(&self.limit_folders), l(&self.limits_off));
         o += "\n[dock]\n";
         o += &format!("auto_hide = {}\nhide_delay = {}   # ms the dock stays after the pointer leaves\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", b(self.dock_auto_hide), self.dock_hide_delay, b(self.dock_instant));
         o += &format!("reserve = {}   # true: windows stop above the dock; false: it floats over them\n", b(self.dock_reserve));
@@ -1035,6 +1053,9 @@ impl Config {
                 ("weather", "fahrenheit") => c.fahrenheit = flag(),
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
+                ("limits", "emails") => c.limit_emails = flag(),
+                ("limits", "folders") => c.limit_folders = arr(),
+                ("limits", "off") => c.limits_off = arr(),
                 ("dock", "attention") => c.dock_attention = flag(),
                 ("dock", "auto_hide") => c.dock_auto_hide = flag(),
                 ("dock", "reserve") => c.dock_reserve = flag(),
@@ -1424,6 +1445,7 @@ mod tests {
         (c.search_everywhere, c.search_web) = (false, "off".into());
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
+        (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
         assert_eq!(Config::parse(&c.to_toml()), c);
     }
 

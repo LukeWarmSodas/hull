@@ -7,16 +7,18 @@ use crate::ui::config::{self, BAR_ITEMS, Config, EDGES};
 use crate::ui::picker::FORMATS;
 use crate::ui::draw::icon;
 use crate::ui::looks::{CORNERS, LOOKS};
+use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
 /// The pages: id (for `hull settings <page>` and the search palette), name, icon.
-pub const PAGES: [(&str, &str, &str); 10] = [
+pub const PAGES: [(&str, &str, &str); 11] = [
     ("layout", "Layout", icon::DOCK),
     ("look", "Look", icon::CONTRAST),
     ("island", "Island", icon::ISLAND),
     ("control", "Control centre", icon::CONTROLS),
     ("notifications", "Notifications", icon::BELL),
     ("day", "Weather and calendar", icon::CLOUD_SUN),
+    ("limits", "AI limits", icon::GAUGE),
     ("tools", "Search and tools", icon::SEARCH),
     ("shortcuts", "Shortcuts", icon::KEYBOARD),
     ("system", "System", icon::SETTINGS),
@@ -28,10 +30,11 @@ pub const P_ISLAND: usize = 2;
 pub const P_CONTROL: usize = 3;
 pub const P_NOTES: usize = 4;
 pub const P_DAY: usize = 5;
-pub const P_TOOLS: usize = 6;
-pub const P_KEYS: usize = 7;
-pub const P_SYSTEM: usize = 8;
-pub const P_ABOUT: usize = 9;
+pub const P_LIMITS: usize = 6;
+pub const P_TOOLS: usize = 7;
+pub const P_KEYS: usize = 8;
+pub const P_SYSTEM: usize = 9;
+pub const P_ABOUT: usize = 10;
 /// Pages that begin a group in the list of them: what is seen, what helps through the day, how it works.
 pub const GROUPS: [usize; 2] = [P_DAY, P_KEYS];
 
@@ -203,6 +206,19 @@ pub enum Row {
     Set(Set),
     /// A command and its shortcut.
     Key(usize),
+    /// An account with an AI plan; a program that could say its limits, or is about to; an account that was taken away.
+    Account(usize),
+    Found(usize),
+    Gone(usize),
+}
+
+/// Connected, but nothing was heard of it yet. Pure.
+pub fn waits(p: &Place, accounts: &[Account]) -> bool {
+    p.link == Link::Ours
+        && match p.tool {
+            Tool::Claude => !accounts.iter().any(|a| limits::is_claude(&a.id) && a.email.eq_ignore_ascii_case(&p.email)),
+            Tool::Codex => !accounts.iter().any(|a| a.id == p.id()),
+        }
 }
 
 fn set(kind: Kind, key: &'static str, title: &str, info: impl Into<String>, words: &'static str) -> Row {
@@ -220,6 +236,7 @@ fn seg(key: &'static str, title: &str, info: &str, words: &'static str) -> Row {
 pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
     match key {
         "clock_24h" => c.clock_24h,
+        "limit_emails" => c.limit_emails,
         "dock_auto_hide" => c.dock_auto_hide,
         "bar_auto_hide" => c.bar_auto_hide,
         "dock_reserve" => c.dock_reserve,
@@ -252,6 +269,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
 pub fn flip(c: &mut Config, key: &str) {
     let v = match key {
         "clock_24h" => &mut c.clock_24h,
+        "limit_emails" => &mut c.limit_emails,
         "dock_auto_hide" => &mut c.dock_auto_hide,
         "bar_auto_hide" => &mut c.bar_auto_hide,
         "dock_reserve" => &mut c.dock_reserve,
@@ -720,6 +738,24 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.push(set(Kind::Place, "todo", "Show the to-do list on", "How much is left to do; a click opens the list.", "to-do todo tasks reminders item add button place"));
             v
         }
+        P_LIMITS => {
+            let mut v = vec![Row::Head("Your accounts")];
+            v.extend((0..st.accounts.len()).map(Row::Account));
+            let (waiting, others): (Vec<usize>, Vec<usize>) = (0..st.places.len()).filter(|i| st.places[*i].link != Link::Ours || waits(&st.places[*i], &st.accounts)).partition(|i| st.places[*i].link == Link::Ours);
+            v.extend(waiting.into_iter().map(Row::Found));
+            if v.len() == 1 {
+                v.push(Row::Note("None yet. Add one below, and how much of its plan is used shows here, on the bar and in the control centre."));
+            }
+            v.push(toggle("limit_emails", "Show whole email addresses", "Off: only how they begin, enough to tell your accounts apart. The eye in the AI limits panel is the same switch.", "ai limits email address privacy hide mask account"));
+            v.push(Row::Head("Add an account"));
+            v.extend(others.into_iter().map(Row::Found));
+            v.extend((0..c.limits_off.len()).filter(|i| c.limits_off[*i] != limits::CODEX).map(Row::Gone));
+            v.push(set(Kind::Button("Choose folder"), "limit_folder", "One in another folder", "Claude Code and Codex keep a second account apart in a folder of its own (CLAUDE_CONFIG_DIR, CODEX_HOME). Those beside the first one are found by themselves; choose any other here. If you change accounts by signing in again, nothing is needed: Hull keeps each one's limits.", "ai limits claude codex second account folder add"));
+            v.push(set(Kind::Button("Make a file"), "limit_own", "Anything else", "Hull shows whatever is in the files of its limits folder. This makes one with an example in it, for you or a script to fill in.", "ai limits custom budget tokens json file add"));
+            v.push(Row::Head("Where they show"));
+            v.push(set(Kind::Place, "limits", "Show them on", "They can be in the control centre too: Control centre in this window.", "ai limits item add button place"));
+            v
+        }
         P_TOOLS => {
             let mut v = vec![
                 Row::Head("Search"),
@@ -830,7 +866,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {
@@ -847,6 +883,7 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                     false
                 }
                 Row::Looks => has(&format!("theme themes look {}", LOOKS.iter().map(|l| l.name).collect::<Vec<_>>().join(" ")), q),
+                Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex openai anthropic usage add remove", q),
                 Row::Controls => has("controls control centre quick settings add remove", q),
                 Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { s.info.as_str() } else { "" }), q),
                 Row::Key(i) => {
@@ -879,8 +916,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 75] = [
-        "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 76] = [
+        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "auto_update", "sign_in", "cli_path",
@@ -980,7 +1017,7 @@ mod tests {
 
     #[test]
     fn every_page_is_where_its_number_says() {
-        for (p, id) in [(P_LAYOUT, "layout"), (P_LOOK, "look"), (P_ISLAND, "island"), (P_CONTROL, "control"), (P_NOTES, "notifications"), (P_DAY, "day"), (P_TOOLS, "tools"), (P_KEYS, "shortcuts"), (P_SYSTEM, "system"), (P_ABOUT, "about")] {
+        for (p, id) in [(P_LAYOUT, "layout"), (P_LOOK, "look"), (P_ISLAND, "island"), (P_CONTROL, "control"), (P_NOTES, "notifications"), (P_DAY, "day"), (P_LIMITS, "limits"), (P_TOOLS, "tools"), (P_KEYS, "shortcuts"), (P_SYSTEM, "system"), (P_ABOUT, "about")] {
             assert_eq!(PAGES[p].0, id);
         }
         // Another name for a page is not the name of one.
@@ -993,6 +1030,17 @@ mod tests {
             assert_eq!(ADDS.iter().flat_map(|g| g.1).filter(|i| **i == id).count(), 1, "{id}");
         }
         assert_eq!(ADDS.iter().map(|g| g.1.len()).sum::<usize>(), BAR_ITEMS.len());
+    }
+
+    #[test]
+    fn one_that_said_nothing_yet_waits() {
+        let p = |tool, usual, email: &str, link| Place { tool, folder: "x".into(), usual, email: email.into(), link };
+        let a = |id: &str, email: &str| Account { id: id.into(), email: email.into(), ..Default::default() };
+        let claude = p(Tool::Claude, true, "ana@b.example", Link::Ours);
+        assert!(waits(&claude, &[a("codex", ""), a("claude-0123abcd.json", "bea@b.example"), a("budget.json", "ana@b.example")]));
+        assert!(!waits(&claude, &[a("claude-0123abcd.json", "Ana@b.example")]));
+        assert!(!waits(&p(Tool::Codex, true, "", Link::Ours), &[a("codex", "")]) && waits(&p(Tool::Codex, false, "", Link::Ours), &[a("codex", "")]));
+        assert!(!waits(&p(Tool::Claude, true, "", Link::Can), &[]), "not connected");
     }
 
     #[test]

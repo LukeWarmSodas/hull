@@ -31,7 +31,8 @@ use super::menu::{self, Entry};
 use super::{gdi, with_app};
 use crate::util;
 use board::Board;
-use model::{P_CONTROL, P_LAYOUT, What};
+use crate::sys::limits;
+use model::{P_CONTROL, P_LAYOUT, P_LIMITS, What};
 pub use model::{PAGES, page_of};
 use picture::Picture;
 pub use tryout::try_out;
@@ -120,6 +121,10 @@ enum Ctl {
     /// A control of the control centre, taken away or added; one in the picture of it, to change or to move.
     Control(usize),
     Slot(usize),
+    /// An account's limits, taken away; a program's first or second button (see `model::Row::Found`); one that is back.
+    Forget(usize),
+    Found(usize, bool),
+    Back(usize),
 }
 
 /// An item being dragged: from the picture or from what can be added.
@@ -208,6 +213,9 @@ pub struct State {
     pic: Option<Picture>,
     /// The control centre's pages, and where else a control can be dropped.
     boards: Vec<Board>,
+    /// The accounts whose limits are known, and where there could be more.
+    accounts: Vec<limits::Account>,
+    places: Vec<limits::Place>,
     /// What this Hull started with, of the settings only a new start applies.
     started: [bool; 5],
     /// Being pictured: the pointer does nothing.
@@ -236,6 +244,10 @@ impl Settings {
     /// The control centre is pictured here now.
     pub fn shows_controls(&self) -> bool {
         self.s.pres.open && self.s.page == P_CONTROL
+    }
+
+    pub fn shows_limits(&self) -> bool {
+        self.s.pres.open && self.s.page == P_LIMITS
     }
 
     pub fn create() -> Settings {
@@ -289,6 +301,8 @@ impl Settings {
                 before: None,
                 pic: None,
                 boards: Vec::new(),
+                accounts: Vec::new(),
+                places: Vec::new(),
                 started: model::at_start(&config::get()),
                 still: false,
             },
@@ -362,6 +376,9 @@ pub fn open() {
     if with_app(|a| a.settings.shows_controls()) == Some(true) {
         super::quick::ask_again();
     }
+    if with_app(|a| a.settings.shows_limits()) == Some(true) {
+        super::extras::ask_limits();
+    }
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     }
@@ -388,6 +405,8 @@ fn go(page: usize, dock: Option<bool>) {
     });
     if page == P_CONTROL {
         super::quick::ask_again();
+    } else if page == P_LIMITS {
+        super::extras::ask_limits();
     }
 }
 
@@ -779,6 +798,32 @@ fn act(c: Ctl) {
             }
         }
         Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),
+        Ctl::Forget(i) => {
+            if let Some(a) = with(|s| s.accounts.get(i).cloned()).flatten() {
+                forget(a);
+            }
+        }
+        Ctl::Found(i, first) => {
+            if let Some(p) = with(|s| s.places.get(i).cloned()).flatten() {
+                found(p, first);
+            }
+        }
+        Ctl::Back(i) => {
+            config::update(|c| {
+                if i < c.limits_off.len() {
+                    c.limits_off.remove(i);
+                }
+            });
+            super::extras::ask_limits();
+        }
+        Ctl::Button("limit_folder") => choose_folder(),
+        Ctl::Button("limit_own") => match limits::make_own() {
+            Ok(p) => {
+                super::opening::program("notepad.exe".into(), format!("\"{}\"", p.display()));
+                super::extras::ask_limits();
+            }
+            Err(e) => super::island::hint(icon::WARN, format!("The file could not be made ({e})")),
+        },
         Ctl::Button("edit_controls") => super::quick::edit_controls(),
         Ctl::Button(_) => {}
     }
@@ -1029,30 +1074,118 @@ fn enter() {
     }
 }
 
+/// Changes something about Claude Code's settings away from the window, and says how it went.
+fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    super::spawn("hull-limits-change", move || {
+        let r = f();
+        super::ui_call(move || {
+            match r {
+                Ok(()) => super::island::hint(icon::CHECK, done),
+                Err(e) => super::island::hint(icon::WARN, e),
+            }
+            super::extras::ask_limits();
+        });
+    });
+}
+
+/// Takes an account away. The files of other programs stay: they are only not read any more.
+fn forget(a: limits::Account) {
+    if limits::is_claude(&a.id) {
+        let c = config::get().limits_choice();
+        return with_claude("Removed", move || limits::forget_claude(&a, &c));
+    }
+    forget_place(&a.id);
+}
+
+/// A chosen folder, Codex in its usual one, or a file.
+fn forget_place(id: &str) {
+    config::update(|c| {
+        let n = c.limit_folders.len();
+        c.limit_folders.retain(|f| f != id);
+        if c.limit_folders.len() == n && !c.limits_off.iter().any(|o| o == id) {
+            c.limits_off.push(id.into());
+        }
+    });
+    super::extras::ask_limits();
+}
+
+/// The buttons of a program that was found: connect or add it, or let go of one that said nothing yet; and for one with a
+/// status line of its own, copy Hull's and open the file it goes into.
+fn found(p: limits::Place, first: bool) {
+    use limits::{Link, Tool};
+    match (p.tool, p.link) {
+        (Tool::Claude, Link::Can) => with_claude("Connected. Ask Claude Code something in a terminal", move || {
+            crate::cli::refresh_launcher();
+            limits::connect(&p.folder)
+        }),
+        (Tool::Claude, Link::Ours) => with_claude("Disconnected", move || limits::disconnect(&p.folder)),
+        (Tool::Claude, _) if first => {
+            let hwnd = with_app(|a| a.settings.hwnd).unwrap_or_default();
+            let ok = crate::sys::clip::write(hwnd, &limits::status_line());
+            super::island::hint(icon::CLIPBOARD, if ok { "Copied. Put it where statusLine is now" } else { "Another program holds the clipboard" });
+        }
+        (Tool::Claude, _) => super::opening::program("notepad.exe".into(), format!("\"{}\"", limits::claude_settings(&p.folder).display())),
+        (Tool::Codex, Link::Ours) => forget_place(&p.id()),
+        (Tool::Codex, _) => {
+            let id = p.id();
+            config::update(|c| {
+                c.limits_off.retain(|o| *o != id);
+                if !p.usual && !c.limit_folders.contains(&id) {
+                    c.limit_folders.push(id);
+                }
+            });
+            super::extras::ask_limits();
+        }
+    }
+}
+
+/// A dialog for the folder of one more account.
+fn choose_folder() {
+    let Some(path) = dialog(w!("Folder of Claude Code or Codex"), true) else { return };
+    let p = std::path::PathBuf::from(&path);
+    if limits::tool_of(&p).is_none() {
+        return super::island::hint(icon::WARN, "Neither Claude Code nor Codex has used that folder");
+    }
+    config::update(|c| {
+        c.limits_off.retain(|o| *o != path);
+        if !c.limit_folders.contains(&path) {
+            c.limit_folders.push(path);
+        }
+    });
+    super::extras::ask_limits();
+}
+
 /// A file dialog for the start-button picture.
 fn choose_image() {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-    let owner = with_app(|a| a.settings.hwnd).unwrap_or_default();
-    let path = unsafe {
-        let Ok(d) = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) else { return };
-        let filters = [COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif") }];
-        let _ = d.SetFileTypes(&filters);
-        let _ = d.SetTitle(w!("Start button image"));
-        if d.Show(Some(owner)).is_err() {
-            return;
-        }
-        let Ok(item) = d.GetResult() else { return };
-        let Ok(p) = item.GetDisplayName(SIGDN_FILESYSPATH) else { return };
-        let s = util::pwstr_to_string(p);
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
-        s
-    };
+    let Some(path) = dialog(w!("Start button image"), false) else { return };
     apply(|c| {
         c.start_image = path;
         c.start_button = "image".into();
     });
+}
+
+/// Windows' own dialog for a picture, or for a folder.
+fn dialog(title: windows::core::PCWSTR, folder: bool) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_FORCESHOWHIDDEN, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    let owner = with_app(|a| a.settings.hwnd).unwrap_or_default();
+    unsafe {
+        let d = CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if folder {
+            // The folders in question begin with a dot, and are hidden on some PCs.
+            let _ = d.SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_FORCESHOWHIDDEN);
+        } else {
+            let filters = [COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif") }];
+            let _ = d.SetFileTypes(&filters);
+        }
+        let _ = d.SetTitle(title);
+        d.Show(Some(owner)).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = util::pwstr_to_string(p);
+        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+        Some(s)
+    }
 }
 
 /// Stops waiting for a shortcut.

@@ -6,6 +6,7 @@ use std::io::{IsTerminal, Read};
 use super::json::J;
 use super::{Cx, Fail, Res, ask};
 use crate::sys::{limits, plans, when, zones};
+use crate::ui::config;
 
 fn usage(x: &str) -> Fail {
     Fail::Usage(format!("what is '{x}'?"))
@@ -129,16 +130,17 @@ fn status_line(j: &J, a: Option<&limits::Account>) -> String {
 pub fn limits(cx: &Cx, a: &[&str]) -> Res {
     match a.first().copied() {
         None => {
-            let v = limits::read();
-            let text = v.iter().map(|x| format!("{:<10} {}", x.name, x.windows.iter().map(|w| format!("{} {}", w.label, percent(w.used))).collect::<Vec<_>>().join("   "))).collect::<Vec<_>>().join("\n");
-            let j = v.iter().map(|x| J::obj([("name", J::s(x.name.clone())), ("windows", J::A(x.windows.iter().map(|w| J::obj([("label", J::s(w.label.clone())), ("used", J::N((w.used * 100.0).round() as f64)), ("resets", J::opt(w.resets, |r| J::N(r as f64)))])).collect()))])).collect();
-            cx.say(J::A(j), if v.is_empty() { "none found (the guide says how to connect an agent)".into() } else { text });
+            let cfg = config::get();
+            let v = limits::read(&cfg.limits_choice());
+            let text = v.iter().map(|x| format!("{:<10} {:<24} {}", x.name, x.who(cfg.limit_emails), x.windows.iter().map(|w| format!("{} {}", w.label, percent(w.used))).collect::<Vec<_>>().join("   "))).collect::<Vec<_>>().join("\n");
+            let j = v.iter().map(|x| J::obj([("name", J::s(x.name.clone())), ("account", J::s(x.who(cfg.limit_emails))), ("plan", J::s(x.plan.clone())), ("windows", J::A(x.windows.iter().map(|w| J::obj([("label", J::s(w.label.clone())), ("used", J::N((w.used * 100.0).round() as f64)), ("resets", J::opt(w.resets, |r| J::N(r as f64)))])).collect()))])).collect();
+            cx.say(J::A(j), if v.is_empty() { "none found (hull settings limits: add an account)".into() } else { text });
         }
         Some("claude") => {
             let j = input()?;
             let acc = limits::claude(&j, limits::unix_now());
             if let Some(x) = &acc {
-                let _ = limits::keep("claude.json", x);
+                let _ = limits::keep(&limits::signed(x.clone(), &limits::claude_folder()));
             }
             println!("{}", status_line(&j, acc.as_ref()));
         }

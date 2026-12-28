@@ -1,9 +1,13 @@
 //! How much of an AI plan is used, from what is on this PC already; nobody is asked for it and no key is read.
 //!
-//! - **Claude Code** hands its limits to its status line. `hull limits claude`, set as that command, writes them down.
-//! - **Codex** writes them into its sessions (`~/.codex/sessions`, a line for each count of tokens); the newest is read.
+//! - **Claude Code** hands its limits to its status line. `hull limits claude`, set as that command, writes them down, a file
+//!   for each account: whose they are is in `.claude.json`, beside its settings.
+//! - **Codex** writes them into its sessions (`~/.codex/sessions`, a line for each count of tokens); the newest is read. Its
+//!   account is only in the file with its keys, which stays closed.
 //! - **Anything else**: a file in `%LOCALAPPDATA%\Hull\limits` like
 //!   `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": 1798761600}]}`.
+//!
+//! Two accounts of one program each have a folder of their own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
 
 use std::path::{Path, PathBuf};
 
@@ -19,16 +23,77 @@ pub struct Window {
     pub resets: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Account {
+    /// Its file's name, or its folder: what taking it away goes by.
+    pub id: String,
+    /// The program or the company: "Claude", "Codex", or what its file calls it.
     pub name: String,
+    /// Who is signed in, and the plan ("Max 5x"); empty when it is not known.
+    pub email: String,
+    pub plan: String,
     pub windows: Vec<Window>,
+}
+
+/// Codex in its usual folder, as an account goes by.
+pub const CODEX: &str = "codex";
+
+/// What the user chose: more folders to read, and which accounts not to show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub folders: Vec<String>,
+    pub off: Vec<String>,
 }
 
 impl Account {
     /// The most used of its limits: the one that ends the work first.
     pub fn worst(&self) -> f32 {
         self.windows.iter().map(|w| w.used).fold(0.0, f32::max)
+    }
+
+    /// Whose it is in a word or two: the address (its beginning, unless `whole`), or the folder of one that says none.
+    pub fn who(&self, whole: bool) -> String {
+        if self.email.is_empty() {
+            return if self.id.contains(['\\', '/']) { crate::util::file_name(&self.id).trim_start_matches('.').to_string() } else { String::new() };
+        }
+        if whole { self.email.clone() } else { masked(&self.email) }
+    }
+
+    /// Its line's name, beside its logo: whose it is, with the program's name where the logo or the address do not say it.
+    pub fn title(&self, whole: bool) -> String {
+        let who = self.who(whole);
+        if who.is_empty() {
+            self.name.clone()
+        } else if !self.email.is_empty() && matches!(self.name.as_str(), "Claude" | "Codex") {
+            who
+        } else {
+            format!("{}, {who}", self.name)
+        }
+    }
+
+    /// "5 h 17%, 7 d 90%".
+    pub fn said(&self) -> String {
+        self.windows.iter().map(|w| format!("{} {:.0}%", w.label, w.used * 100.0).trim_start().to_string()).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// "ana.smith@mail.example" → "an•••@mail.example": enough to tell two apart, not enough to write to. Pure.
+pub fn masked(email: &str) -> String {
+    let (name, at) = email.split_once('@').unwrap_or((email, ""));
+    let keep = if name.chars().count() > 4 { 2 } else { 1 };
+    let start: String = name.chars().take(keep).collect();
+    if at.is_empty() { format!("{start}•••") } else { format!("{start}•••@{at}") }
+}
+
+/// "claude_max" and "default_claude_max_5x" → "Max 5x". Pure.
+fn plan_name(kind: &str, tier: &str) -> String {
+    let times = ["20x", "5x"].into_iter().find(|t| tier.ends_with(t));
+    let word = kind.trim_start_matches("claude_").replace('_', " ");
+    let mut c = word.chars();
+    let word = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    match times {
+        Some(t) if !word.is_empty() => format!("{word} {t}"),
+        _ => word,
     }
 }
 
@@ -59,7 +124,7 @@ pub fn claude(j: &J, now: i64) -> Option<Account> {
             Some(window(label.to_string(), w.get("used_percentage")?.num()?, w.get("resets_at").and_then(J::num).map(|n| n as i64), now))
         })
         .collect();
-    (!windows.is_empty()).then(|| Account { name: "Claude".into(), windows })
+    (!windows.is_empty()).then(|| Account { id: "claude.json".into(), name: "Claude".into(), windows, ..Default::default() })
 }
 
 /// The last limits in what Codex wrote; `written`: when that was. Pure.
@@ -79,11 +144,12 @@ fn codex(text: &str, written: i64, now: i64) -> Option<Account> {
             Some(window(length(n("window_minutes").unwrap_or(300.0)), n("used_percent")?, resets, now))
         })
         .collect();
-    (!windows.is_empty()).then(|| Account { name: "Codex".into(), windows })
+    let plan = j.get("plan_type").and_then(J::str).map(|p| plan_name(p, "")).unwrap_or_default();
+    (!windows.is_empty()).then(|| Account { id: CODEX.into(), name: "Codex".into(), plan, windows, ..Default::default() })
 }
 
-/// A file of the user's own, or the one written down for Claude. Pure.
-fn own(j: &J, now: i64) -> Option<Account> {
+/// A file of the user's own, or one written down for Claude. Pure.
+fn own(id: &str, j: &J, now: i64) -> Option<Account> {
     let windows: Vec<Window> = j
         .get("windows")?
         .list()
@@ -98,17 +164,40 @@ fn own(j: &J, now: i64) -> Option<Account> {
             Some(window(w.get("label").and_then(J::str).unwrap_or("").to_string(), percent, resets, now))
         })
         .collect();
-    (!windows.is_empty()).then(|| Account { name: j.get("name").and_then(J::str).unwrap_or("Limits").to_string(), windows })
+    let s = |k: &str| j.get(k).and_then(J::str).unwrap_or("").to_string();
+    let name = Some(s("name")).filter(|n| !n.is_empty()).unwrap_or("Limits".into());
+    (!windows.is_empty()).then(|| Account { id: id.into(), name, email: s("email"), plan: s("plan"), windows })
 }
 
 fn to_json(a: &Account) -> J {
     let w = a.windows.iter().map(|w| J::obj([("label", J::s(&w.label)), ("used", J::N((w.used as f64 * 1000.0).round() / 10.0)), ("resets_at", J::opt(w.resets, |r| J::N(r as f64)))])).collect();
-    J::obj([("name", J::s(&a.name)), ("windows", J::A(w))])
+    J::obj([("name", J::s(&a.name)), ("email", J::s(&a.email)), ("plan", J::s(&a.plan)), ("windows", J::A(w))])
+}
+
+/// The file of a Claude account: one for each address, which is not in its name. Pure.
+fn claude_file(email: &str) -> String {
+    if email.is_empty() {
+        return "claude.json".into();
+    }
+    // FNV-1a: the same in every version of Hull, which the standard library's is not.
+    let h = email.trim().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    format!("claude-{:08x}.json", h as u32)
+}
+
+/// Whose limits these are: whoever is signed in to Claude Code in the folder now.
+pub fn signed(mut a: Account, folder: &Path) -> Account {
+    (a.email, a.plan) = signed_in(folder);
+    a.id = claude_file(&a.email);
+    a
 }
 
 /// Writes an account down (`hull limits claude`), if it says something new.
-pub fn keep(file: &str, a: &Account) -> std::io::Result<()> {
-    let p = folder().join(file);
+pub fn keep(a: &Account) -> std::io::Result<()> {
+    // Before Hull told accounts apart there was one file.
+    if a.id != "claude.json" {
+        let _ = std::fs::remove_file(folder().join("claude.json"));
+    }
+    let p = folder().join(&a.id);
     let text = to_json(a).to_string();
     if std::fs::read_to_string(&p).is_ok_and(|t| t == text) {
         return Ok(());
@@ -133,10 +222,37 @@ pub enum Link {
     Other,
 }
 
-/// Claude Code's folder and its settings.
-pub fn claude_settings() -> PathBuf {
-    let home = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".claude")));
-    home.unwrap_or_default().join("settings.json")
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default()
+}
+
+/// The folder of Claude Code, and of Codex, where no other is chosen.
+pub fn claude_folder() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"))
+}
+
+fn codex_folder() -> PathBuf {
+    std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"))
+}
+
+pub fn claude_settings(folder: &Path) -> PathBuf {
+    folder.join("settings.json")
+}
+
+/// Who is signed in to Claude Code, and the plan. No key is in that file.
+fn signed_in(folder: &Path) -> (String, String) {
+    // Its usual folder has the file beside it, any other one inside.
+    let usual = std::env::var_os("CLAUDE_CONFIG_DIR").is_none() && folder == claude_folder();
+    let p = if usual { home().join(".claude.json") } else { folder.join(".claude.json") };
+    let j = std::fs::read_to_string(p).ok().and_then(|t| J::parse(t.trim_start_matches('\u{feff}')));
+    j.as_ref().and_then(|j| j.get("oauthAccount")).map(whose).unwrap_or_default()
+}
+
+/// Pure.
+fn whose(j: &J) -> (String, String) {
+    let s = |k: &str| j.get(k).and_then(J::str).unwrap_or("");
+    let tier = Some(s("userRateLimitTier")).filter(|t| !t.is_empty()).unwrap_or(s("organizationRateLimitTier"));
+    (s("emailAddress").to_string(), plan_name(s("organizationType"), tier))
 }
 
 /// What its settings (None: there is no file) say of the status line. Pure.
@@ -160,12 +276,100 @@ fn settings_text(p: &Path) -> Result<Option<String>, String> {
     }
 }
 
-pub fn link() -> Link {
-    let p = claude_settings();
-    if !p.parent().is_some_and(Path::is_dir) {
+fn link(folder: &Path) -> Link {
+    if !folder.is_dir() {
         return Link::Missing;
     }
-    settings_text(&p).map_or(Link::Other, |t| link_in(t.as_deref()))
+    settings_text(&claude_settings(folder)).map_or(Link::Other, |t| link_in(t.as_deref()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tool {
+    Claude,
+    Codex,
+}
+
+/// Claude Code or Codex in a folder of this PC.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub tool: Tool,
+    pub folder: PathBuf,
+    /// Its usual folder, not one more.
+    pub usual: bool,
+    /// Who is signed in (Claude Code only).
+    pub email: String,
+    /// Of Codex: `Ours` while it is read, `Can` while it is not.
+    pub link: Link,
+}
+
+impl Place {
+    /// As an account of Codex goes by.
+    pub fn id(&self) -> String {
+        if self.usual { CODEX.into() } else { self.folder.to_string_lossy().into_owned() }
+    }
+
+    pub fn name(&self) -> &'static str {
+        if self.tool == Tool::Claude { "Claude" } else { "Codex" }
+    }
+
+    /// Whose it is, or the folder that tells it from the usual one.
+    pub fn title(&self, whole: bool) -> String {
+        let id = if self.usual { String::new() } else { self.id() };
+        let a = Account { id, name: self.name().into(), email: self.email.clone(), ..Default::default() };
+        if self.email.is_empty() && self.tool == Tool::Claude { a.title(whole).replacen("Claude", "Claude Code", 1) } else { a.title(whole) }
+    }
+}
+
+/// Which program a folder is of, by the files it has. None: neither.
+pub fn tool_of(folder: &Path) -> Option<Tool> {
+    let has = |n: &str| folder.join(n).exists();
+    if has(".claude.json") || has("settings.json") || has("projects") {
+        Some(Tool::Claude)
+    } else if has("sessions") || has("auth.json") || has("config.toml") {
+        Some(Tool::Codex)
+    } else {
+        None
+    }
+}
+
+/// Every folder of Claude Code and Codex: the usual ones, those beside them (`.claude-work`), and the chosen ones.
+pub fn places(c: &Choice) -> Vec<Place> {
+    let (claude, codex) = (claude_folder(), codex_folder());
+    let mut beside: Vec<PathBuf> = std::fs::read_dir(home())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.starts_with(".claude") || n.starts_with(".codex")
+        })
+        .map(|e| e.path())
+        .collect();
+    beside.sort();
+    let mut all: Vec<(Tool, PathBuf, bool)> = Vec::new();
+    all.extend(claude.is_dir().then(|| (Tool::Claude, claude.clone(), true)));
+    all.extend(codex.is_dir().then(|| (Tool::Codex, codex.clone(), true)));
+    for p in beside.into_iter().chain(c.folders.iter().map(PathBuf::from)).filter(|p| p.is_dir()) {
+        if !all.iter().any(|a| a.1 == p) {
+            all.extend(tool_of(&p).map(|t| (t, p, false)));
+        }
+    }
+    all.into_iter()
+        .map(|(tool, folder, usual)| {
+            let mut p = Place { tool, email: String::new(), link: Link::Can, folder, usual };
+            if tool == Tool::Claude {
+                (p.email, p.link) = (signed_in(&p.folder).0, link(&p.folder));
+            } else if codex_shown(&p.id(), c) {
+                p.link = Link::Ours;
+            }
+            p
+        })
+        .collect()
+}
+
+/// Codex is read in its usual folder unless it was taken away, and in the chosen ones. Pure.
+fn codex_shown(id: &str, c: &Choice) -> bool {
+    if id == CODEX { !c.off.iter().any(|o| o == CODEX) } else { c.folders.iter().any(|f| f == id) }
 }
 
 /// Hull's status line as it stands in the settings of Claude Code.
@@ -202,18 +406,117 @@ fn with_line(text: Option<&str>, line: &str) -> Option<String> {
     (link_in(Some(&new)) == Link::Ours).then_some(new)
 }
 
-/// Makes Hull the status line of Claude Code. Its settings as they were stay beside them.
-pub fn connect() -> Result<(), String> {
-    let p = claude_settings();
+/// Where the value under a name of the outermost object is: from the name's quote to the value's end. Pure.
+fn span_of(t: &str, key: &str) -> Option<(usize, usize)> {
+    let b = t.as_bytes();
+    let string_end = |mut i: usize| {
+        i += 1;
+        while i < b.len() && b[i] != b'"' {
+            i += if b[i] == b'\\' { 2 } else { 1 };
+        }
+        i + 1
+    };
+    let (mut i, mut depth) = (0, 0);
+    let mut from = None;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let end = string_end(i);
+                let after = t.get(end..)?.trim_start();
+                if depth == 1 && from.is_none() && after.starts_with(':') && t.get(i + 1..end - 1) == Some(key) {
+                    from = Some(i);
+                }
+                i = end;
+                continue;
+            }
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 && let Some(f) = from {
+                    return Some((f, i));
+                }
+            }
+            b',' if depth == 1 && let Some(f) = from => return Some((f, i)),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The settings without Hull's status line; everything else stays as it is written. None: not without breaking them. Pure.
+fn without_line(t: &str) -> Option<String> {
+    if link_in(Some(t)) != Link::Ours {
+        return None;
+    }
+    let (from, to) = span_of(t, "statusLine")?;
+    let (before, after) = (&t[..from], &t[to..]);
+    // The comma after it goes with it, or the one before it when it was the last.
+    let new = match after.strip_prefix(',') {
+        Some(rest) => format!("{}{}", before.trim_end(), rest),
+        None => format!("{}{}", before.trim_end().trim_end_matches(','), after),
+    };
+    let rest = |t: &str| match J::parse(t.trim_start_matches('\u{feff}')) {
+        Some(J::O(mut v)) => {
+            v.retain(|x| x.0 != "statusLine");
+            Some(v)
+        }
+        _ => None,
+    };
+    (link_in(Some(&new)) == Link::Can && rest(&new) == rest(t)).then_some(new)
+}
+
+fn write_settings(p: &Path, text: &str) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("Claude's settings could not be written ({e})");
+    let tmp = p.with_file_name("settings.json.hull-new");
+    std::fs::write(&tmp, text).map_err(failed)?;
+    std::fs::rename(&tmp, p).map_err(failed)
+}
+
+/// Makes Hull the status line of the Claude Code in a folder. Its settings as they were stay beside them.
+pub fn connect(folder: &Path) -> Result<(), String> {
+    let p = claude_settings(folder);
     let old = settings_text(&p)?;
     let new = with_line(old.as_deref(), &status_line()).ok_or("Claude's settings could not be changed")?;
-    let failed = |e: std::io::Error| format!("Claude's settings could not be written ({e})");
     if old.is_some() {
-        std::fs::copy(&p, p.with_file_name("settings.json.before-hull")).map_err(failed)?;
+        std::fs::copy(&p, p.with_file_name("settings.json.before-hull")).map_err(|e| format!("Claude's settings could not be written ({e})"))?;
     }
-    let tmp = p.with_file_name("settings.json.hull-new");
-    std::fs::write(&tmp, new).map_err(failed)?;
-    std::fs::rename(&tmp, &p).map_err(failed)
+    write_settings(&p, &new)
+}
+
+/// Takes Hull's status line out again. One that is not there, or another one, is left as it is.
+pub fn disconnect(folder: &Path) -> Result<(), String> {
+    let p = claude_settings(folder);
+    match settings_text(&p)? {
+        Some(t) if link_in(Some(&t)) == Link::Ours => write_settings(&p, &without_line(&t).ok_or("Claude's settings could not be changed")?),
+        _ => Ok(()),
+    }
+}
+
+/// Takes a Claude account away: what was written down for it, and Hull's status line where it is the one signed in, or
+/// it would be back with the next answer.
+pub fn forget_claude(a: &Account, c: &Choice) -> Result<(), String> {
+    for p in places(c).iter().filter(|p| p.tool == Tool::Claude && p.email.eq_ignore_ascii_case(&a.email)) {
+        disconnect(&p.folder)?;
+    }
+    match std::fs::remove_file(folder().join(&a.id)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("It could not be deleted ({e})")),
+        _ => Ok(()),
+    }
+}
+
+/// Whether Hull wrote it down for Claude Code, and did not find it in a file of another program. Pure.
+pub fn is_claude(id: &str) -> bool {
+    id == "claude.json" || id.strip_prefix("claude-").and_then(|r| r.strip_suffix(".json")).is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A file to fill in for any other program: it shows at once. Its path.
+pub fn make_own() -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder())?;
+    let p = (1..100).map(|i| folder().join(if i == 1 { "my-limit.json".into() } else { format!("my-limit-{i}.json") })).find(|p| !p.exists()).unwrap_or_else(|| folder().join("my-limit.json"));
+    let text = "{\n  \"name\": \"My limit\",\n  \"email\": \"\",\n  \"plan\": \"\",\n  \"windows\": [\n    { \"label\": \"Month\", \"used\": 40, \"of\": 200, \"resets_at\": \"2027-02-01\" }\n  ]\n}\n";
+    std::fs::File::create_new(&p).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))?;
+    Ok(p)
 }
 
 /// The end of a file: sessions grow to many megabytes.
@@ -228,10 +531,8 @@ fn tail(p: &Path, most: u64) -> Option<String> {
 }
 
 /// The newest sessions of Codex: its folders are named by year, month and day.
-fn sessions() -> Vec<(PathBuf, i64)> {
-    let home = std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join(".codex")));
-    let Some(root) = home.map(|h| h.join("sessions")) else { return Vec::new() };
-    let mut dirs = vec![root];
+fn sessions(folder: &Path) -> Vec<(PathBuf, i64)> {
+    let mut dirs = vec![folder.join("sessions")];
     // The last two of each, so the first of a month still finds the day before.
     for _ in 0..3 {
         let mut next: Vec<PathBuf> = dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -253,15 +554,37 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-pub fn read() -> Vec<Account> {
+/// Every account there is something about: by company, those of one beside each other.
+pub fn read(c: &Choice) -> Vec<Account> {
     let now = unix_now();
     let mut out: Vec<Account> = Vec::new();
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
     files.sort();
-    for p in files.into_iter().take(12) {
-        out.extend(std::fs::read_to_string(p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&j, now)));
+    for p in files.into_iter().take(24) {
+        let id = crate::util::file_name(&p.to_string_lossy()).to_string();
+        if c.off.contains(&id) {
+            continue;
+        }
+        let a = std::fs::read_to_string(&p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&id, &j, now));
+        // Written before Hull told accounts apart: it is of whoever is signed in.
+        out.extend(a.map(|a| if id == "claude.json" { signed(a, &claude_folder()) } else { a }).inspect(|a| {
+            if a.id != id {
+                let _ = keep(a);
+            }
+        }));
     }
-    out.extend(sessions().into_iter().find_map(|(p, at)| codex(&tail(&p, 512 << 10)?, at, now)));
+    let chosen = c.folders.iter().map(PathBuf::from).filter(|p| tool_of(p) == Some(Tool::Codex)).map(|p| (p.to_string_lossy().into_owned(), p));
+    for (id, folder) in [(CODEX.to_string(), codex_folder())].into_iter().chain(chosen).filter(|x| codex_shown(&x.0, c)) {
+        let a = sessions(&folder).into_iter().find_map(|(p, at)| codex(&tail(&p, 512 << 10)?, at, now));
+        out.extend(a.map(|a| Account { id, ..a }));
+    }
+    let rank = |a: &Account| match a.name.as_str() {
+        "Claude" => 0,
+        "Codex" => 1,
+        _ => 2,
+    };
+    out.sort_by(|a, b| (rank(a), &a.name, &a.email, &a.id).cmp(&(rank(b), &b.name, &b.email, &b.id)));
+    out.dedup_by(|a, b| a.id == b.id);
     out
 }
 
@@ -329,11 +652,70 @@ mod tests {
     }
 
     #[test]
+    fn claude_code_is_let_go_without_touching_the_rest() {
+        let line = status_line();
+        // As Hull put it in, and as Claude Code writes its settings again: in the middle, at the end, alone.
+        for old in ["{}", "{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n", "\u{feff}{\"a\":1}"] {
+            let back = without_line(&with_line(Some(old), &line).unwrap()).unwrap();
+            assert_eq!(J::parse(back.trim_start_matches('\u{feff}')), J::parse(old.trim_start_matches('\u{feff}')), "{back}");
+        }
+        let odd = format!("{{\"a\": \"x, \\\"statusLine\\\": {{\", \"b\": {{\"statusLine\": 1}}, {line}}}");
+        assert_eq!(without_line(&odd).unwrap(), "{\"a\": \"x, \\\"statusLine\\\": {\", \"b\": {\"statusLine\": 1}}");
+        let middle = format!("{{\n  \"a\": [1, 2],\n  {line},\n  \"b\": 3\n}}");
+        assert_eq!(without_line(&middle).unwrap(), "{\n  \"a\": [1, 2],\n  \"b\": 3\n}");
+        for not in ["{}", "{\"statusLine\":{\"command\":\"mine\"}}", "{\"a\":"] {
+            assert_eq!(without_line(not), None);
+        }
+    }
+
+    #[test]
+    fn a_folder_is_connected_and_let_go() {
+        let d = std::env::temp_dir().join(format!("hull-test-claude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!((link(&d), tool_of(&d)), (Link::Missing, None));
+        std::fs::create_dir_all(&d).unwrap();
+        let old = "{\n  \"model\": \"opus\"\n}\n";
+        std::fs::write(claude_settings(&d), old).unwrap();
+        std::fs::write(d.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"ana@b.example","organizationType":"claude_max"}}"#).unwrap();
+        assert_eq!((link(&d), tool_of(&d)), (Link::Can, Some(Tool::Claude)));
+        assert_eq!(signed_in(&d), ("ana@b.example".into(), "Max".into()));
+        connect(&d).unwrap();
+        assert_eq!(link(&d), Link::Ours);
+        assert_eq!(std::fs::read_to_string(d.join("settings.json.before-hull")).unwrap(), old);
+        assert!(connect(&d).is_err(), "once is enough");
+        disconnect(&d).unwrap();
+        assert_eq!((link(&d), J::parse(&std::fs::read_to_string(claude_settings(&d)).unwrap())), (Link::Can, J::parse(old)));
+        assert_eq!(disconnect(&d), Ok(()), "nothing to take out");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn accounts_are_told_apart() {
+        assert_eq!(masked("ana.smith@mail.example"), "an•••@mail.example");
+        assert_eq!((masked("ana@b.example").as_str(), masked("ana").as_str()), ("a•••@b.example", "a•••"));
+        let j = J::parse(r#"{"emailAddress":"ana@b.example","organizationType":"claude_max","organizationRateLimitTier":"default_claude_max_5x","userRateLimitTier":null}"#).unwrap();
+        assert_eq!(whose(&j), ("ana@b.example".into(), "Max 5x".into()));
+        assert_eq!((plan_name("claude_pro", "default_claude_ai"), plan_name("", "")), ("Pro".into(), String::new()));
+        // One file for an address, however it is written, and it does not say whose.
+        let f = claude_file("Ana@b.example");
+        assert_eq!(f, claude_file("ana@b.example"));
+        assert!(f != claude_file("bea@b.example") && !f.contains("ana") && is_claude(&f) && is_claude("claude.json") && !is_claude("claude-budget.json"), "{f}");
+        let a = |id: &str, email: &str| Account { id: id.into(), email: email.into(), ..Default::default() };
+        assert_eq!(a("x", "ana.smith@b.example").who(true), "ana.smith@b.example");
+        let named = |name: &str, x: Account| Account { name: name.into(), ..x }.title(false);
+        assert_eq!((named("Claude", a("x", "ana@b.example")), named("Codex", a(CODEX, ""))), ("a•••@b.example".into(), "Codex".into()));
+        assert_eq!((named("Budget", a("x", "ana@b.example")), named("Codex", a(r"D:\.codex-2", ""))), ("Budget, a•••@b.example".into(), "Codex, codex-2".into()));
+        assert_eq!((a(CODEX, "").who(false), a(r"C:\Users\x\.codex-work", "").who(false)), (String::new(), "codex-work".into()));
+        let c = Choice { folders: vec!["D:\\c".into()], off: vec![CODEX.into()] };
+        assert_eq!((codex_shown(CODEX, &c), codex_shown("D:\\c", &c), codex_shown("D:\\d", &c), codex_shown(CODEX, &Choice::default())), (false, true, false, true));
+    }
+
+    #[test]
     fn claude_and_codex_are_read() {
         let j = J::parse(r#"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":2000},"seven_day":{"used_percentage":80,"resets_at":500},"spend_limit":null}}"#).unwrap();
         let a = claude(&j, 1000).unwrap();
         assert_eq!(a.windows, [Window { label: "5 h".into(), used: 0.235, resets: Some(2000) }, Window { label: "7 d".into(), used: 0.0, resets: None }], "the second started over");
-        assert_eq!(own(&to_json(&a), 1000).unwrap(), a, "written down and read again");
+        assert_eq!(own("claude.json", &to_json(&a), 1000).unwrap(), a, "written down and read again");
         assert_eq!(claude(&J::parse(r#"{"model":{}}"#).unwrap(), 0), None);
         let lines = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":12.0,\"window_minutes\":299,\"resets_at\":5000},\"secondary\":{\"used_percent\":40.0,\"window_minutes\":10080,\"resets_in_seconds\":60}}}}\n{\"payload\":{\"rate_limits\":null}}\n{\"cut off \"rate_limits\"";
         let c = codex(lines, 1000, 1000).unwrap();
@@ -344,7 +726,8 @@ mod tests {
     #[test]
     fn files_of_ones_own() {
         let j = J::parse(r#"{"name":"Budget","windows":[{"label":"Tokens","used":50,"of":200,"resets_at":"2027-02-01"},{"used":130},{"label":"x"}]}"#).unwrap();
-        let a = own(&j, 0).unwrap();
+        let a = own("budget.json", &j, 0).unwrap();
+        assert!(!is_claude(&a.id) && a.who(false).is_empty());
         assert_eq!(a.windows.iter().map(|w| w.used).collect::<Vec<_>>(), [0.25, 1.0]);
         assert_eq!(a.windows[0].resets, Some(super::super::when::day_of(2027, 2, 1) * 86_400));
     }

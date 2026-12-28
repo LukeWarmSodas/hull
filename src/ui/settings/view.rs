@@ -4,7 +4,9 @@
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
 
 use super::board::{self, Board, Drop, On};
-use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LOOK, Row, Set, TRAY_OPTS, What};
+use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LIMITS, P_LOOK, Row, Set, TRAY_OPTS, What};
+use crate::sys::limits::{Link, Place, Tool};
+use crate::util;
 use super::picture::{self, Part, Picture, Strip};
 use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, what_of};
 use crate::ui::anim::{self, Curve, Tween};
@@ -28,6 +30,9 @@ pub fn render(a: &mut App) {
     a.settings.s.copies = crate::ui::clipboard::counts(a);
     // The control centre as it is now, for the page that has it.
     let mut centre = (a.settings.s.pres.open && (a.settings.s.page == P_CONTROL || !a.settings.s.query.trim().is_empty())).then(|| quick::picture_view(a));
+    if a.settings.s.page == P_LIMITS || !a.settings.s.query.trim().is_empty() {
+        (a.settings.s.accounts, a.settings.s.places) = (a.extras.limits.clone(), a.extras.places.clone());
+    }
     let Settings { hwnd, surf, s } = &mut a.settings;
     let hwnd = *hwnd;
     if s.pres.gone() {
@@ -412,7 +417,7 @@ impl Page<'_> {
             return y + 50.0;
         }
         for row in list {
-            let is_row = matches!(row, Row::Set(_) | Row::Key(_));
+            let is_row = matches!(row, Row::Set(_) | Row::Key(_) | Row::Account(_) | Row::Found(_) | Row::Gone(_));
             if is_row && after_row {
                 c.rect(self.cx, y, self.cw, 1.0, theme::border().alpha(0.7));
             }
@@ -455,9 +460,57 @@ impl Page<'_> {
                 Row::Controls => self.controls(c, y),
                 Row::Set(s) => self.set(c, s, y),
                 Row::Key(i) => self.key(c, *i, y),
+                Row::Account(i) => match self.s.accounts.get(*i) {
+                    Some(a) => {
+                        let sub = if a.plan.is_empty() { a.said() } else { format!("{}: {}", a.plan, a.said()) };
+                        self.account(c, y, &a.name, &a.title(self.cfg.limit_emails), &sub, &[("Remove", Ctl::Forget(*i))])
+                    }
+                    None => y,
+                },
+                Row::Found(i) => match self.s.places.get(*i) {
+                    Some(p) => self.found(c, y, p, *i),
+                    None => y,
+                },
+                Row::Gone(i) => self.account(c, y, "", util::file_name(&self.cfg.limits_off[*i]).trim_end_matches(".json"), "Taken away", &[("Show again", Ctl::Back(*i))]),
             };
         }
         y
+    }
+
+    /// An account or a program that could have one: its logo, whose it is, a line about it, and its buttons.
+    fn account(&mut self, c: &mut Canvas, y: f32, company: &str, title: &str, sub: &str, buttons: &[(&str, Ctl)]) -> f32 {
+        const H: f32 = 52.0;
+        let cy = y + H / 2.0;
+        let tile = R::new(self.cx, cy - 16.0, 32.0, 32.0);
+        if matches!(company, "Claude" | "Codex") {
+            c.rrect(tile.x, tile.y, tile.w, tile.h, 9.0, theme::fill().alpha(1.4));
+            c.company(company, tile.cx(), tile.cy(), 17.0);
+        } else {
+            c.letter_tile(if company.is_empty() { title } else { company }, tile, 9.0);
+        }
+        let mut x = self.cx + self.cw;
+        for (i, (label, ctl)) in buttons.iter().enumerate().rev() {
+            let w = button_width(label);
+            x -= w;
+            self.button(c, R::new(x, cy - 16.0, w, 32.0), label, *ctl, false);
+            x -= if i > 0 { 6.0 } else { 12.0 };
+        }
+        let w = x - tile.right() - 12.0;
+        c.text(title, tile.right() + 12.0, cy - 19.0, w, 20.0, &Text::new(13.5, theme::text()).w(500));
+        c.text(sub, tile.right() + 12.0, cy + 1.0, w, 18.0, &Text::new(12.0, theme::muted()).num());
+        y + H
+    }
+
+    fn found(&mut self, c: &mut Canvas, y: f32, p: &Place, i: usize) -> f32 {
+        let title = p.title(self.cfg.limit_emails);
+        let (sub, buttons): (&str, &[(&str, Ctl)]) = match (p.tool, p.link) {
+            (Tool::Claude, Link::Can) => ("Claude Code can tell Hull its limits, with a paid plan", &[("Connect", Ctl::Found(i, true))]),
+            (Tool::Claude, Link::Ours) => ("Connected. Ask it something in a terminal to see its limits", &[("Disconnect", Ctl::Found(i, true))]),
+            (Tool::Claude, _) => ("Claude Code has another status line; put Hull's in its place", &[("Copy", Ctl::Found(i, true)), ("Open file", Ctl::Found(i, false))]),
+            (Tool::Codex, Link::Ours) => ("Nothing yet. Its limits show once you have used it", &[("Remove", Ctl::Found(i, true))]),
+            (Tool::Codex, _) => ("Its limits are on this PC already", &[("Add", Ctl::Found(i, true))]),
+        };
+        self.account(c, y, p.name(), &title, sub, buttons)
     }
 
     fn warn(&mut self, c: &mut Canvas, t: &str, label: &str, key: &'static str, y: f32) -> f32 {

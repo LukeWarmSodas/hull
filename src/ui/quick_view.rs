@@ -84,7 +84,6 @@ pub struct View {
     pub side_scroll: f32,
     pub hiding: bool,
     /// How Claude Code is set up to say its limits.
-    pub claude: sys::limits::Link,
     /// The screens that can be dimmed.
     pub lights: Vec<sys::monitors::Screen>,
     /// What the items that tell something say, and what their pages are made of (see `extras`).
@@ -97,6 +96,9 @@ pub struct View {
     pub todos: Vec<sys::plans::Todo>,
     pub events: Vec<sys::ics::Event>,
     pub limits: Vec<sys::limits::Account>,
+    /// Whole addresses show; and Claude Code is connected, whether it has said anything yet or not.
+    pub limit_emails: bool,
+    pub limit_waits: bool,
 }
 
 impl View {
@@ -476,18 +478,29 @@ fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     c.text(&when, r.right() - w - 12.0, r.y, w + 2.0, r.h, &t);
 }
 
-/// One limit of a plan: its name, how much is used, and when it starts over. The line begins `from` along.
-fn limit_row(c: &mut draw::Canvas, name: &str, w: &sys::limits::Window, r: R, x: f32, from: f32) {
+/// One limit of a plan: its name, how much is used, and when it starts over. As wide as there is room.
+fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R) {
     let warn = w.used > 0.9;
-    c.text(name, r.x + x, r.y, from - x - 10.0, r.h, &Text::new(12.0, theme::text_2()));
+    let col = if warn { theme::low() } else { theme::text() };
+    let t = Text::new(11.5, theme::muted());
+    let from = (draw::measure(&w.label, &t) + 8.0).clamp(26.0, r.w * 0.4);
+    c.text(&w.label, r.x, r.y, from - 4.0, r.h, &t);
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
-    let m = R::new(r.x + from, r.cy() - 3.0, r.w - from - 96.0, 6.0);
+    let m = R::new(r.x + from, r.cy() - 2.5, r.w - from - 66.0, 5.0);
     meter(c, m, w.used, if warn { theme::low() } else { theme::accent() });
-    c.text(&extras::percent(w.used), m.right() + 6.0, r.y, 38.0, r.h, &Text::new(11.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
-    c.text(&resets, r.right() - 50.0, r.y, 40.0, r.h, &Text::new(11.0, theme::faint()).num().right());
+    c.text(&extras::percent(w.used), m.right(), r.y, 34.0, r.h, &Text::new(11.5, col).w(600).num().right());
+    c.text(&resets, r.right() - 34.0, r.y, 34.0, r.h, &Text::new(10.5, theme::faint()).num().right());
 }
 
-/// The buttons of a timer: how long, or what to do with the one there is.
+/// Two limits beside each other; one that is alone has the line.
+fn limit_pair(c: &mut draw::Canvas, pair: &[sys::limits::Window], r: R) {
+    const BETWEEN: f32 = 22.0;
+    let w = if pair.len() > 1 { (r.w - BETWEEN) / 2.0 } else { r.w };
+    for (i, l) in pair.iter().enumerate() {
+        limit_cell(c, l, R::new(r.x + i as f32 * (w + BETWEEN), r.y, w, r.h));
+    }
+}
+
 fn timer_buttons(c: &mut draw::Canvas, v: &View, r: R, hits: &mut Vec<(R, Act)>) {
     let paused = v.tell("timer").is_some_and(|t| t.sub.ends_with("paused"));
     let all: Vec<(Act, String, bool)> = if v.timer {
@@ -542,12 +555,13 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
             }
         }
         _ => {
-            let all: Vec<(String, &sys::limits::Window)> = v.limits.iter().flat_map(|a| a.windows.iter().map(move |w| (format!("{} {}", a.name, w.label), w))).collect();
-            if all.is_empty() {
+            if v.limits.is_empty() {
                 note(c, "Not set up yet. Click to see how.");
             }
-            for (k, (name, w)) in all.iter().take(4).enumerate() {
-                limit_row(c, name, w, R::new(r.x, top + k as f32 * 30.0, r.w, 30.0), 8.0, 106.0);
+            for (k, a) in v.limits.iter().take(4).enumerate() {
+                let r = R::new(r.x + 10.0, top + k as f32 * 30.0, r.w - 20.0, 30.0);
+                c.company(&a.name, r.x + 8.0, r.cy(), 14.0);
+                limit_pair(c, &a.windows[..a.windows.len().min(2)], R::new(r.x + 24.0, r.y, r.w - 24.0, r.h));
             }
         }
     }
@@ -987,12 +1001,12 @@ enum Row {
     Clock,
     Buttons,
     Todo(usize),
-    Name(String),
-    /// A limit: which plan, which of its limits.
+    /// An account with an AI plan; then its limits, two from the second number on.
+    Plan(usize),
     Limit(usize, usize),
 }
 
-/// Between two plans in the list of limits.
+/// Between two accounts in the list of limits.
 const PLAN_GAP: f32 = 8.0;
 
 fn row_h(v: &View, r: &Row) -> f32 {
@@ -1014,9 +1028,9 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Sky => 74.0,
         Row::Clock => 92.0,
         Row::Buttons => 42.0,
-        Row::Name(_) => 24.0,
-        // A little air between two plans.
-        Row::Limit(a, w) => 26.0 + if *a > 0 && *w == 0 { PLAN_GAP } else { 0.0 },
+        // A little air between two accounts.
+        Row::Plan(a) => 24.0 + if *a > 0 { PLAN_GAP } else { 0.0 },
+        Row::Limit(..) => 22.0,
         _ => 38.0,
     }
 }
@@ -1136,36 +1150,18 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
         }
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
-                out.extend((0..x.windows.len()).map(|w| Row::Limit(a, w)));
+                out.push(Row::Plan(a));
+                out.extend((0..x.windows.len()).step_by(2).map(|w| Row::Limit(a, w)));
             }
-            use sys::limits::Link;
-            let bare = v.limits.is_empty();
-            if bare {
-                out.push(Row::Note("How much of your Claude or Codex plan is used, and when it starts over. Hull reads what they leave on this PC: no sign-in and no key.".into()));
-                out.push(Row::Name("Codex".into()));
-                out.push(Row::Note("Nothing to set up. It shows here once you have used Codex on this PC.".into()));
-            }
-            if v.limits.iter().any(|a| a.name == "Claude") {
-                return out;
-            }
-            if bare {
-                out.push(Row::Name("Claude Code".into()));
-            }
-            match v.claude {
-                Link::Ours => out.push(Row::Note("Claude Code is connected. Ask it something in a terminal, and its limits show here within a minute. It gives them with a Pro, Max or Ultra plan.".into())),
-                Link::Other => {
-                    out.push(Row::Note("Claude Code has a status line of its own already, and Hull leaves it alone. To use Hull's in its place, copy it and put it into the settings file.".into()));
-                    out.push(Row::Button(Act::LimitsCopy, "Copy Hull's status line", icon::CLIPBOARD));
-                    out.push(Row::Button(Act::LimitsFile, "Open Claude's settings file", icon::PENCIL));
-                }
-                Link::Can => {
-                    if bare {
-                        out.push(Row::Note("Connect it once, then ask it something in a terminal. This sets Hull as its status line, in .claude\\settings.json. It works with a Pro, Max or Ultra plan.".into()));
+            if v.limits.is_empty() {
+                out.push(Row::Note(
+                    if v.limit_waits {
+                        "Claude Code is connected. Ask it something in a terminal, and its limits show here within a minute."
+                    } else {
+                        "How much of your Claude or Codex plan is used, and when it starts over. Hull reads what they leave on this PC: no sign-in and no key."
                     }
-                    out.push(Row::Button(Act::LimitsConnect, "Connect Claude Code", icon::LINK));
-                }
-                Link::Missing if bare => out.push(Row::Note("Not found on this PC. Install Claude Code and use it once, then come back here to connect it.".into())),
-                Link::Missing => {}
+                    .into(),
+                ));
             }
         }
     }
@@ -1253,6 +1249,17 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
             hits.push((b, Act::Rescan));
         }
     }
+    if d == Detail::Limits && v.limits.iter().any(|a| !a.email.is_empty()) {
+        // Whole addresses, or only how they begin.
+        let b = R::new(rx - 30.0, y0 + 1.0, 30.0, 30.0);
+        let act = Act::LimitsEmails;
+        if v.hot(act) {
+            c.rrect(b.x, b.y, b.w, b.h, 10.0, theme::fill_hover());
+        }
+        let ic = if v.limit_emails { icon::EYE } else { icon::EYE_OFF };
+        c.with_transform(press_scale(v, act), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(ic, b.cx(), b.cy(), 15.0, if v.limit_emails { theme::text_2() } else { theme::muted() }, 1.7));
+        hits.push((b, act));
+    }
     // The list, scrolled and clipped.
     let (_, list_h, shown) = detail_height(v, d);
     let clip = R::new(x0 - 6.0, M + PAD + HEAD_H - 4.0, INNER + 12.0, shown);
@@ -1278,7 +1285,8 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     if v.hot(act) {
         c.rrect(f.x, f.y, f.w, f.h, 9.0, theme::fill_hover());
     }
-    c.text(d.more(), f.x + 10.0, f.y, f.w - 40.0, f.h, &Text::new(12.5, theme::text_2()).w(500));
+    let more = if d == Detail::Limits && v.limits.is_empty() && !v.limit_waits { "Add an account" } else { d.more() };
+    c.text(more, f.x + 10.0, f.y, f.w - 40.0, f.h, &Text::new(12.5, theme::text_2()).w(500));
     c.icon(icon::CHEVRON, f.right() - 14.0, f.cy(), 12.0, theme::faint(), 1.8);
     hits.push((f, act));
 }
@@ -1476,20 +1484,19 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Buttons => timer_buttons(c, v, R::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
-        Row::Name(n) => c.text(n, r.x + 8.0, r.y + 4.0, r.w - 24.0, r.h - 4.0, &Text::new(12.5, theme::text()).w(600)),
+        Row::Plan(a) => {
+            let Some(p) = v.limits.get(*a) else { return };
+            let r = if *a > 0 { R::new(r.x, r.y + PLAN_GAP, r.w, r.h - PLAN_GAP) } else { r };
+            c.company(&p.name, r.x + 15.0, r.cy(), 14.0);
+            let t = Text::new(11.0, theme::faint()).w(500);
+            let w = draw::measure(&p.plan, &t);
+            c.text(&p.title(v.limit_emails), r.x + 29.0, r.y, r.w - 29.0 - w - 18.0, r.h, &Text::new(12.5, theme::text()).w(500));
+            c.text(&p.plan, r.right() - w - 9.0, r.y, w + 2.0, r.h, &t);
+        }
         Row::Limit(a, w) => {
-            let Some((plan, l)) = v.limits.get(*a).and_then(|p| Some((p, p.windows.get(*w)?))) else { return };
-            let first = *w == 0;
-            let r = if first && *a > 0 { R::new(r.x, r.y + PLAN_GAP, r.w, r.h - PLAN_GAP) } else { r };
-            // The plan's name once, before its first limit; the lines of all plans begin at the same place.
-            let t = Text::new(12.5, theme::text()).w(600);
-            let names = v.limits.iter().map(|p| draw::measure(&p.name, &t)).fold(0.0, f32::max).min(90.0) + 2.0;
-            let labels = v.limits.iter().flat_map(|p| &p.windows).map(|l| draw::measure(&l.label, &Text::new(12.0, theme::text_2()))).fold(0.0, f32::max).min(60.0) + 2.0;
-            if first {
-                c.text(&plan.name, r.x + 8.0, r.y, names, r.h, &t);
-            }
-            let x = 8.0 + names + 12.0;
-            limit_row(c, &l.label, l, r, x, x + labels + 10.0);
+            let Some(p) = v.limits.get(*a) else { return };
+            let pair = &p.windows[(*w).min(p.windows.len())..(*w + 2).min(p.windows.len())];
+            limit_pair(c, pair, R::new(r.x + 8.0, r.y, r.w - 16.0, r.h));
         }
         Row::Lay(i) => {
             let Some(l) = v.layouts.get(*i) else { return };

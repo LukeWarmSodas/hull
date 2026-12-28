@@ -109,6 +109,11 @@ fahrenheit = false
 calendars = []           # .ics files or https addresses, only read
 remind = 10              # minutes before an appointment; 0: never
 
+[limits]
+emails = false           # true: whole addresses of AI accounts, not only how they begin
+folders = []             # more accounts: other folders of Codex or Claude Code
+off = []                 # accounts taken away
+
 [popups]
 dnd = false              # do not disturb: notifications go quietly to the panel
 
@@ -149,7 +154,7 @@ banners = true
 osd = true
 ```
 
-The Settings window has ten pages:
+The Settings window has eleven pages:
 
 | Page | What is on it |
 |---|---|
@@ -159,6 +164,7 @@ The Settings window has ten pages:
 | Control centre | Which controls it has, and where its button is |
 | Notifications | Do not disturb, where notifications and volume appear |
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
+| AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
 | System | What Hull replaces, starting at sign-in, the `hull` command, restart and quit |
@@ -264,11 +270,18 @@ each can be switched off (Settings > Island).
 
 What is on this PC already is read; Hull asks nobody and reads no key.
 
-- **Codex** writes its limits into its sessions, and Hull finds them there.
-- **Claude Code** gives them to its status line, with a Pro, Max or Ultra plan. Click the AI limits item, then **Connect
-  Claude Code**: Hull adds its line to `~/.claude/settings.json`, changes nothing else there, and keeps the file as it was
-  beside it (`settings.json.before-hull`). Then ask Claude Code something in a terminal; the limits come with its first
-  answer. A status line of your own is left alone: the page then lets you copy Hull's and put it in yourself.
+Accounts are added and removed in Settings, under **AI limits**. Each shows its company's logo, how its email address begins
+(the eye in the panel shows all of it) and its plan.
+
+- **Codex** writes its limits into its sessions, and Hull finds them there. Its address is only in the file with its keys,
+  which Hull does not open, so it goes by its name.
+- **Claude Code** gives them to its status line, with a Pro, Max or Ultra plan. **Connect** adds Hull's line to
+  `~/.claude/settings.json`, changes nothing else there, and keeps the file as it was beside it
+  (`settings.json.before-hull`). Then ask Claude Code something in a terminal; the limits come with its first answer. A
+  status line of your own is left alone: copy Hull's there and put it in yourself. **Remove** takes Hull's line out again.
+- **More than one account**: after you sign in to another one with `/login`, Hull keeps the limits of both, each as they
+  were last told. Accounts with a folder each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are found beside the first, as
+  `~/.claude-work` is, or chosen with **Choose folder**.
 
   By hand, and with the island told when an agent is done:
 
@@ -285,7 +298,7 @@ What is on this PC already is read; Hull asks nobody and reads no key.
   The two hooks have the island say when it is done or waits for you. For Codex, in `~/.codex/config.toml`:
   `notify = ["hull", "agent"]`.
 - **Anything else** can write a file into `%LOCALAPPDATA%\Hull\limits`, such as
-  `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200}]}`.
+  `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200}]}`. **Make a file** puts an example there.
 
 ## Names and keys
 

@@ -104,10 +104,8 @@ pub enum Act {
     TodoAdd,
     /// The place whose weather is shown.
     Place,
-    /// Claude Code says its limits to Hull from now on; the setting for it, copied; the file it goes into.
-    LimitsConnect,
-    LimitsCopy,
-    LimitsFile,
+    /// Whole addresses, or only how they begin.
+    LimitsEmails,
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -180,7 +178,7 @@ impl Detail {
             Detail::Weather => "Weather data by Open-Meteo.com",
             Detail::Timer => "Clock app",
             Detail::Todo => "Calendar",
-            Detail::Limits => "How to add more",
+            Detail::Limits => "Add or remove accounts",
         }
     }
     fn id(self) -> &'static str {
@@ -274,7 +272,6 @@ pub struct Quick {
     off: (f32, f32),
     /// The item of the bar or the dock whose page is open by itself, with no control centre to go back to.
     pub alone: Option<&'static str>,
-    claude: sys::limits::Link,
     page: usize,
     page_x: Tween,
     swipe: Swipe,
@@ -349,7 +346,6 @@ impl Quick {
             side: None,
             off: (0.0, 0.0),
             alone: None,
-            claude: Default::default(),
             page: 0,
             page_x: Tween::new(0.0),
             swipe: Swipe::default(),
@@ -913,21 +909,8 @@ fn ask_for(d: Option<Detail>) {
     if d == Some(Detail::Wifi) {
         refresh_nets(true);
     } else if d == Some(Detail::Limits) {
-        refresh_link();
+        super::extras::ask_limits();
     }
-}
-
-/// How Claude Code is set up, for the page of the limits.
-fn refresh_link() {
-    spawn("hull-limits-link", || {
-        let l = sys::limits::link();
-        ui_call(move || {
-            with_app(|a| {
-                a.quick.claude = l;
-                gdi::invalidate(a.quick.hwnd);
-            });
-        });
-    });
 }
 
 pub fn close(animate: bool) {
@@ -1283,7 +1266,7 @@ pub fn act(which: Act) {
                 Detail::Weather => super::opening::uri("https://open-meteo.com/"),
                 Detail::Timer => super::opening::uri("ms-clock:"),
                 Detail::Todo => super::calendar::toggle(),
-                Detail::Limits => super::opening::uri("https://github.com/vyeos/hull/blob/main/docs/GUIDE.md#ai-plan-limits-and-coding-agents"),
+                Detail::Limits => super::settings::open_at("limits"),
                 d => super::opening::uri(settings_uri(d.id())),
             }
         }
@@ -1643,24 +1626,9 @@ pub fn act(which: Act) {
                 super::settings::refresh();
             }
         }
-        Act::LimitsConnect => spawn("hull-limits-connect", || {
-            crate::cli::refresh_launcher();
-            let r = sys::limits::connect();
-            ui_call(move || {
-                match r {
-                    Ok(()) => super::island::hint(icon::CHECK, "Claude Code is connected"),
-                    Err(e) => super::island::hint(icon::WARN, e),
-                }
-                refresh_link();
-            });
-        }),
-        Act::LimitsCopy => {
-            let ok = sys::clip::write(hwnd, &sys::limits::status_line());
-            super::island::hint(icon::CLIPBOARD, if ok { "Copied. Put it where statusLine is now" } else { "Another program holds the clipboard" });
-        }
-        Act::LimitsFile => {
-            close(false);
-            super::opening::program("notepad.exe".into(), format!("\"{}\"", sys::limits::claude_settings().display()));
+        Act::LimitsEmails => {
+            config::update(|c| c.limit_emails = !c.limit_emails);
+            super::settings::refresh();
         }
         Act::Hint | Act::Slot(_) | Act::Bright | Act::Volume | Act::AppVol(_) | Act::Screen(_) | Act::Seek => {}
     }
@@ -2337,7 +2305,6 @@ fn view_of(a: &App) -> View {
         alone: q.alone.is_some(),
         side_scroll: 0.0,
         hiding: super::itemdrag::target() == super::itemdrag::Target::Hide,
-        claude: q.claude,
         lights: q.lights.clone(),
         tells: super::extras::ITEMS.iter().map(|i| (*i, a.extras.tell(i, config::get().clock_24h))).collect(),
         load: a.extras.load.clone(),
@@ -2350,6 +2317,8 @@ fn view_of(a: &App) -> View {
             a.extras.events(now - 5, now + 7 * sys::when::DAY).into_iter().take(4).collect()
         },
         limits: a.extras.limits.clone(),
+        limit_emails: config::get().limit_emails,
+        limit_waits: a.extras.places.iter().any(|p| p.tool == sys::limits::Tool::Claude && p.link == sys::limits::Link::Ours),
     }
 }
 
@@ -3001,13 +2970,6 @@ pub fn film_page(page: usize) {
 /// Filming: the picture of what is playing.
 pub fn film_art(title: &str, img: Option<std::sync::Arc<sys::image::Image>>) {
     with_app(|a| a.quick.art = img.map(|i| (title.to_string(), i)));
-}
-
-pub fn shot_link(l: sys::limits::Link) {
-    with_app(|a| {
-        a.quick.claude = l;
-        gdi::invalidate(a.quick.hwnd);
-    });
 }
 
 pub fn shot_scanning(on: bool) {

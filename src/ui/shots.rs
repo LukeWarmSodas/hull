@@ -456,7 +456,7 @@ fn settings_pages() -> Vec<Step> {
         })();
         super::settings::open();
     })];
-    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("about", 1)] {
+    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("limits", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("about", 1)] {
         for k in 0..downs {
             v.push(step_(&[], move || super::settings::shot(id, k as f32 * 560.0)));
             v.push(step_(&[(Win::Settings, &format!("settings-{id}-{}", k + 1))], || {}));
@@ -640,6 +640,36 @@ fn battery_steps() -> Vec<Step> {
         });
     }
     v
+}
+
+/// The accounts with an AI plan: their panel, their tile, and their page in Settings.
+fn limit_steps() -> Vec<Step> {
+    use super::quick::{self, Detail};
+    vec![
+        step_(&[], || {
+            look(|c| {
+                c.controls = list(&["limits:xl", "cpu:l", "memory:l", "limits:l", "weather:m"]);
+                c.limits_off = vec!["budget.json".into()];
+            })();
+            super::extras::shot();
+            quick::toggle();
+        }),
+        step_(&[(Win::Quick, "limits-tile")], || quick::shot(None, "", 0)),
+        step_(&[(Win::Quick, "limits-panel")], || quick::shot(Some(Detail::Limits), "", 0)),
+        step_(&[(Win::Quick, "limits-emails")], || {
+            look(|c| c.limit_emails = true)();
+            quick::shot(Some(Detail::Limits), "", 0);
+        }),
+        step_(&[], || {
+            quick::close(false);
+            look(|c| c.limits_off = vec!["budget.json".into()])();
+            super::settings::open();
+        }),
+        step_(&[(Win::Settings, "limits-settings")], || super::settings::shot("limits", 0.0)),
+        step_(&[(Win::Settings, "limits-settings-2")], || super::settings::shot("limits", 1e5)),
+        step_(&[(Win::Settings, "limits-find")], || super::settings::shot("find:codex", 0.0)),
+        step_(&[], super::settings::close),
+    ]
 }
 
 /// The control centre in Settings, the clock's two forms, and see-through panels.
@@ -867,11 +897,14 @@ fn edit_steps() -> Vec<Step> {
     v.push(step_(&[], || quick::toggle_detail("limits")));
     v.push(step_(&[(Win::Scene, "alone-limits")], || {}));
     // Taking a whole screen is slow: without a step between, the next picture catches the page still growing.
-    v.push(step_(&[], || quick::shot_link(Link::Can)));
-    for (name, l) in [("alone-limits-connect", Link::Can), ("alone-limits-connected", Link::Ours), ("alone-limits-other", Link::Other), ("alone-limits-missing", Link::Missing)] {
+    v.push(step_(&[], || {}));
+    for (name, l) in [("alone-limits-none", Link::Can), ("alone-limits-waits", Link::Ours)] {
         v.push(step_(&[(Win::Quick, name)], move || {
-            with_app(|a| a.extras.limits.clear());
-            quick::shot_link(l);
+            with_app(|a| {
+                a.extras.limits.clear();
+                a.extras.places = vec![crate::sys::limits::Place { tool: crate::sys::limits::Tool::Claude, folder: "x".into(), usual: true, email: String::new(), link: l }];
+                super::gdi::invalidate(a.quick.hwnd);
+            });
         }));
     }
     v.push(step_(&[], || {
@@ -1200,6 +1233,7 @@ pub fn step() {
                 "control" => control_steps(),
                 "edit" => edit_steps(),
                 "centre" => centre_steps(),
+                "limits" => limit_steps(),
                 "extras" => extra_steps(),
                 "battery" => battery_steps(),
                 "round" => hint_steps(),
