@@ -19,6 +19,14 @@ pub struct Image {
     pub symbol: bool,
 }
 
+impl Image {
+    /// A logo with a shape of its own: a corner of the picture is see-through. Rounding it would cut into it.
+    pub fn shaped(&self) -> bool {
+        let (w, h) = (self.w as usize, self.h as usize);
+        w > 0 && h > 0 && [0, w - 1, (h - 1) * w, h * w - 1].iter().any(|i| self.px.get(i * 4 + 3).is_some_and(|a| *a < 128))
+    }
+}
+
 impl PartialEq for Image {
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id
@@ -276,6 +284,13 @@ mod tests {
         // One that fills its picture is left alone.
         let full = boxed(64, 3, 58, blue);
         assert_eq!(tidy(full.clone()).id, full.id);
+    }
+
+    #[test]
+    fn a_logo_with_a_shape_of_its_own_is_known() {
+        let blue = [200, 80, 0, 255];
+        assert!(boxed(64, 3, 58, blue).shaped());
+        assert!(!boxed(64, 0, 64, blue).shaped());
     }
 
     #[test]

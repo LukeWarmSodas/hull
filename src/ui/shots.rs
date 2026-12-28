@@ -1,7 +1,7 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
 //! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
-//! "themes", "apps", "notes", "corners", "bars", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
+//! "themes", "apps", "notes", "corners", "bars", "tips", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -468,6 +468,17 @@ fn settings_pages() -> Vec<Step> {
     v
 }
 
+/// What the "i" beside a setting says: short, long, and near the window's end.
+fn tip_steps() -> Vec<Step> {
+    let mut v = vec![step_(&[], super::settings::open)];
+    for (page, id) in [("layout", "dock_auto_hide"), ("topbar", "bar_edge"), ("topbar", "bar_style"), ("topbar", "bar_size"), ("day", "weather_place"), ("day", "weather"), ("day", "remind"), ("day", "event"), ("day", "calendar_add"), ("notifications", "note_pos"), ("look", "glass"), ("system", "startup")] {
+        v.push(step_(&[], move || super::settings::shot(page, 0.0)));
+        v.push(step_(&[(Win::Settings, &format!("tips-{id}"))], move || super::settings::shot(&format!("info:{id}"), 0.0)));
+    }
+    v.push(step_(&[], super::settings::close));
+    v
+}
+
 /// Settings as it is when used.
 fn settings_used() -> Vec<Step> {
     let mut v = vec![step_(&[], super::settings::open)];
@@ -478,7 +489,7 @@ fn settings_used() -> Vec<Step> {
         ("item-size", "dock", "item:cpu", 0.0),
         ("drag", "dock", "drag:bell", 0.0),
         ("focus", "dock", "focus:", 300.0),
-        ("info", "dock", "info:", 300.0),
+        ("info", "dock", "info:dock_auto_hide", 300.0),
         ("pick-accent", "look", "pick:accent", 320.0),
         ("pick-background", "look", "pick:background", 320.0),
         ("pick-logo", "look", "pick:icon_color", 420.0),
@@ -867,6 +878,13 @@ fn extra_steps() -> Vec<Step> {
         c.dock_edge = config::Edge::Left;
         (c.dock_left, c.dock_right) = (list(&["weather", "cpu", "memory"]), list(&["timer", "limits", "todo", "clock"]));
     })));
+    // The island there: with its clock, beside another one, and with the dock at a side.
+    v.push(step_(&[(Win::Dock, "extras-dock-island")], look(|c| (c.center, c.dock_left, c.dock_right) = (vec![], list(&["weather"]), list(&["island", "bell"])))));
+    v.push(step_(&[(Win::Dock, "extras-dock-island-and-clock")], look(|c| (c.center, c.dock_far_left, c.dock_right) = (vec![], list(&["island"]), list(&["clock"])))));
+    v.push(step_(&[(Win::Dock, "extras-dock-left-island")], look(|c| {
+        c.dock_edge = config::Edge::Left;
+        (c.center, c.dock_right) = (vec![], list(&["bell", "island"]));
+    })));
     v.push(step_(&[], || {
         look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
         quick::toggle();
@@ -1063,6 +1081,14 @@ fn hint_steps() -> Vec<Step> {
         step_(&[], || super::power_menu::toggle_at_start()),
         step_(&[(Win::Power, "power-session"), (Win::Scene, "power-scene")], super::power_menu::shot_session),
         step_(&[], super::power_menu::close),
+        // At the right edge the second panel is at the left.
+        step_(&[], look(|c| c.set_edge(true, config::Edge::Right))),
+        step_(&[], || super::power_menu::toggle_at_start()),
+        step_(&[(Win::Scene, "power-scene-right")], super::power_menu::shot_session),
+        step_(&[], || {
+            super::power_menu::close();
+            look(|_| {})();
+        }),
         step_(&[(Win::Scene, "volume")], || super::popup::show(super::island::Show::Level(super::island::Level::Volume, Some(0.4)))),
     ]
 }
@@ -1235,7 +1261,10 @@ fn notes_steps() -> Vec<Step> {
             with_app(|a| a.notif.items = notes()[..3].to_vec());
             super::notif::toggle_panel();
         }),
+        // The rounder the look, the more would be cut off a logo.
+        step_(&[(Win::Notif, "notes-panel-round")], look(|c| c.corners = "round".into())),
         step_(&[(Win::Notif, "notes-panel-windows")], move || {
+            look(|_| {})();
             super::notif::close(false);
             with_app(|a| a.notif.items = notes()[3..].to_vec());
             super::notif::toggle_panel();
@@ -1341,6 +1370,7 @@ pub fn step() {
                 "centre" => centre_steps(),
                 "limits" => limit_steps(),
                 "corners" => corner_steps(),
+                "tips" => tip_steps(),
                 p if p.starts_with("bars") => bar_steps(p.strip_prefix("bars-")),
                 "extras" => extra_steps(),
                 "battery" => battery_steps(),

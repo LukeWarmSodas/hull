@@ -463,8 +463,10 @@ pub fn shot(what: &str, at: f32) {
             go(P_LAYOUT, None);
             with(|s| s.more = true);
         }
-        Some(("info", _)) => {
-            with(|s| s.hover = Some(Ctl::Info(What::Setting("dock_auto_hide"))));
+        Some(("info", id)) => {
+            // Only while pictures are taken: a few names.
+            let id: &'static str = Box::leak(id.to_string().into_boxed_str());
+            with(|s| s.hover = Some(Ctl::Info(What::Setting(id))));
         }
         Some(("size", small)) => {
             with(|s| s.size = if small == "small" { SMALLEST } else { (1100.0, 760.0) });
@@ -758,7 +760,7 @@ fn act(c: Ctl) {
             with(|s| (s.dock, s.selected, s.jump) = (true, None, Some("Apps")));
         }
         Ctl::Add(id) => {
-            let dock = with(|s| s.dock).unwrap_or(true) && id != "island";
+            let dock = with(|s| s.dock).unwrap_or(true);
             apply(|c| c.set_zone(id, model::host_zone(id, if dock { 2 } else { 1 })));
             with(|s| (s.selected, s.dock) = (Some(id), dock));
         }
@@ -912,7 +914,7 @@ fn let_go(d: Drag) {
         }
         return;
     }
-    let Some((gap, inside)) = with(|s| s.pic.as_ref().map(|p| (p.drop_at(d.at.0, d.at.1, d.item == "island"), p.frame.contains(d.at.0, d.at.1)))).flatten() else { return };
+    let Some((gap, inside)) = with(|s| s.pic.as_ref().map(|p| (p.drop_at(d.at.0, d.at.1), p.frame.contains(d.at.0, d.at.1)))).flatten() else { return };
     match gap {
         Some(g) => {
             apply(|c| picture::place(c, d.item, g));

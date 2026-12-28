@@ -105,6 +105,7 @@ pub struct View {
     pub limits: Vec<sys::limits::Account>,
     /// Whole addresses show; and Claude Code is connected, whether it has said anything yet or not.
     pub limit_emails: bool,
+    pub limits_busy: bool,
     pub limit_waits: bool,
 }
 
@@ -1189,9 +1190,9 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
             if v.limits.is_empty() {
                 out.push(Row::Note(
                     if v.limit_waits {
-                        "Claude Code is connected. Ask it something in a terminal, and its limits show here within a minute."
+                        "Claude Code is connected. Its limits show here as soon as it tells them."
                     } else {
-                        "How much of your Claude or Codex plan is used, and when it starts over. Hull reads what they leave on this PC: no sign-in and no key."
+                        "How much of your Claude or Codex plan is used, and when it starts over. The programs tell Hull themselves: no sign-in and no key."
                     }
                     .into(),
                 ));
@@ -1281,6 +1282,21 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
             c.with_transform(press_scale(v, Act::Rescan), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(icon::REFRESH, b.cx(), b.cy(), 15.0, theme::text_2(), 1.8));
             hits.push((b, Act::Rescan));
         }
+    }
+    if d == Detail::Limits && (!v.limits.is_empty() || v.limit_waits) {
+        // At the end, as for the networks: ask again, or that it is being asked.
+        let b = R::new(rx - 30.0, y0 + 1.0, 30.0, 30.0);
+        let act = Act::LimitsAnew;
+        if v.limits_busy {
+            c.spinner(b.cx(), b.cy(), 7.0, theme::accent());
+        } else {
+            if v.hot(act) {
+                c.rrect(b.x, b.y, b.w, b.h, 10.0, theme::fill_hover());
+            }
+            c.with_transform(press_scale(v, act), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(icon::REFRESH, b.cx(), b.cy(), 15.0, theme::text_2(), 1.8));
+            hits.push((b, act));
+        }
+        rx -= 32.0;
     }
     if d == Detail::Limits && v.limits.iter().any(|a| !a.email.is_empty()) {
         // Whole addresses, or only how they begin.

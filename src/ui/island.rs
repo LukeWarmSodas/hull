@@ -212,17 +212,27 @@ pub fn row_width(v: &[Part]) -> f32 {
     if v.is_empty() {
         return 0.0;
     }
-    v.iter().map(part_width).sum::<f32>() + PART_GAP * v.len().saturating_sub(1) as f32 + 32.0
+    span(v, clock_width()) + 32.0
+}
+
+/// How long they are side by side, the clock being `clock` wide.
+pub fn span(v: &[Part], clock: f32) -> f32 {
+    v.iter().map(|p| if p.id == "clock" { clock } else { part_width(p) }).sum::<f32>() + PART_GAP * v.len().saturating_sub(1) as f32
 }
 
 /// Draws them in the middle of `r`; returns where each is.
 pub fn draw_row(c: &mut draw::Canvas, r: R, v: &[Part]) -> Vec<(R, &'static str)> {
-    let mut x = r.cx() - (row_width(v) - 32.0) / 2.0;
+    draw_parts(c, r, v, clock_width(), |c, x| draw_clock(c, x, r.y, r.h))
+}
+
+/// The same with another clock, `cw` wide: the dock's has two lines.
+pub fn draw_parts(c: &mut draw::Canvas, r: R, v: &[Part], cw: f32, clock: impl Fn(&mut draw::Canvas, f32)) -> Vec<(R, &'static str)> {
+    let mut x = r.cx() - span(v, cw) / 2.0;
     let mut hits = Vec::new();
     for p in v {
-        let w = part_width(p);
+        let w = if p.id == "clock" { cw } else { part_width(p) };
         if p.id == "clock" {
-            draw_clock(c, x, r.y, r.h);
+            clock(c, x);
         } else {
             c.icon(p.icon, x + 7.0, r.cy(), 14.0, tone(p.colour), 1.9);
             c.text(&p.text, x + 20.0, r.y, w - 18.0, r.h, &part_t(p));
@@ -231,6 +241,11 @@ pub fn draw_row(c: &mut draw::Canvas, r: R, v: &[Part]) -> Vec<(R, &'static str)
         x += w + PART_GAP;
     }
     hits
+}
+
+/// The picture of one alone, where there is no room for its words.
+pub fn draw_icon(c: &mut draw::Canvas, p: &Part, cx: f32, cy: f32) {
+    c.icon(p.icon, cx, cy, 15.0, tone(p.colour), 1.9);
 }
 
 /// What the tip of one says.
@@ -289,12 +304,22 @@ pub fn tick() {
             if super::config::get().bar_form().whole() || (row_width(&row) - row_width(&a.island.row)).abs() > 0.5 {
                 gdi::invalidate(a.topbar.hwnd);
             }
+            if row != a.island.row && drawn_elsewhere() {
+                super::extras::redraw(a, &["island"]);
+                a.island.row = row;
+            }
             let (w, h) = idle_size(a);
             a.island.w.to(w, 300, Curve::Drawer);
             a.island.h.to(h, 300, Curve::Drawer);
             gdi::invalidate(a.island.hwnd);
         }
     });
+}
+
+/// The dock or a side bar shows what goes on, and not the pill at the top.
+fn drawn_elsewhere() -> bool {
+    let c = super::config::get();
+    c.bar_edge != super::config::Edge::Top || c.zone_of("island").is_some_and(|z| z > 2)
 }
 
 /// The settings changed (font, size, clock): the idle pill takes its new size.
@@ -306,6 +331,9 @@ pub fn refit() {
         gdi::invalidate(a.island.hwnd);
         // The bar keeps its place free.
         gdi::invalidate(a.topbar.hwnd);
+        if drawn_elsewhere() {
+            super::extras::redraw(a, &["island"]);
+        }
     });
 }
 
@@ -454,8 +482,28 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             with_app(render);
             LRESULT(0)
         }
+        // It can be dragged along the bar, to the dock, or away, as any other item.
+        WM_LBUTTONDOWN => {
+            super::itemdrag::press(super::itemdrag::Source::Item("island".into()));
+            unsafe {
+                windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            super::itemdrag::on_move();
+            LRESULT(0)
+        }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let (x, y) = util::lparam_point(lparam);
+            if msg == WM_LBUTTONUP {
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                }
+                if super::itemdrag::release() {
+                    return LRESULT(0);
+                }
+            }
             on_click(x, y, msg == WM_RBUTTONUP);
             LRESULT(0)
         }

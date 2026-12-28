@@ -11,13 +11,13 @@ use super::{App, gdi, with_app};
 use crate::sys::apps;
 use crate::util;
 
-const W: f32 = 268.0;
-const ROW: f32 = 34.0;
-const SEP: f32 = 13.0;
-const PAD: f32 = 6.0;
+const W: f32 = 232.0;
+const ROW: f32 = 25.0;
+const SEP: f32 = 7.0;
+const PAD: f32 = 5.0;
 const M: f32 = 28.0;
 /// The second panel's width, and the space between the two.
-const SW: f32 = 190.0;
+const SW: f32 = 146.0;
 const SGAP: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -40,7 +40,6 @@ pub enum Item {
     Hibernate,
     Files,
     Search,
-    Run,
     Sleep,
     SignOut,
     Restart,
@@ -51,8 +50,8 @@ pub enum Item {
     Sep,
 }
 
-/// What it lists: the item, its name, and the letter Windows gives it.
-pub const ITEMS: [(Item, &str, char); 25] = [
+/// What it lists: the item, its name, and the letter Windows gives it. In few groups: it is long enough.
+pub const ITEMS: [(Item, &str, char); 21] = [
     (Item::Apps, "Installed apps", 'P'),
     (Item::Mobility, "Mobility Center", 'B'),
     (Item::Power, "Power options", 'O'),
@@ -65,17 +64,13 @@ pub const ITEMS: [(Item, &str, char); 25] = [
     (Item::Sep, "", ' '),
     (Item::Terminal, "Terminal", 'I'),
     (Item::TerminalAdmin, "Terminal (Admin)", 'A'),
-    (Item::Sep, "", ' '),
     (Item::TaskManager, "Task Manager", 'T'),
     (Item::Settings, "Settings", 'N'),
     (Item::Files, "File Explorer", 'E'),
-    (Item::Search, "Search", 'S'),
-    (Item::Run, "Run", 'R'),
-    (Item::Sep, "", ' '),
-    (Item::Session, "Shut down or sign out", 'U'),
-    (Item::Sep, "", ' '),
+    (Item::Search, "Search or run", 'S'),
     (Item::Desktop, "Desktop", 'D'),
     (Item::Sep, "", ' '),
+    (Item::Session, "Shut down or sign out", 'U'),
     (Item::HullSettings, "Hull settings", 'H'),
     (Item::QuitHull, "Quit Hull", 'Q'),
 ];
@@ -122,7 +117,7 @@ impl PowerMenu {
 /// The height of a row, less where the screen is too low for the whole list (`room`: DIPs there are). Pure.
 fn row_height(room: f32) -> f32 {
     let seps = ITEMS.iter().filter(|i| i.0 == Item::Sep).count();
-    ((room - PAD * 2.0 - seps as f32 * SEP) / (ITEMS.len() - seps) as f32).floor().clamp(24.0, ROW)
+    ((room - PAD * 2.0 - seps as f32 * SEP) / (ITEMS.len() - seps) as f32).floor().clamp(20.0, ROW)
 }
 
 fn height(row: f32) -> f32 {
@@ -191,22 +186,22 @@ fn render(a: &mut App) {
     p.surf.draw(W + more + M * 2.0, h + M * 2.0, |c| {
         let row = |c: &mut draw::Canvas, r: R, item: Item, label: &str, key: char, on: bool| {
             if on {
-                c.rrect(r.x, r.y, r.w, r.h, 8.0, theme::fill_sel());
+                c.rrect(r.x, r.y, r.w, r.h, 7.0, theme::fill_sel());
             }
-            c.text(label, r.x + 12.0, r.cy() - 9.0, r.w - 48.0, 20.0, &Text::new(13.0, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 }));
+            c.text(label, r.x + 10.0, r.cy() - 10.0, r.w - 36.0, 20.0, &Text::new(12.5, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 }));
             let mut x = r.right() - 10.0;
             if item == Item::Session {
-                c.icon(draw::icon::CHEVRON, x - 5.0, r.cy(), 11.0, theme::faint(), 1.8);
-                x -= 16.0;
+                c.icon(draw::icon::CHEVRON, x - 4.0, r.cy(), 10.0, theme::faint(), 1.8);
+                x -= 13.0;
             }
-            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(11.0, if on { theme::text_2() } else { theme::faint() }).mono().right());
+            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text_2() } else { theme::faint() }).mono().right());
         };
-        c.panel(x0, M, W, h, 14.0);
+        c.panel(x0, M, W, h, 12.0);
         let mut y = M + PAD;
         let mut at = M;
         for (i, (item, label, key)) in ITEMS.iter().enumerate() {
             if *item == Item::Sep {
-                c.rect(x0 + 14.0, y + SEP / 2.0, W - 28.0, 1.0, theme::border());
+                c.rect(x0 + PAD + 10.0, y + SEP / 2.0 - 0.5, W - PAD * 2.0 - 20.0, 1.0, theme::border());
                 y += SEP;
                 continue;
             }
@@ -221,7 +216,7 @@ fn render(a: &mut App) {
         if sub {
             let sx = if left { M } else { x0 + W + SGAP };
             let sy = (at - PAD).min(M + h - sh);
-            c.panel(sx, sy, SW, sh, 14.0);
+            c.panel(sx, sy, SW, sh, 12.0);
             for (i, (item, label, key)) in session.iter().enumerate() {
                 let r = R::new(sx + PAD, sy + PAD + i as f32 * ROW, SW - PAD * 2.0, ROW);
                 row(c, r, *item, label, *key, sel == Some((true, i)));
@@ -288,7 +283,7 @@ fn run(row: Row) {
             super::commands::run("files");
             Ok(())
         }
-        Item::Search | Item::Run => {
+        Item::Search => {
             super::launcher::toggle();
             Ok(())
         }
@@ -389,7 +384,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 }
                 // Windows' own letters.
                 k @ 0x41..=0x5A => {
-                    let c = k as u8 as char;
+                    // Run is the search box here: Windows' letter for it, too.
+                    let c = if k == 0x52 && !sub { 'S' } else { k as u8 as char };
                     let i = if sub { by_letter(&session(), c) } else { by_letter(&ITEMS, c) };
                     if let Some(i) = i {
                         run((sub, i));
@@ -445,7 +441,7 @@ mod tests {
             let r = row_height(at.room(gap) as f32 / 1.5);
             let h = (height(r) * 1.5) as i32;
             let y = at.place(402, h, gap).1;
-            assert!(r >= 24.0 && y >= gap && y + h <= 1080 - gap, "{edge:?}: rows of {r}, {y} to {}", y + h);
+            assert!(r == ROW && y >= gap && y + h <= 1080 - gap, "{edge:?}: rows of {r}, {y} to {}", y + h);
             if edge == crate::ui::config::Edge::Bottom {
                 assert!(y + h <= line - gap, "over the dock");
             }

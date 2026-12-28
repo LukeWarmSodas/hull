@@ -129,13 +129,9 @@ fn near_bars(pt: (i32, i32)) -> bool {
 }
 
 fn find_target(src: &Source, pt: (i32, i32)) -> Target {
-    if let Some(item) = as_item(src) {
-        let slot = super::topbar::drop_slot(pt).or_else(|| super::taskbar::drop_slot(pt));
-        if let Some((z, at)) = slot {
-            // The island belongs to the bar.
-            if !(item == "island" && z >= 3) {
-                return Target::Zone(z, at);
-            }
+    if as_item(src).is_some() {
+        if let Some((z, at)) = super::topbar::drop_slot(pt).or_else(|| super::taskbar::drop_slot(pt)) {
+            return Target::Zone(z, at);
         }
     }
     if super::quick::over_hidden(pt) {

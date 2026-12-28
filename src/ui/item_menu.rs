@@ -37,11 +37,8 @@ pub fn for_item(item: &str, at: Anchor) {
         }
         e.push(Entry::Sep);
     }
-    // The island belongs to the bar.
-    if id != "island" {
-        let on_dock = zone.is_some_and(|z| z >= 3);
-        e.push(Entry::item(4, if on_dock { icon::BAR } else { icon::DOCK }, if on_dock { "Move to the top bar" } else { "Move to the dock" }));
-    }
+    let on_dock = zone.is_some_and(|z| z >= 3);
+    e.push(Entry::item(4, if on_dock { icon::BAR } else { icon::DOCK }, if on_dock { "Move to the top bar" } else { "Move to the dock" }));
     e.push(Entry::item(5, icon::PENCIL, "Arrange items"));
     e.push(Entry::item(6, icon::MINUS, "Remove"));
     let place = match zone {

@@ -227,7 +227,8 @@ the theme's corners too.
 ## Where things go
 
 - The **dock and the top bar** each sit on any edge of the screen. Put one where the other is and the other moves across.
-  The island needs the top edge.
+  The island is a pill of its own at the top edge; on the dock it is an item like any other, and at a side of the screen
+  it has only pictures.
 - **Items** go in seven places: the bar's left, centre and right, the dock's two sides, and its two far ends (Settings >
   Layout, dragging, or `hull items`).
 - A dock or bar with **nothing on it** is hidden, and Settings says so. It comes out while something is dragged, with a
@@ -262,7 +263,7 @@ in iCal format"; Outlook and iCloud have the same). Repeating events and time zo
 
 Beside the date and time it shows what matters now: a code to copy, a running timer, an appointment within half an hour, what
 uses the microphone or the camera, and what plays if you like. Two at most, the most pressing first; each can be clicked, and
-each can be switched off (Settings > Island).
+each can be switched off (Settings > Island). It can sit on the dock too: drag it there, or choose the dock in Settings.
 
 - **Sign-in codes** are found in notifications on this PC, kept in memory for a minute, and written nowhere. A copied one is kept out of every clipboard history.
 - **Screenshots** taken with Win+Shift+S or Print Screen wait on a card under the bar for seven seconds. Drag it into any
@@ -270,7 +271,11 @@ each can be switched off (Settings > Island).
 
 ## AI plan limits and coding agents
 
-What is on this PC already is read; Hull asks nobody and reads no key.
+Claude Code and Codex tell Hull themselves; it reads no key.
+
+The limits are asked for anew each time their panel or their page in Settings opens, and by the button in the panel.
+Claude Code answers that itself, signed in as it is, without a model: nothing of the plan is used. Codex cannot be
+asked this way; what it last wrote is read again.
 
 Accounts are added and removed in Settings, under **AI limits**. Each shows its company's logo, how its email address begins
 (the eye in the panel shows all of it) and its plan.
@@ -279,7 +284,7 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   which Hull does not open, so it goes by its name.
 - **Claude Code** gives them to its status line, with a Pro, Max or Ultra plan. **Connect** adds Hull's line to
   `~/.claude/settings.json`, changes nothing else there, and keeps the file as it was beside it
-  (`settings.json.before-hull`). Then ask Claude Code something in a terminal; the limits come with its first answer. A
+  (`settings.json.before-hull`). From then on its limits also come with each of its answers. A
   status line of your own is left alone: copy Hull's there and put it in yourself. **Remove** takes Hull's line out again.
 - **More than one account**: after you sign in to another one with `/login`, Hull keeps the limits of both, each as they
   were last told. Accounts with a folder each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are found beside the first, as

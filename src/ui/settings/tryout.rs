@@ -85,7 +85,7 @@ pub fn try_out() -> Vec<String> {
     check("added by dragging", drag(Ctl::Add("timer"), dock_end) && get().zone_of("timer") == Some(6));
     check("dragged out and let go elsewhere: nothing", drag(Ctl::Add("todo"), mid) && get().zone_of("todo").is_none());
     let island = get().zone_of("island");
-    check("the island does not go to the dock", drag(Ctl::Item("island"), dock_end) && get().zone_of("island") != Some(6));
+    check("the island goes to the dock too", drag(Ctl::Item("island"), dock_end) && get().zone_of("island") == Some(6));
     if get().zone_of("island") != island {
         undo();
     }

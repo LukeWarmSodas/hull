@@ -16,9 +16,9 @@ A dock, a top bar, one search box, a control centre, notifications and Task View
   <sub>Everything in it is Hull's own drawing. <a href="https://github.com/vyeos/hull/releases/download/v1.0.0/hull-launch.mp4">Watch it with sound</a>.</sub>
 </p>
 
-- **Small.** One 3.5 MB program. No Electron, no web view, no background services.
+- **Small.** One program of about 6 MB. No Electron, no web view, no background services.
 - **Private.** No telemetry, no account. Hull goes online only for what you switch on yourself: updates, the weather in a
-  town you name, a calendar address you give it.
+  town you name, a calendar address you give it. Your AI limits are asked for by Claude Code itself, when you look at them.
 - **Reversible.** Quit Hull and Windows' taskbar, Start and everything else is back as it was, even after a crash.
 - **Yours.** Ten themes, every item where you want it and in the size you like, every edge of the screen, and one plain settings file that applies as you save it.
 

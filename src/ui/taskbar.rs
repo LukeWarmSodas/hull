@@ -1025,7 +1025,7 @@ fn render_view(a: &mut App, vi: usize) {
                         full(c);
                     }
                     ("image", Some(img)) => {
-                        c.image(img, sr, sr.w * draw::LOGO_CORNER, 1.0);
+                        c.image(img, sr, if img.shaped() { 0.0 } else { sr.w * draw::LOGO_CORNER }, 1.0);
                         full(c);
                     }
                     (b, _) => {

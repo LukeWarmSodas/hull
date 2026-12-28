@@ -69,6 +69,9 @@ pub struct Extras {
     pub limits: Vec<Account>,
     /// Where Claude Code and Codex are on this PC, looked up when Settings or the page of the limits opens.
     pub places: Vec<limits::Place>,
+    /// They are being asked for, and when they last were.
+    pub limits_busy: bool,
+    limits_asked: Option<Instant>,
     pub timer: Option<Timer>,
     pub code: Option<Code>,
     /// Events that were spoken of already.
@@ -270,20 +273,52 @@ fn wanted(a: &App, c: &config::Config, id: &str) -> bool {
     c.zone_of(id).is_some() || a.quick.pres.open && (listed() || a.quick.shows_page(id)) || a.settings.shows_controls() && listed() || id == "limits" && a.settings.shows_limits()
 }
 
-/// Reads the limits now, and looks where else there are some: a page about them opened, or an account came or went.
+/// A page about the limits opened, or an account came or went: what is known shows at once, and what is true now as soon as it
+/// is told.
 pub fn ask_limits() {
+    limits_anew(false);
+}
+
+/// The button: asks again even if it was just asked, and says what went wrong.
+pub fn refresh_limits() {
+    limits_anew(true);
+}
+
+fn limits_anew(pressed: bool) {
     if super::shots::active() || super::film::on() {
         return;
     }
+    // Opened and closed a few times, once is enough.
+    let ask = with_app(|a| {
+        let x = &mut a.extras;
+        let ask = !x.limits_busy && (pressed || x.limits_asked.is_none_or(|t| t.elapsed().as_secs() >= 10));
+        if ask {
+            (x.limits_busy, x.limits_asked) = (true, Some(Instant::now()));
+            redraw(a, &["limits"]);
+        }
+        ask
+    }) == Some(true);
     let c = config::get().limits_choice();
-    spawn("hull-limits-places", move || {
-        let (v, p) = (limits::read(&c), limits::places(&c));
-        ui_call(move || {
-            with_app(|a| {
-                (a.extras.limits, a.extras.places) = (v, p);
-                redraw(a, &["limits"]);
+    spawn("hull-limits-ask", move || {
+        let show = |c: &limits::Choice, done: bool| {
+            let (v, p) = (limits::read(c), limits::places(c));
+            ui_call(move || {
+                with_app(|a| {
+                    (a.extras.limits, a.extras.places) = (v, p);
+                    a.extras.limits_busy &= !done;
+                    redraw(a, &["limits"]);
+                });
             });
-        });
+        };
+        show(&c, false);
+        if ask {
+            let r = limits::refresh(&c);
+            // An account may have come or gone while it was asked.
+            show(&config::get().limits_choice(), true);
+            if let (Err(e), true) = (r, pressed) {
+                ui_call(move || island::hint(icon::WARN, e));
+            }
+        }
     });
 }
 
@@ -708,7 +743,7 @@ fn change_timer(f: impl FnOnce(&mut Option<Timer>)) {
 pub fn timer_start(secs: u64, name: &str) {
     let t = Timer { ends: unix_ms() + secs as i64 * 1000, total: secs, held: None, name: name.trim().to_string() };
     change_timer(|x| *x = Some(t));
-    let where_ = with_app(|a| config::get().island_shows("timer") && a.island.idle_shown).unwrap_or(false);
+    let where_ = with_app(|a| config::get().island_shows("timer") && (a.island.idle_shown || config::get().zone_of("island").is_some())).unwrap_or(false);
     if !where_ {
         island::hint(icon::TIMER, format!("Timer: {}", when::length_said(secs)));
     }

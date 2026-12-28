@@ -76,10 +76,6 @@ const DOCK_ZONES: [usize; 4] = [5, 3, 4, 6];
 /// Where an item first goes on the top bar, and on the dock.
 const FIRST_ZONE: [usize; 2] = [2, 4];
 
-pub fn hosts_for(item: &str) -> &'static [&'static str] {
-    if item == "island" { &HOSTS[..2] } else { &HOSTS }
-}
-
 /// Which of `HOSTS` an item in zone `z` is on.
 pub fn host_of(z: Option<usize>) -> usize {
     match z {
@@ -711,8 +707,8 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             set(Kind::Place, "status", "Its button", "Where the button that opens the control centre is.", "control centre quick settings"),
         ],
         P_ISLAND => {
-            let mut v = vec![Row::Note("The island is a pill on the top bar for what goes on right now: a running timer, a code to copy, what uses your microphone. Each shows while it lasts and leaves when it is over. The island has the date and time too, unless a Clock is on the dock or the bar: then there is just that one.")];
-            v.push(set(Kind::Place, "island", "The island", "On the top bar, or off. Off: none of this shows. It needs the bar at the top of the screen.", "island dynamic clock date time pill"));
+            let mut v = vec![Row::Note("The island is for what goes on right now: a running timer, a code to copy, what uses your microphone. Each shows while it lasts and leaves when it is over. The island has the date and time too, unless a Clock is on the dock or the bar: then there is just that one.")];
+            v.push(set(Kind::Place, "island", "The island", "A pill of its own on the top bar, or an item on the dock. Off: none of this shows. At a side of the screen only pictures fit.", "island dynamic clock date time pill"));
             v.push(Row::Head("What it shows"));
             v.extend(config::ISLAND_SHOWS.iter().zip(ISLAND).map(|(s, key)| toggle(key, s.1, s.2, "island dynamic live activity")));
             v
@@ -729,7 +725,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 seg("fahrenheit", "Degrees", "", "weather celsius fahrenheit temperature units"),
                 set(Kind::Place, "weather", "Show it on", "It can be in the control centre too: Control centre › Arrange.", "weather item add button place"),
                 Row::Head("Calendar"),
-                seg("remind", "Remind me", "A notification this long before an appointment begins.", "calendar event appointment notification alert"),
+                seg("remind", "Remind me before", "A notification this long before an appointment begins.", "calendar event appointment notification alert"),
                 set(Kind::Place, "event", "Show the next event on", "What is next this week. The island shows it by itself half an hour before.", "calendar event appointment item add button place"),
                 set(Kind::Text(".ics address or file"), "calendar_add", "Add a calendar", "The secret address in iCal format that Google Calendar, Outlook or iCloud gives you, or a file. Hull only reads it, every half hour.", "calendar google outlook icloud ical ics subscribe"),
             ];

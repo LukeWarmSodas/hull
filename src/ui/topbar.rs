@@ -740,6 +740,23 @@ fn clock_lines(cx: &Ctx) -> Vec<(String, f32, bool)> {
     v
 }
 
+fn lines_width(cx: &Ctx) -> f32 {
+    clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max)
+}
+
+/// Draws those lines in the middle of `r`.
+fn draw_lines(c: &mut draw::Canvas, r: R, cx: &Ctx) {
+    let lines = clock_lines(cx);
+    let mut y = r.cy() - lines.iter().map(|l| l.1 + 4.0).sum::<f32>() / 2.0;
+    for (t, size, strong) in &lines {
+        c.text(t, r.x - 2.0, y, r.w + 4.0, size + 4.0, &line_text(*size, *strong).center());
+        y += size + 4.0;
+    }
+}
+
+/// What goes on, on a bar at a side: the room each takes along it.
+const LIVE: f32 = 24.0;
+
 fn line_text(size: f32, strong: bool) -> Text {
     if strong { Text::new(size, theme::text_2()).w(600).num() } else { Text::new(size, theme::muted()) }
 }
@@ -931,12 +948,18 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
         "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::new(12.5, theme::text_2()).w(500)).min(280.0) + 16.0,
-        // Where it cannot say what goes on, the island is a clock; not a second one.
-        "island" if (v || cx.on_dock) && cx.island_w <= 0.0 => 0.0,
+        "island" if cx.island.is_empty() => 0.0,
+        // At a side only the pictures of what goes on fit, one above the other.
+        "island" if v => {
+            let clock = cx.island.iter().any(|p| p.id == "clock");
+            let live = cx.island.len() - clock as usize;
+            live as f32 * LIVE + if clock { width_of("clock", cx) } else { 8.0 }
+        }
+        "island" if cx.on_dock => super::island::span(&cx.island, lines_width(cx)) + 20.0,
         "clock" if cx.clock_on_a_line() => super::island::clock_width() + 20.0,
         // In a pill of its own the round ends leave less room for the date.
-        "island" | "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
-        "island" | "clock" if cx.on_dock => clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max) + 20.0,
+        "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
+        "clock" if cx.on_dock => lines_width(cx) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
         "search" => worded("search"),
@@ -1041,26 +1064,36 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             hits.push((slot, Hit::Clock));
         }
         // On the dock and the side edges: the time over the date.
-        "island" | "clock" if cx.on_dock || v => {
+        "clock" if cx.on_dock || v => {
             let (hv, pr) = is(Hit::Clock);
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| {
-                let lines = clock_lines(cx);
-                let total: f32 = lines.iter().map(|l| l.1 + 4.0).sum();
-                let mut y = slot.cy() - total / 2.0;
-                for (t, size, strong) in &lines {
-                    c.text(t, slot.x - 2.0, y, slot.w + 4.0, size + 4.0, &line_text(*size, *strong).center());
-                    y += size + 4.0;
-                }
-            });
+            button(c, cx, slot, hv, pr, cx.calendar_open, |c| draw_lines(c, slot, cx));
             hits.push((slot, Hit::Clock));
         }
-        // A bar in one piece: the date and time on the bar itself.
+        // What goes on, and the date and time, on the dock or the bar itself.
         "island" => {
-            let (hv, pr) = is(Hit::Clock);
+            // Without a clock of its own it is all what goes on.
+            let whole = if cx.island.iter().any(|p| p.id == "clock") { Hit::Clock } else { cx.island.first().map_or(Hit::Clock, |p| Hit::Live(p.id)) };
+            let (hv, pr) = is(whole);
             let mut at = Vec::new();
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| at = super::island::draw_row(c, slot, &cx.island));
+            button(c, cx, slot, hv, pr, cx.calendar_open && whole == Hit::Clock, |c| {
+                if v {
+                    let h = |p: &super::island::Part| if p.id == "clock" { width_of("clock", cx) } else { LIVE };
+                    let mut y = slot.cy() - cx.island.iter().map(h).sum::<f32>() / 2.0;
+                    for p in &cx.island {
+                        let r = R::new(slot.x, y, slot.w, h(p));
+                        if p.id == "clock" { draw_lines(c, r, cx) } else { super::island::draw_icon(c, p, r.cx(), r.cy()) }
+                        at.push((r, p.id));
+                        y += r.h;
+                    }
+                } else if cx.on_dock {
+                    let w = lines_width(cx);
+                    at = super::island::draw_parts(c, slot, &cx.island, w, |c, x| draw_lines(c, R::new(x, slot.y, w, slot.h), cx));
+                } else {
+                    at = super::island::draw_row(c, slot, &cx.island);
+                }
+            });
             hits.extend(at.into_iter().filter(|(_, id)| *id != "clock").map(|(r, id)| (r, Hit::Live(id))));
-            hits.push((slot, Hit::Clock));
+            hits.push((slot, whole));
         }
         "clock" => {
             let (hv, pr) = is(Hit::Clock);

@@ -592,6 +592,8 @@ pub fn measure(s: &str, t: &Text) -> f32 {
 /// Text laid out to be drawn many times (a long one, scrolled), with parts of it marked.
 pub struct Block {
     layout: IDWriteTextLayout,
+    /// Its longest line, and all its lines.
+    pub w: f32,
     pub h: f32,
     /// What is marked, from the block's corner.
     marks: Vec<R>,
@@ -626,7 +628,7 @@ pub fn block(s: &str, t: &Text, w: f32, marks: &[(u32, u32)]) -> Option<Block> {
     let mut m = DWRITE_TEXT_METRICS::default();
     unsafe { layout.GetMetrics(&mut m) }.ok()?;
     let marks = places(&layout, marks);
-    Some(Block { layout, h: m.height, marks })
+    Some(Block { layout, w: m.width, h: m.height, marks })
 }
 
 // ----------------------------------------------------------------------------------------------------------------- icons
@@ -1877,7 +1879,9 @@ impl Canvas<'_> {
     /// icon's 16 pixels), which would be a blur at the whole size.
     pub fn logo_tile(&mut self, img: &crate::sys::image::Image, r: R, radius: f32) {
         if !img.symbol && img.w.max(img.h) >= 32 {
-            return self.image(img, r, radius, 1.0);
+            // One with a shape of its own is shown whole; a full square is rounded, never so far that it cuts into the logo.
+            let round = if img.shaped() { 0.0 } else { corner(r.w, r.h, radius).min(r.w * LOGO_CORNER) };
+            return self.with_shape(Shape::Exact, |c| c.image(img, r, round, 1.0));
         }
         let c = self.tinted_tile(r, radius);
         let inner = r.inset(r.h * 0.25);

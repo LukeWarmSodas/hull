@@ -106,6 +106,7 @@ pub enum Act {
     Place,
     /// Whole addresses, or only how they begin.
     LimitsEmails,
+    LimitsAnew,
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -1626,6 +1627,7 @@ pub fn act(which: Act) {
                 super::settings::refresh();
             }
         }
+        Act::LimitsAnew => super::extras::refresh_limits(),
         Act::LimitsEmails => {
             config::update(|c| c.limit_emails = !c.limit_emails);
             super::settings::refresh();
@@ -1894,6 +1896,9 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         Act::Open(Detail::Sound) if r.w < 41.0 => ("App volumes and output", "mixer"),
         Act::Back => ("Back", ""),
         Act::Rescan => ("Look again", ""),
+        Act::LimitsAnew => ("Refresh", ""),
+        Act::LimitsEmails if config::get().limit_emails => ("Hide the addresses", ""),
+        Act::LimitsEmails => ("Show the addresses", ""),
         Act::Reveal => ("Show the password", ""),
         Act::MediaPrev => ("Previous track", "previous"),
         Act::MediaToggle => ("Play or pause", "play"),
@@ -2318,6 +2323,7 @@ fn view_of(a: &App) -> View {
         },
         limits: a.extras.limits.clone(),
         limit_emails: config::get().limit_emails,
+        limits_busy: a.extras.limits_busy,
         limit_waits: a.extras.places.iter().any(|p| p.tool == sys::limits::Tool::Claude && p.link == sys::limits::Link::Ours),
     }
 }
@@ -2496,7 +2502,7 @@ fn render(a: &mut App) {
         anim::frame(hwnd);
     }
     // Something is going on: the ring of dots turns.
-    if v.scanning || v.looking || v.busy.is_some() || v.busy_dev.is_some() {
+    if v.scanning || v.looking || v.limits_busy && q.detail == Some(Detail::Limits) || v.busy.is_some() || v.busy_dev.is_some() {
         unsafe {
             let _ = SetTimer(Some(hwnd), TIMER_SPIN, 100, None);
         }

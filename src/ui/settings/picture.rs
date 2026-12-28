@@ -172,12 +172,11 @@ pub fn picture(c: &Config, frame: R) -> Picture {
 
 impl Picture {
     /// Where an item let go at `(x, y)` lands: the nearest place on the strip there; None when it is on neither.
-    /// `bar_only`: the island, which belongs to the top bar.
-    pub fn drop_at(&self, x: f32, y: f32, bar_only: bool) -> Option<Gap> {
+    pub fn drop_at(&self, x: f32, y: f32) -> Option<Gap> {
         let on = |s: &Strip| s.r.inset(-12.0).contains(x, y);
         let s = if on(&self.bar) {
             &self.bar
-        } else if on(&self.dock) && !bar_only {
+        } else if on(&self.dock) {
             &self.dock
         } else {
             return None;
@@ -206,11 +205,11 @@ mod tests {
         // Every item on one zone, on each edge in turn.
         for (e, z) in [(Edge::Bottom, 6), (Edge::Left, 4), (Edge::Right, 5), (Edge::Top, 3)] {
             c.set_edge(true, e);
-            for i in crate::ui::config::BAR_ITEMS.iter().filter(|i| i.0 != "island") {
+            for i in crate::ui::config::BAR_ITEMS.iter() {
                 c.place_item(i.0, Some((z, usize::MAX)));
             }
             let p = picture(&c, F);
-            assert_eq!(p.dock.tiles.len(), 39, "37 items, the start button and the apps");
+            assert_eq!(p.dock.tiles.len(), 40, "38 items, the start button and the apps");
             if e.vertical() {
                 continue; // Smallest tiles: it may run over, along its edge only.
             }
@@ -243,19 +242,18 @@ mod tests {
         let p = picture(&c, F);
         // Before the first of the right part.
         let first = p.bar.tiles.iter().find(|t| t.part == Part::Item(2, 0)).unwrap().r;
-        let g = p.drop_at(first.x + 1.0, first.cy(), false).unwrap();
+        let g = p.drop_at(first.x + 1.0, first.cy()).unwrap();
         assert_eq!((g.zone, g.at), (2, 0));
         // From the first place to after the last: it ends last, the rest keep their order.
         let last = p.bar.tiles.iter().find(|t| t.part == Part::Item(2, 2)).unwrap().r;
-        let g = p.drop_at(last.right() - 1.0, last.cy(), false).unwrap();
+        let g = p.drop_at(last.right() - 1.0, last.cy()).unwrap();
         place(&mut c, "tray", g);
         assert_eq!(c.right, ["status", "bell", "tray"]);
         // The middle of the screen is neither.
-        assert!(p.drop_at(F.cx(), F.cy(), false).is_none());
+        assert!(p.drop_at(F.cx(), F.cy()).is_none());
         // The island stays on the top bar.
         let d = p.dock.r;
-        assert!(p.drop_at(d.cx(), d.cy(), true).is_none());
-        assert!(p.drop_at(d.cx(), d.cy(), false).is_some());
+        assert!(p.drop_at(d.cx(), d.cy()).is_some());
     }
 
     #[test]
@@ -264,7 +262,7 @@ mod tests {
         (c.left, c.center, c.right) = (vec![], vec![], vec![]);
         let p = picture(&c, F);
         assert!(p.bar.tiles.is_empty() && p.bar.pills.is_empty());
-        let zones: Vec<usize> = [p.bar.r.x + 5.0, p.bar.r.cx(), p.bar.r.right() - 5.0].iter().map(|x| p.drop_at(*x, p.bar.r.cy(), false).unwrap().zone).collect();
+        let zones: Vec<usize> = [p.bar.r.x + 5.0, p.bar.r.cx(), p.bar.r.right() - 5.0].iter().map(|x| p.drop_at(*x, p.bar.r.cy()).unwrap().zone).collect();
         assert_eq!(zones, [0, 1, 2]);
     }
 }

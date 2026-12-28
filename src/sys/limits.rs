@@ -1,7 +1,8 @@
-//! How much of an AI plan is used, from what is on this PC already; nobody is asked for it and no key is read.
+//! How much of an AI plan is used, from what the programs themselves say; Hull reads no key.
 //!
 //! - **Claude Code** hands its limits to its status line. `hull limits claude`, set as that command, writes them down, a file
-//!   for each account: whose they are is in `.claude.json`, beside its settings.
+//!   for each account: whose they are is in `.claude.json`, beside its settings. It is also asked (`refresh`), by a request
+//!   that is answered without a model: nothing of the plan is used.
 //! - **Codex** writes them into its sessions (`~/.codex/sessions`, a line for each count of tokens); the newest is read. Its
 //!   account is only in the file with its keys, which stays closed.
 //! - **Anything else**: a file in `%LOCALAPPDATA%\Hull\limits` like
@@ -588,6 +589,102 @@ pub fn read(c: &Choice) -> Vec<Account> {
     out
 }
 
+/// "2026-12-28T08:30:00.12+00:00" in seconds since 1970. Pure.
+fn moment(s: &str) -> Option<i64> {
+    let (day, rest) = (super::when::date(s.get(..10)?)?, s.get(11..)?);
+    let two = |s: &str, i: usize| s.get(i..i + 2)?.parse::<i64>().ok();
+    let secs = two(rest, 0)? * 3600 + two(rest, 3)? * 60 + two(rest, 6).unwrap_or(0);
+    let off = match rest.find(['+', '-']) {
+        Some(i) => (two(rest, i + 1)? * 3600 + two(rest, i + 4).unwrap_or(0) * 60) * if rest[i..].starts_with('-') { -1 } else { 1 },
+        None => 0,
+    };
+    Some(day * 86_400 + secs - off)
+}
+
+/// What Claude Code answers when it is asked for its limits: a line of its output. None: another line. Pure.
+fn answer(line: &str, now: i64) -> Option<Result<Vec<Window>, String>> {
+    let j = J::parse(line)?;
+    let r = j.get("response").filter(|_| j.get("type").and_then(J::str) == Some("control_response"))?;
+    let limits = r.get("response").and_then(|r| r.get("rate_limits"));
+    let v: Vec<Window> = [("five_hour", "5 h"), ("seven_day", "7 d")]
+        .iter()
+        .filter_map(|(k, label)| {
+            let w = limits?.get(k)?;
+            Some(window(label.to_string(), w.get("utilization")?.num()?, w.get("resets_at").and_then(J::str).and_then(moment), now))
+        })
+        .collect();
+    Some(if v.is_empty() { Err("Claude Code told no limits".into()) } else { Ok(v) })
+}
+
+/// Asks the Claude Code of a folder for its limits. It asks its own company, signed in as it is; the request goes to no
+/// model. None of its settings, hooks or servers are loaded, and nothing is kept of it.
+fn ask_claude(folder: &Path, usual: bool) -> Result<Vec<Window>, String> {
+    use std::io::{BufRead, Write};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const FLAGS: [&str; 10] = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--strict-mcp-config", "--no-session-persistence", "--setting-sources", ""];
+    let start = |exe: &Path| {
+        let mut c = Command::new(exe);
+        c.args(FLAGS).current_dir(std::env::temp_dir()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        if !usual {
+            c.env("CLAUDE_CONFIG_DIR", folder);
+        }
+        c.spawn().ok()
+    };
+    let own = home().join(r".local\bin\claude.exe");
+    let mut p = [own.as_path(), Path::new("claude.exe"), Path::new("claude.cmd")].into_iter().find_map(start).ok_or("Claude Code was not found")?;
+    let (mut to, from) = (p.stdin.take().ok_or("")?, p.stdout.take().ok_or("")?);
+    let _ = to.write_all(b"{\"type\":\"control_request\",\"request_id\":\"hull\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n");
+    let _ = to.flush();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = std::io::BufReader::new(from).lines().map_while(Result::ok);
+        if let Some(a) = lines.find_map(|l| answer(&l, unix_now())) {
+            let _ = tell.send(a);
+        }
+        // Read to the end, so that it can end.
+        lines.for_each(drop);
+    });
+    let r = told.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| Err("Claude Code did not answer".into()));
+    // With nothing more to read it ends by itself.
+    drop(to);
+    for _ in 0..30 {
+        if !matches!(p.try_wait(), Ok(None)) {
+            return r;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let _ = p.kill();
+    let _ = p.wait();
+    r
+}
+
+/// Has every Claude Code that is connected, or whose limits show, tell them anew, and writes them down. Codex tells only what is
+/// in its sessions.
+pub fn refresh(c: &Choice) -> Result<(), String> {
+    let mut r = Ok(());
+    for p in places(c).into_iter().filter(|p| p.tool == Tool::Claude) {
+        let mut a = signed(Account { name: "Claude".into(), ..Default::default() }, &p.folder);
+        let known = std::fs::read_to_string(folder().join(&a.id)).ok().and_then(|t| J::parse(&t)).and_then(|j| own(&a.id, &j, unix_now()));
+        // One that was taken away stays away.
+        if c.off.contains(&a.id) || p.link != Link::Ours && known.is_none() {
+            continue;
+        }
+        match ask_claude(&p.folder, p.usual) {
+            Ok(v) => {
+                a.windows = v;
+                // What only its status line tells stays as it was.
+                let more = known.into_iter().flat_map(|k| k.windows).filter(|w| !a.windows.iter().any(|n| n.label == w.label)).collect::<Vec<_>>();
+                a.windows.extend(more);
+                r = r.and(keep(&a).map_err(|e| e.to_string()));
+            }
+            Err(e) => r = Err(e),
+        }
+    }
+    r
+}
+
 /// What agents tell: `hull agent` reads it from their hooks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
@@ -630,6 +727,19 @@ pub fn told(j: &J) -> Option<Told> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_code_answers_with_its_limits() {
+        let line = r#"{"type":"control_response","response":{"subtype":"success","request_id":"hull","response":{"rate_limits":{"five_hour":{"utilization":41,"resets_at":"2026-12-28T08:30:00.5+00:00"},"seven_day":{"utilization":93,"resets_at":"2026-12-29T09:30:00+05:30"},"seven_day_opus":null}}}}"#;
+        let v = answer(line, 0).unwrap().unwrap();
+        assert_eq!(v.iter().map(|w| (w.label.as_str(), (w.used * 100.0).round(), w.resets)).collect::<Vec<_>>(), [("5 h", 41.0, Some(1_798_446_600)), ("7 d", 93.0, Some(1_798_516_800))]);
+        // Started over since.
+        assert_eq!(answer(line, 1_798_446_600).unwrap().unwrap()[0].used, 0.0);
+        // No plan, a request it does not know, and what is no answer.
+        assert!(answer(r#"{"type":"control_response","response":{"subtype":"success","response":{"rate_limits":null}}}"#, 0).unwrap().is_err());
+        assert!(answer(r#"{"type":"control_response","response":{"subtype":"error","error":"x"}}"#, 0).unwrap().is_err());
+        assert!(answer(r#"{"type":"system"}"#, 0).is_none() && answer("x", 0).is_none());
+    }
 
     #[test]
     fn claude_code_is_connected_without_touching_the_rest() {

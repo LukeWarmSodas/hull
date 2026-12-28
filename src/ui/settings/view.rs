@@ -166,10 +166,9 @@ fn button_width(label: &str) -> f32 {
     draw::measure(label, &chip_text()) + 28.0
 }
 
-/// How many lines `text` takes in `w`.
-fn lines(text: &str, t: &Text, w: f32) -> f32 {
-    // A little less than the width: words do not break at its end.
-    (draw::measure(text, t) / (w * 0.94).max(1.0)).ceil().max(1.0)
+/// How high `text` is, wrapped in `w`.
+fn height(text: &str, t: &Text, w: f32) -> f32 {
+    draw::block(text, t, w, &[]).map_or(18.0, |b| b.h.ceil())
 }
 
 impl Page<'_> {
@@ -444,7 +443,7 @@ impl Page<'_> {
                 Row::Warn(t, label, key) => self.warn(c, t, label, key, y),
                 Row::Note(t) => {
                     let f = Text::new(12.5, theme::muted()).wrap();
-                    let h = lines(t, &f, self.cw) * 18.0;
+                    let h = height(t, &f, self.cw);
                     c.text(t, self.cx, y, self.cw, h + 2.0, &f);
                     y + h + 8.0
                 }
@@ -517,12 +516,12 @@ impl Page<'_> {
         let f = Text::new(12.5, theme::text()).wrap();
         let bw = button_width(label);
         let tw = self.cw - 62.0 - bw;
-        let h = (lines(t, &f, tw) * 18.0 + 16.0).max(42.0);
+        let h = (height(t, &f, tw) + 18.0).max(42.0);
         let r = R::new(self.cx, y + 2.0, self.cw, h);
         c.rrect(r.x, r.y, r.w, r.h, 10.0, WARN.alpha(0.12));
         c.rrect_line(r.x, r.y, r.w, r.h, 10.0, WARN.alpha(0.35), 1.0);
         c.icon(icon::WARN, r.x + 20.0, r.cy(), 16.0, WARN, 1.8);
-        let th = lines(t, &f, tw) * 18.0;
+        let th = height(t, &f, tw);
         c.text(t, r.x + 38.0, r.cy() - th / 2.0, tw, th + 2.0, &f);
         self.button(c, R::new(r.right() - 10.0 - bw, r.cy() - 15.0, bw, 30.0), label, Ctl::Button(key), false);
         r.bottom() + 14.0
@@ -565,7 +564,7 @@ impl Page<'_> {
         let y = y + LOOKS.len().div_ceil(n) as f32 * (gh + 10.0);
         let about = looks::current(self.cfg).map(|l| l.about).unwrap_or("This one is your own mix. A theme sets the colours, fonts and corners together.");
         let t = Text::new(12.5, theme::muted()).wrap();
-        let h = lines(about, &t, self.cw) * 18.0;
+        let h = height(about, &t, self.cw);
         c.text(about, self.cx, y + 2.0, self.cw, h + 2.0, &t);
         y + h + 4.0
     }
@@ -582,7 +581,7 @@ impl Page<'_> {
             Kind::Button(label) => button_width(label),
             Kind::Place => {
                 let spots = model::spots_for(self.cfg.zone_of(s.key)).0;
-                seg_width(model::hosts_for(s.key)) + if spots.is_empty() { 0.0 } else { seg_width(spots) + 8.0 }
+                seg_width(&model::HOSTS) + if spots.is_empty() { 0.0 } else { seg_width(spots) + 8.0 }
             }
             Kind::Tray(_) => seg_width(&TRAY_OPTS),
             Kind::Pin(_) => button_width("Unpin"),
@@ -712,7 +711,7 @@ impl Page<'_> {
             Kind::Button(label) => self.button(c, r, label, Ctl::Button(key), false),
             Kind::Place => {
                 let z = cfg.zone_of(key);
-                let hosts = model::hosts_for(key);
+                let hosts = &model::HOSTS;
                 self.segmented(c, r.x, cy, hosts, model::host_of(z).min(HOSTS.len() - 1), |j| Ctl::Host(key, j));
                 let (spots, zones) = model::spots_for(z);
                 if !spots.is_empty() {
@@ -900,17 +899,20 @@ impl Page<'_> {
     fn tooltip(&self, c: &mut Canvas, window: R) {
         let Some((i, say)) = self.tip.as_ref().filter(|_| self.s.list.is_none()) else { return };
         let t = Text::new(12.5, theme::text()).wrap();
-        let most = 300.0;
-        let w = (draw::measure(say, &t) + 2.0).min(most);
-        let h = lines(say, &t, if w < most { 1e4 } else { most }) * 18.0;
-        let (bw, bh) = (w + 24.0, h + 18.0);
+        // As wide as its longest line and as high as its lines.
+        let Some(mut b) = draw::block(say, &t, 300.0, &[]) else { return };
+        // Narrower as long as it takes no more lines: no word is left alone on the last one.
+        while let Some(n) = draw::block(say, &t, b.w - 6.0, &[]).filter(|n| n.h <= b.h + 0.5 && n.w < b.w) {
+            b = n;
+        }
+        let (bw, bh) = (b.w.ceil() + 24.0, b.h.ceil() + 16.0);
         let x = (i.cx() - 24.0).min(window.right() - 12.0 - bw).max(window.x + 12.0);
         let y = if i.bottom() + 4.0 + bh <= window.bottom() - 8.0 { i.bottom() + 4.0 } else { i.y - 4.0 - bh };
         c.shadow(x, y, bw, bh, 9.0, 0.8);
         c.rrect(x, y, bw, bh, 9.0, theme::solid());
         c.rrect(x, y, bw, bh, 9.0, theme::fill_sel());
         c.rrect_line(x, y, bw, bh, 9.0, theme::border().alpha(1.5), 1.0);
-        c.text(say, x + 12.0, y + 9.0, w + 2.0, h + 2.0, &t);
+        c.block(&b, x + 12.0, y + 8.0, t.color);
     }
 
     /// A command and its shortcut.
@@ -1096,7 +1098,7 @@ impl Page<'_> {
         // In the middle: what is under the pointer, or what to do.
         let drag = self.s.drag.as_ref().filter(|d| d.on);
         let say = match (drag, self.s.hover) {
-            (Some(d), _) => match p.drop_at(d.at.0, d.at.1, d.item == "island") {
+            (Some(d), _) => match p.drop_at(d.at.0, d.at.1) {
                 Some(_) => model::item_label(d.item).to_string(),
                 None if d.added => "Let go on the dock or the top bar".into(),
                 None if frame.contains(d.at.0, d.at.1) => format!("Let go to take {} away", model::item_label(d.item)),
@@ -1111,7 +1113,7 @@ impl Page<'_> {
         };
         c.text(&say, frame.x + 60.0, frame.cy() - 20.0, frame.w - 120.0, 40.0, &Text::new(13.0, theme::text_2()).center());
         // Where it would land.
-        if let Some(g) = drag.and_then(|d| p.drop_at(d.at.0, d.at.1, d.item == "island")) {
+        if let Some(g) = drag.and_then(|d| p.drop_at(d.at.0, d.at.1)) {
             let upright = !(if g.zone > 2 { &p.dock } else { &p.bar }).edge.vertical();
             let r = if upright { R::new(g.x - 1.5, g.y - 15.0, 3.0, 30.0) } else { R::new(g.x - 15.0, g.y - 1.5, 30.0, 3.0) };
             c.rrect(r.x, r.y, r.w, r.h, 1.5, theme::accent().lerp(theme::text(), 0.2));
