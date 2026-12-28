@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn a_drop_finds_its_place() {
         let controls = ["wifi:m", "bluetooth:m", "|", "mic"].map(String::from).to_vec();
-        let (placed, _) = quick_view::layout(&controls, 0, 0.0, 0.0, quick_view::INNER, |_| true);
+        let (placed, _) = quick_view::layout(&controls, 0, 0.0, 0.0, quick_view::INNER, |_| Some(quick_view::MOST));
         let b = [
             Board { frame: R::new(100.0, 100.0, 300.0, 120.0), on: On::Page { placed, k: 0.9, end: 2 } },
             Board { frame: R::new(100.0, 240.0, 300.0, 40.0), on: On::New },

@@ -25,11 +25,18 @@ const SIDE_MAX: f32 = SIDE_ROW * 7.5;
 /// Between its two columns.
 const SIDE_GAP: f32 = 4.0;
 /// Between a page's list and its last row, and around that row.
-const FOOT_GAP: f32 = 10.0;
+const FOOT_GAP: f32 = 8.0;
 /// The detail pages' header and their list's greatest height.
-const HEAD_H: f32 = 44.0;
+const HEAD_H: f32 = 40.0;
 const LIST_MAX: f32 = 372.0;
-const DETAIL_FOOT: f32 = 1.0 + FOOT_GAP + 36.0 + FOOT_GAP;
+const DETAIL_FOOT: f32 = 1.0 + FOOT_GAP + FOOT_ROW + FOOT_GAP;
+const FOOT_ROW: f32 = 30.0;
+/// Between a page's list and the line under it.
+const LIST_END: f32 = 8.0;
+/// A line in a large tile.
+const TILE_ROW: f32 = 30.0;
+/// The most lines in one.
+pub const MOST: usize = 4;
 
 /// Everything the panel shows, copied out of the app before drawing.
 pub struct View {
@@ -137,20 +144,23 @@ fn span(s: Size) -> usize {
     }
 }
 
-fn height_of(id: &str, s: Size) -> f32 {
+/// How high a control is; `lines`: of a large tile with a list, how many it has.
+fn height_of(id: &str, s: Size, lines: usize) -> f32 {
+    let n = lines.min(MOST) as f32;
     match (s, id) {
         (Size::Small, _) => 92.0,
         (Size::Medium, _) => 52.0,
         (Size::Large, "power") => 36.0,
-        (Size::Large, "media" | "cpu" | "memory" | "disk" | "network") => 64.0,
+        (Size::Large, "media") => 56.0,
+        (Size::Large, "cpu" | "memory" | "disk" | "network") => 44.0,
         (Size::Large, _) => 40.0,
         (Size::Full, "media") => 132.0,
         (Size::Full, "weather") => 52.0 + 86.0,
         (Size::Full, "timer") => 52.0 + 42.0,
-        (Size::Full, "limits") => 52.0 + 30.0 * 4.0 + 6.0,
-        (Size::Full, "volume") => 40.0 + 8.0 + 34.0 * 3.0 + 4.0,
-        (Size::Full, "mixer") => 44.0 + 36.0 * 4.0 + 6.0,
-        (Size::Full, _) => 52.0 + 34.0 * 4.0 + 6.0,
+        (Size::Full, "limits") => 46.0 + 24.0 * n + 8.0,
+        (Size::Full, "volume") => 40.0 + 8.0 + TILE_ROW * n.min(3.0) + 4.0,
+        (Size::Full, "mixer") => 44.0 + 32.0 * 4.0 + 6.0,
+        (Size::Full, _) => 48.0 + TILE_ROW * n + 6.0,
     }
 }
 
@@ -167,24 +177,22 @@ pub fn page_range(entries: &[String], page: usize) -> (usize, usize) {
 }
 
 /// Lays one page's controls out from (x0, y0) across `inner`, in their order, on four columns: each takes the next place
-/// that it fits in its row, else a new row. `shows`: whether a control has something to show now. Returns the places and
+/// that it fits in its row, else a new row. `lines`: how many lines a control has for a large tile, None when it has nothing to show now. Returns the places and
 /// the bottom. Pure.
-pub fn layout(entries: &[String], page: usize, x0: f32, y0: f32, inner: f32, shows: impl Fn(&str) -> bool) -> (Vec<Placed>, f32) {
+pub fn layout(entries: &[String], page: usize, x0: f32, y0: f32, inner: f32, lines: impl Fn(&str) -> Option<usize>) -> (Vec<Placed>, f32) {
     let (from, to) = page_range(entries, page);
     let col_w = (inner - GAP * 3.0) / 4.0;
     let mut out = Vec::new();
     let (mut y, mut col, mut row_h) = (y0, 0usize, 0.0f32);
     for (i, e) in entries.iter().enumerate().take(to).skip(from) {
         let Some((c, size)) = config::control_entry(e) else { continue };
-        if !shows(c.id) {
-            continue;
-        }
+        let Some(lines) = lines(c.id) else { continue };
         let n = span(size);
         if col + n > 4 {
             y += row_h + ROW_GAP;
             (col, row_h) = (0, 0.0);
         }
-        let h = height_of(c.id, size);
+        let h = height_of(c.id, size, lines);
         let w = col_w * n as f32 + GAP * (n - 1) as f32;
         out.push(Placed { at: i, id: c.id.to_string(), size, r: R::new(x0 + col as f32 * (col_w + GAP), y, w, h) });
         col += n;
@@ -204,8 +212,8 @@ fn missing(v: &View) -> Vec<usize> {
     (0..config::CONTROLS.len()).filter(|i| !v.controls.iter().any(|x| config::entry_id(x) == config::CONTROLS[*i].id)).collect()
 }
 
-fn shows(v: &View, id: &str) -> bool {
-    v.editing
+pub fn lines(v: &View, id: &str) -> Option<usize> {
+    let shows = v.editing
         || match id {
             "brightness" => v.bright.is_some(),
             "media" => v.media.is_some(),
@@ -213,14 +221,23 @@ fn shows(v: &View, id: &str) -> bool {
             "battery" => v.snap.battery.is_some(),
             "mic" => v.mic.is_some(),
             _ => true,
-        }
+        };
+    // No taller than its list; with an empty one there is a sentence, on two lines.
+    let n = match id {
+        "limits" => v.limits.len(),
+        "todo" => v.todos.len(),
+        "event" => v.events.len(),
+        "volume" => v.sound.outputs.len(),
+        _ => MOST,
+    };
+    shows.then_some(if n == 0 { 2 } else { n.min(MOST) })
 }
 
 /// The grid page that shows: (the panel's height, how tall its controls are, how much of them shows). They scroll when the
 /// screen has no room for all.
 pub fn grid_height(v: &View) -> (f32, f32, f32) {
     let head = PAD + if v.editing { EDIT_HEAD } else { 0.0 };
-    let (_, bottom) = layout(&v.controls, v.page, 0.0, 0.0, INNER, |id| shows(v, id));
+    let (_, bottom) = layout(&v.controls, v.page, 0.0, 0.0, INNER, |id| lines(v, id));
     let all = bottom.max(if v.editing { 56.0 } else { 0.0 });
     let mut foot = 14.0;
     if v.editing || pages(&v.controls) > 1 {
@@ -408,16 +425,33 @@ fn load_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
     card(c, r, 14.0, v.hot(act));
     let label = config::control(id).map(|c| c.label).unwrap_or("");
     let col = if t.warn { theme::low() } else { theme::accent() };
-    c.icon(t.icon, r.x + 22.0, r.cy(), 18.0, theme::text_2(), 1.7);
-    c.text(label, r.x + 42.0, r.y + 13.0, 120.0, 18.0, &Text::new(12.5, theme::text()).w(600));
-    c.text(&t.sub, r.x + 42.0, r.y + 32.0, 150.0, 16.0, &Text::new(11.5, theme::muted()).num());
-    let g = R::new(r.right() - 116.0, r.y + 14.0, 102.0, r.h - 28.0);
+    // All on one line, as on its page.
+    let name = Text::new(12.5, theme::text()).w(600);
+    let x = r.x + 40.0;
+    let after = x + draw::measure(label, &name) + 10.0;
+    let g = R::new(r.right() - 110.0, r.y + 11.0, 96.0, r.h - 22.0);
+    // "10.0 of 16.0 GB", "212 GB free": what there is room for.
+    let sub = match id {
+        "memory" => used_of(&v.load),
+        "disk" => t.sub.split(" on ").next().unwrap_or("").to_string(),
+        _ => t.sub.clone(),
+    };
+    c.icon(t.icon, r.x + 21.0, r.cy(), 17.0, theme::text_2(), 1.7);
+    c.text(label, x, r.y, 120.0, r.h, &name);
+    c.text(&sub, after, r.y, g.x - after - 8.0, r.h, &Text::new(11.5, theme::muted()).num());
     match id {
         "disk" => meter(c, R::new(g.x, r.cy() - 3.0, g.w, 6.0), t.level.unwrap_or(0.0), col),
         "network" => c.bars(g, &extras::scaled(&t.graph), col.alpha(0.85)),
         _ => c.bars(g, &t.graph, col.alpha(0.85)),
     }
     hits.push((r, act));
+}
+
+/// "10.0 of 16.0 GB": the unit once, where it is the same.
+fn used_of(l: &sys::load::Load) -> String {
+    let (used, all) = (sys::load::size(l.memory_used), sys::load::size(l.memory_total));
+    let used = used.split_once(' ').filter(|(_, u)| all.ends_with(u)).map(|(n, _)| n.to_string()).unwrap_or(used);
+    format!("{used} of {all}")
 }
 
 /// How full something is, as a line.
@@ -543,7 +577,7 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
                 note(c, "Nothing to do. Type + in the search to add something.");
             }
             for (k, i) in order.into_iter().take(4).enumerate() {
-                todo_row(c, v, i, R::new(r.x + 4.0, top + k as f32 * 34.0, r.w - 8.0, 34.0), hits);
+                todo_row(c, v, i, R::new(r.x + 4.0, r.y + 48.0 + k as f32 * TILE_ROW, r.w - 8.0, TILE_ROW), hits);
             }
         }
         "event" => {
@@ -551,7 +585,7 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
                 note(c, "Nothing this week");
             }
             for (k, e) in v.events.iter().take(4).enumerate() {
-                event_row(c, e, R::new(r.x + 2.0, top + k as f32 * 34.0, r.w - 4.0, 34.0));
+                event_row(c, e, R::new(r.x + 2.0, r.y + 48.0 + k as f32 * TILE_ROW, r.w - 4.0, TILE_ROW));
             }
         }
         _ => {
@@ -559,7 +593,7 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
                 note(c, "Not set up yet. Click to see how.");
             }
             for (k, a) in v.limits.iter().take(4).enumerate() {
-                let r = R::new(r.x + 10.0, top + k as f32 * 30.0, r.w - 20.0, 30.0);
+                let r = R::new(r.x + 10.0, r.y + 46.0 + k as f32 * 24.0, r.w - 20.0, 24.0);
                 c.company(&a.name, r.x + 8.0, r.cy(), 14.0);
                 limit_pair(c, &a.windows[..a.windows.len().min(2)], R::new(r.x + 24.0, r.y, r.w - 24.0, r.h));
             }
@@ -593,7 +627,7 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
             let l = R::new(r.x, r.y + 48.0, r.w, r.h - 48.0);
             card(c, l, 12.0, false);
             for (i, o) in v.sound.outputs.iter().take(3).enumerate() {
-                output_row(c, v, i, o, R::new(l.x + 2.0, l.y + 2.0 + i as f32 * 34.0, l.w - 4.0, 34.0), hits);
+                output_row(c, v, i, o, R::new(l.x + 2.0, l.y + 2.0 + i as f32 * TILE_ROW, l.w - 4.0, TILE_ROW), hits);
             }
         }
         ("media", s) => media(c, v, r, s, hits),
@@ -607,21 +641,21 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
                 c.text("Nothing is playing sound", r.x, r.y + 44.0, r.w, r.h - 50.0, &Text::new(12.0, theme::faint()).center());
             }
             for (i, _) in apps.iter().take(4).enumerate() {
-                app_row(c, v, i, R::new(r.x + 10.0, r.y + 44.0 + i as f32 * 36.0, r.w - 20.0, 36.0), hits);
+                app_row(c, v, i, R::new(r.x + 10.0, r.y + 44.0 + i as f32 * 32.0, r.w - 20.0, 32.0), hits);
             }
         }
         ("wifi" | "bluetooth", Size::Full) => {
             card(c, r, 14.0, false);
             head_row(c, v, id, r, hits);
-            let (mut y, x, w) = (r.y + 52.0, r.x + 4.0, r.w - 8.0);
+            let (mut y, x, w) = (r.y + 48.0, r.x + 4.0, r.w - 8.0);
             let note = |c: &mut draw::Canvas, s: &str| c.text(s, r.x + 12.0, r.y + 52.0, r.w - 24.0, r.h - 60.0, &Text::new(12.0, theme::faint()).center().wrap());
             if id == "wifi" {
                 match &v.nets {
                     _ if !radio_on(v.snap.wifi) => note(c, "Wi-Fi is off"),
                     Some(Ok(n)) => {
                         for (i, _) in n.iter().take(4).enumerate() {
-                            net_row(c, v, i, R::new(x, y, w, 34.0), hits);
-                            y += 34.0;
+                            net_row(c, v, i, R::new(x, y, w, TILE_ROW), hits);
+                            y += TILE_ROW;
                         }
                     }
                     Some(Err(wifi::Why::Location)) => note(c, "Turn on location in Windows to list networks"),
@@ -633,8 +667,8 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
                     _ if !radio_on(v.snap.bluetooth) => note(c, "Bluetooth is off"),
                     Some(d) if !d.is_empty() => {
                         for (i, _) in d.iter().take(4).enumerate() {
-                            device_row(c, v, i, R::new(x, y, w, 34.0), hits);
-                            y += 34.0;
+                            device_row(c, v, i, R::new(x, y, w, TILE_ROW), hits);
+                            y += TILE_ROW;
                         }
                     }
                     Some(_) => note(c, "No devices yet"),
@@ -771,7 +805,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
     let a = match size {
         Size::Full => 84.0,
         Size::Medium => 34.0,
-        _ => 44.0,
+        _ => 40.0,
     };
     let inset = if size == Size::Full { 12.0 } else { (r.h - a) / 2.0 };
     let art = R::new(r.x + inset.min(12.0), r.y + inset, a, a);
@@ -1000,6 +1034,8 @@ enum Row {
     Day(usize),
     Clock,
     Buttons,
+    /// Add something, and beside it clear what is done.
+    TodoDo,
     Todo(usize),
     /// An account with an AI plan; then its limits, two from the second number on.
     Plan(usize),
@@ -1022,16 +1058,17 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::DevOpen(_) => 12.0 + 34.0 + if v.error.is_some() { 20.0 } else { 0.0 },
         Row::Pin => 96.0,
         Row::Volume => 48.0,
-        Row::Button(..) => 40.0,
-        Row::Screen(_) => 70.0,
-        Row::Meter(_) => 34.0,
-        Row::Sky => 74.0,
-        Row::Clock => 92.0,
-        Row::Buttons => 42.0,
+        Row::Button(..) | Row::TodoDo => 36.0,
+        Row::Screen(_) => 62.0,
+        Row::Meter(_) => 32.0,
+        Row::Sky => 56.0,
+        Row::Day(_) => 28.0,
+        Row::Clock => 82.0,
+        Row::Buttons => 38.0,
         // A little air between two accounts.
         Row::Plan(a) => 24.0 + if *a > 0 { PLAN_GAP } else { 0.0 },
         Row::Limit(..) => 22.0,
-        _ => 38.0,
+        _ => 32.0,
     }
 }
 
@@ -1128,7 +1165,6 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
             Some(w) => {
                 out.push(Row::Sky);
                 out.extend((0..w.days.len()).map(Row::Day));
-                out.push(Row::Button(Act::Place, "Another place", icon::PENCIL));
             }
             None => {
                 let t = v.tell("weather").map(|t| t.sub.clone()).unwrap_or_default();
@@ -1136,17 +1172,14 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.push(Row::Button(Act::Place, "Choose a place", icon::PENCIL));
             }
         },
-        Detail::Timer => out.extend([Row::Clock, Row::Buttons, Row::Note("Or type it in the search: timer 1h30 tea".into())]),
+        Detail::Timer => out.extend([Row::Clock, Row::Buttons]),
         Detail::Todo => {
             out.extend((0..v.todos.len()).filter(|i| !v.todos[*i].done).map(Row::Todo));
             out.extend((0..v.todos.len()).filter(|i| v.todos[*i].done).map(Row::Todo));
             if v.todos.is_empty() {
                 out.push(Row::Note("Nothing to do.".into()));
             }
-            out.push(Row::Button(Act::TodoAdd, "Add something", icon::PLUS));
-            if v.todos.iter().any(|t| t.done) {
-                out.push(Row::Button(Act::TodoClear, "Clear what is done", icon::TRASH));
-            }
+            out.push(Row::TodoDo);
         }
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
@@ -1172,7 +1205,7 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
 pub fn detail_height(v: &View, d: Detail) -> (f32, f32, f32) {
     let list: f32 = rows(v, d).iter().map(|r| row_h(v, r)).sum();
     let shown = list.min(LIST_MAX).min((v.room - PAD - HEAD_H - 6.0 - DETAIL_FOOT).max(80.0));
-    (PAD + HEAD_H - 4.0 + shown + 10.0 + DETAIL_FOOT, list, shown)
+    (PAD + HEAD_H - 4.0 + shown + LIST_END + DETAIL_FOOT, list, shown)
 }
 
 fn pill(c: &mut draw::Canvas, v: &View, act: Act, label: &str, r: R, strong: bool, danger: bool) {
@@ -1199,7 +1232,7 @@ fn switch(c: &mut draw::Canvas, r: R, on: f32, hot: bool) {
 
 /// Where a page's list begins and ends, from the row under it.
 pub fn list_span(foot: R) -> (f32, f32) {
-    (M + PAD + HEAD_H - 4.0, foot.y - 1.0 - FOOT_GAP - 10.0)
+    (M + PAD + HEAD_H - 4.0, foot.y - 1.0 - FOOT_GAP - LIST_END)
 }
 
 /// Around the control the keyboard is on.
@@ -1277,10 +1310,10 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     thumb(c, M + W - 6.0, clip, list_h, v.scroll);
     hits.extend(clipped(own, clip));
     // Windows' own settings for it.
-    let fy = clip.bottom() + 10.0;
+    let fy = clip.bottom() + LIST_END;
     c.rect(x0, fy, INNER, 1.0, theme::border());
     // As far from the line as from the panel's sides.
-    let f = R::new(M + FOOT_GAP, fy + 1.0 + FOOT_GAP, W - FOOT_GAP * 2.0, 36.0);
+    let f = R::new(M + FOOT_GAP, fy + 1.0 + FOOT_GAP, W - FOOT_GAP * 2.0, FOOT_ROW);
     let act = Act::WindowsSettings(d);
     if v.hot(act) {
         c.rrect(f.x, f.y, f.w, f.h, 9.0, theme::fill_hover());
@@ -1289,6 +1322,15 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     c.text(more, f.x + 10.0, f.y, f.w - 40.0, f.h, &Text::new(12.5, theme::text_2()).w(500));
     c.icon(icon::CHEVRON, f.right() - 14.0, f.cy(), 12.0, theme::faint(), 1.8);
     hits.push((f, act));
+}
+
+fn row_button(c: &mut draw::Canvas, v: &View, act: Act, label: &str, ic: &'static str, p: R, hits: &mut Vec<(R, Act)>) {
+    c.with_transform(press_scale(v, act), p.cx(), p.cy(), 0.0, 0.0, |c| {
+        card(c, p, 9.0, v.hot(act));
+        c.icon(ic, p.x + 17.0, p.cy(), 14.0, theme::text_2(), 1.8);
+        c.text(label, p.x + 34.0, p.y, p.w - 40.0, p.h, &Text::new(12.5, theme::text_2()).w(500));
+    });
+    hits.push((p, act));
 }
 
 fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R, Act)>) {
@@ -1390,14 +1432,15 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
                 b(Act::Pin(false), "No", p.right() - 70.0, 56.0, p.y + 38.0, false, false, c, hits);
             }
         }
-        Row::Button(act, label, ic) => {
+        Row::Button(act, label, ic) => row_button(c, v, *act, label, ic, R::new(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - 6.0), hits),
+        Row::TodoDo => {
             let p = R::new(r.x + 4.0, r.y + 4.0, r.w - 8.0, r.h - 6.0);
-            c.with_transform(press_scale(v, *act), p.cx(), p.cy(), 0.0, 0.0, |c| {
-                card(c, p, 10.0, v.hot(*act));
-                c.icon(ic, p.x + 17.0, p.cy(), 14.0, theme::text_2(), 1.8);
-                c.text(label, p.x + 34.0, p.y, p.w - 40.0, p.h, &Text::new(12.5, theme::text_2()).w(500));
-            });
-            hits.push((p, *act));
+            let done = v.todos.iter().any(|t| t.done);
+            let w = if done { (p.w - 6.0) / 2.0 } else { p.w };
+            row_button(c, v, Act::TodoAdd, "Add something", icon::PLUS, R::new(p.x, p.y, w, p.h), hits);
+            if done {
+                row_button(c, v, Act::TodoClear, "Clear what is done", icon::TRASH, R::new(p.right() - w, p.y, w, p.h), hits);
+            }
         }
         Row::Volume => slider(c, v, "volume", R::new(r.x + 6.0, r.y + 2.0, r.w - 12.0, 40.0), hits),
         Row::Output(i) => {
@@ -1427,7 +1470,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let Some(s) = v.lights.get(*i) else { return };
             let name = if s.way == sys::monitors::Way::Hdr { format!("{} (HDR)", s.name) } else { s.name.clone() };
             c.text(&name, r.x + 8.0, r.y, r.w - 16.0, 22.0, &Text::new(12.0, theme::text_2()).w(500));
-            let b = R::new(r.x + 6.0, r.y + 24.0, r.w - 12.0, 38.0);
+            let b = R::new(r.x + 6.0, r.y + 22.0, r.w - 12.0, 34.0);
             bar(c, b, Some(s.percent as f32 / 100.0), false, true, |c, x, y, col| c.icon(icon::SUN, x, y, 17.0, col, 1.8));
             hits.push((b, Act::Screen(*i)));
         }
@@ -1435,12 +1478,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let l = &v.load;
             let (ic, name, value, sub, part, g) = match i {
                 0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), String::new(), l.cpu, Some(v.graphs[0].clone())),
-                1 => {
-                    // "10.0 of 16.0 GB": the unit once, where it is the same.
-                    let (used, all) = (sys::load::size(l.memory_used), sys::load::size(l.memory_total));
-                    let used = used.split_once(' ').filter(|(_, u)| all.ends_with(u)).map(|(n, _)| n.to_string()).unwrap_or(used);
-                    (icon::MEMORY, "Memory".into(), extras::percent(l.memory), format!("{used} of {all}"), l.memory, Some(v.graphs[1].clone()))
-                }
+                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), used_of(l), l.memory, Some(v.graphs[1].clone())),
                 2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
                 n => {
                     let Some(d) = l.disks.get(n - 3) else { return };
@@ -1462,10 +1500,21 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Sky => {
             let Some(w) = &v.weather else { return };
-            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 38.0, r.y + 34.0, 46.0, theme::accent(), 1.3);
-            c.text(&format!("{}°", w.degrees), r.x + 78.0, r.y + 4.0, 110.0, 44.0, &Text::new(34.0, theme::text()).w(600).num());
-            c.text(sys::weather::sky(w.code).1, r.x + 80.0, r.y + 46.0, r.w - 90.0, 20.0, &Text::new(12.5, theme::muted()));
-            c.text(&config::get().weather_place, r.x + 150.0, r.y + 8.0, r.w - 160.0, 20.0, &Text::new(12.0, theme::text_2()).w(500).right());
+            // Now, where, and a pencil for another place: one line.
+            let y = r.y + 24.0;
+            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 28.0, y, 34.0, theme::accent(), 1.4);
+            let (now, t) = (format!("{}°", w.degrees), Text::new(28.0, theme::text()).w(600).num());
+            c.text(&now, r.x + 54.0, y - 20.0, 90.0, 40.0, &t);
+            let x = r.x + 54.0 + draw::measure(&now, &t) + 14.0;
+            let b = R::new(r.right() - 36.0, y - 15.0, 30.0, 30.0);
+            let place = config::get().weather_place.clone();
+            c.text(&place, x, y - 18.0, b.x - x - 6.0, 18.0, &Text::new(12.5, theme::text()).w(500));
+            c.text(sys::weather::sky(w.code).1, x, if place.is_empty() { y - 8.0 } else { y }, b.x - x - 6.0, 17.0, &Text::new(11.5, theme::muted()));
+            if v.hot(Act::Place) {
+                c.rrect(b.x, b.y, b.w, b.h, 10.0, theme::fill_hover());
+            }
+            c.with_transform(press_scale(v, Act::Place), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(icon::PENCIL, b.cx(), b.cy(), 14.0, theme::text_2(), 1.7));
+            hits.push((b, Act::Place));
         }
         Row::Day(i) => {
             let Some((d, first)) = v.weather.as_ref().and_then(|w| Some((w.days.get(*i)?, w.days.first()?.day))) else { return };
@@ -1477,12 +1526,12 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Clock => {
             let t = v.tell("timer").cloned();
-            let (value, level, full) = t.filter(|_| v.timer).map(|t| (t.value, t.level.unwrap_or(0.0), t.full)).unwrap_or(("0:00".into(), 0.0, "How long?".into()));
-            c.text(&value, r.x, r.y + 6.0, r.w, 48.0, &Text::new(38.0, if v.timer { theme::text() } else { theme::dim() }).w(600).num().center());
-            c.text(&full, r.x, r.y + 52.0, r.w, 18.0, &Text::new(12.0, theme::muted()).center());
-            meter(c, R::new(r.x + 30.0, r.y + 78.0, r.w - 60.0, 5.0), level, theme::accent());
+            let (value, level, full) = t.filter(|_| v.timer).map(|t| (t.value, t.level.unwrap_or(0.0), t.full)).unwrap_or(("0:00".into(), 0.0, "How long? Or type it in the search: timer 1h30 tea".into()));
+            c.text(&value, r.x, r.y + 2.0, r.w, 42.0, &Text::new(34.0, if v.timer { theme::text() } else { theme::dim() }).w(600).num().center());
+            c.text(&full, r.x, r.y + 46.0, r.w, 18.0, &Text::new(12.0, theme::muted()).center());
+            meter(c, R::new(r.x + 30.0, r.y + 71.0, r.w - 60.0, 5.0), level, theme::accent());
         }
-        Row::Buttons => timer_buttons(c, v, R::new(r.x + 6.0, r.y + 6.0, r.w - 12.0, 30.0), hits),
+        Row::Buttons => timer_buttons(c, v, R::new(r.x + 6.0, r.y + 5.0, r.w - 12.0, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
         Row::Plan(a) => {
             let Some(p) = v.limits.get(*a) else { return };
@@ -1532,7 +1581,7 @@ pub fn paint_grid(c: &mut draw::Canvas, v: &View, page_x: f32, hits: &mut Vec<(R
         if off.abs() >= W - 0.5 && p != v.page {
             continue;
         }
-        let (placed, _) = layout(&v.controls, p, x0 + off, top, INNER, |id| shows(v, id));
+        let (placed, _) = layout(&v.controls, p, x0 + off, top, INNER, |id| lines(v, id));
         let mut own = Vec::new();
         controls(c, v, &placed, &mut own);
         if p == v.page {
@@ -1754,7 +1803,7 @@ mod tests {
     #[test]
     fn controls_flow_on_four_columns() {
         let e = v(&["wifi:m", "airplane", "dnd", "volume", "dark:s", "bluetooth:m", "awake:m"]);
-        let (p, bottom) = layout(&e, 0, 0.0, 0.0, 308.0, |_| true);
+        let (p, bottom) = layout(&e, 0, 0.0, 0.0, 308.0, |_| Some(MOST));
         // Half, a quarter, a quarter: one row; the volume its own; then a quarter and a half, and what no longer fits below.
         assert_eq!(p[0].r.y, p[2].r.y);
         assert!(p[3].r.y > p[2].r.y && p[3].r.w == 308.0);
@@ -1762,7 +1811,7 @@ mod tests {
         assert!(p[6].r.y > p[5].r.y && p[6].r.x == 0.0);
         assert_eq!(bottom, p[6].r.bottom());
         // Something that shows nothing now takes no room.
-        let (q, _) = layout(&e, 0, 0.0, 0.0, 308.0, |id| id != "volume");
+        let (q, _) = layout(&e, 0, 0.0, 0.0, 308.0, |id| (id != "volume").then_some(MOST));
         assert_eq!(q.len(), 6);
     }
 
@@ -1771,7 +1820,7 @@ mod tests {
         let e = v(&["wifi", "|", "mic", "lock", "|"]);
         assert_eq!(pages(&e), 3);
         assert_eq!((page_range(&e, 0), page_range(&e, 1), page_range(&e, 2)), ((0, 1), (2, 4), (5, 5)));
-        let (p, _) = layout(&e, 1, 0.0, 0.0, 308.0, |_| true);
+        let (p, _) = layout(&e, 1, 0.0, 0.0, 308.0, |_| Some(MOST));
         assert_eq!(p.iter().map(|p| p.at).collect::<Vec<_>>(), [2, 3]);
         // A drop: before the control it is left of, or at the page's end.
         assert_eq!(place_for(&p, 4, 0.0, 10.0), 2);

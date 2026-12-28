@@ -19,7 +19,7 @@ use crate::ui::quick_view::{self, View};
 use crate::ui::{App, gdi, topbar};
 
 const WARN: Color = hex(0xf5a524, 1.0);
-const ROW: f32 = 46.0;
+const ROW: f32 = 40.0;
 const SLIDER_W: f32 = 180.0;
 /// The bar along the bottom that offers a restart.
 const FOOT: f32 = 50.0;
@@ -351,7 +351,7 @@ impl Page<'_> {
     /// Chips that wrap, from `y`: their place, what they say, an icon and what they do. Returns the bottom. At most
     /// `most` lines, the last chip then showing the rest.
     fn chips(&mut self, c: &mut Canvas, items: &[(String, &'static str, Ctl)], y: f32, most: Option<usize>, after: bool) -> f32 {
-        const H: f32 = 30.0;
+        const H: f32 = 28.0;
         let wide = |label: &str| draw::measure(label, &chip_text()) + 38.0;
         let more = |n: usize| wide(&format!("{n} more")) - 14.0;
         let mut at: Vec<R> = Vec::new();
@@ -479,7 +479,7 @@ impl Page<'_> {
 
     /// An account or a program that could have one: its logo, whose it is, a line about it, and its buttons.
     fn account(&mut self, c: &mut Canvas, y: f32, company: &str, title: &str, sub: &str, buttons: &[(&str, Ctl)]) -> f32 {
-        const H: f32 = 52.0;
+        const H: f32 = 46.0;
         let cy = y + H / 2.0;
         let tile = R::new(self.cx, cy - 16.0, 32.0, 32.0);
         if matches!(company, "Claude" | "Codex") {
@@ -517,7 +517,7 @@ impl Page<'_> {
         let f = Text::new(12.5, theme::text()).wrap();
         let bw = button_width(label);
         let tw = self.cw - 62.0 - bw;
-        let h = (lines(t, &f, tw) * 18.0 + 20.0).max(46.0);
+        let h = (lines(t, &f, tw) * 18.0 + 16.0).max(42.0);
         let r = R::new(self.cx, y + 2.0, self.cw, h);
         c.rrect(r.x, r.y, r.w, r.h, 10.0, WARN.alpha(0.12));
         c.rrect_line(r.x, r.y, r.w, r.h, 10.0, WARN.alpha(0.35), 1.0);
@@ -618,7 +618,7 @@ impl Page<'_> {
         }
         let (x, cy) = if under {
             bottom += 34.0;
-            (self.cx, y + ROW + 8.0)
+            (self.cx, y + ROW + 12.0)
         } else {
             (self.cx + self.cw - control, cy)
         };
@@ -971,7 +971,7 @@ impl Page<'_> {
         let mut y = y + 4.0;
         let mut boards = Vec::new();
         for first in (0..n).step_by(across) {
-            let pages: Vec<_> = (first..(first + across).min(n)).map(|p| (p, quick_view::layout(&v.controls, p, 0.0, 0.0, quick_view::INNER, |_| true))).collect();
+            let pages: Vec<_> = (first..(first + across).min(n)).map(|p| (p, quick_view::layout(&v.controls, p, 0.0, 0.0, quick_view::INNER, |id| quick_view::lines(&v, id).or(Some(quick_view::MOST))))).collect();
             if n > 1 {
                 for (i, (p, _)) in pages.iter().enumerate() {
                     c.text(&format!("Page {}", p + 1), self.cx + i as f32 * (w + GAP), y, w, 20.0, &Text::new(12.0, theme::muted()).w(500));
