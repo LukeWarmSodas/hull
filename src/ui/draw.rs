@@ -1816,6 +1816,8 @@ impl Canvas<'_> {
     /// made once for each corner and stretched between them ([`Shadows`]).
     pub fn shadow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, strength: f32) {
         let r = corner(w, h, r);
+        // Under something light it is seen much more.
+        let strength = strength * if theme::light() { 0.6 } else { 1.0 };
         let radius = (r * self.px).round() as u32;
         let Some((b, cut)) = self.shadows.get(self.rt, radius, self.px) else { return };
         // On whole pixels, or the parts would show where they meet.

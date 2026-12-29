@@ -867,11 +867,11 @@ fn render(a: &mut App) {
                     let mut kx = r.right() - 10.0;
                     for k in keys.iter().rev() {
                         kx -= key_width(k);
-                        key(c, k, kx, r.cy());
+                        c.kbd(k, kx, r.cy());
                         kx -= 4.0;
                     }
                 } else if on {
-                    key(c, "↵", r.right() - 10.0 - key_width("↵"), r.cy());
+                    c.kbd("↵", r.right() - 10.0 - key_width("↵"), r.cy());
                 } else {
                     c.text(kind, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, theme::muted()).right());
                 }
@@ -911,19 +911,11 @@ fn key_width(k: &str) -> f32 {
     (draw::measure(k, &Text::new(11.0, theme::muted()).mono()) + 10.0).max(20.0)
 }
 
-/// A key: a plain fill, as everything on a panel.
-fn key(c: &mut draw::Canvas, k: &str, x: f32, cy: f32) {
-    let w = key_width(k);
-    c.rrect(x, cy - 10.0, w, 20.0, 6.0, theme::fill());
-    c.text(k, x, cy - 10.0, w, 20.0, &Text::new(11.0, theme::muted()).mono().center());
-}
-
 /// What the keys do, in the last line of a panel (here and in the clipboard history), `FOOT` high from `y` on.
 pub(super) fn keys_row(c: &mut draw::Canvas, mut x: f32, y: f32, keys: &[(&str, &str)]) {
     let t = Text::new(11.5, theme::muted());
     for (k, label) in keys {
-        key(c, k, x, y + FOOT / 2.0);
-        x += key_width(k) + 7.0;
+        x += c.kbd(k, x, y + FOOT / 2.0) + 7.0;
         let w = draw::measure(label, &t);
         c.text(label, x, y, w + 2.0, FOOT, &t);
         x += w + 16.0;
