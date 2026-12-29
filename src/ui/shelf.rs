@@ -348,7 +348,7 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
     }
     c.with_transform(grown, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if t.open || (hover && !t.offered) {
-            c.rrect(r.x, r.y, r.w, r.h, round::ROW, if t.open { theme::fill_sel() } else { theme::fill_hover() });
+            c.rrect(r.x, r.y, r.w, r.h, r.w * draw::LOGO_CORNER, if t.open { theme::fill_sel() } else { theme::fill_hover() });
         }
         if t.count == 0 {
             c.icon(icon::SHELF, r.cx(), r.cy(), r.w * 0.5, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);
