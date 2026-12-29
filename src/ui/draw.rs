@@ -2185,8 +2185,7 @@ impl Canvas<'_> {
     pub fn kbd(&mut self, label: &str, x: f32, cy: f32) -> f32 {
         let t = Text::new(11.0, theme::muted()).mono().center();
         let w = (measure(label, &t) + 10.0).max(20.0);
-        self.rrect(x, cy - 10.0, w, 20.0, 5.0, theme::fill());
-        self.rrect_line(x, cy - 10.0, w, 20.0, 5.0, theme::border(), 1.0);
+        self.rrect(x, cy - 10.0, w, 20.0, 6.0, theme::fill_hover());
         self.text(label, x, cy - 10.0, w, 20.0, &t);
         w
     }
@@ -2195,7 +2194,6 @@ impl Canvas<'_> {
     fn tinted_tile(&mut self, r: R, radius: f32) -> Color {
         let c = theme::accent();
         self.rrect(r.x, r.y, r.w, r.h, radius, c.alpha(0.24));
-        self.rrect_line(r.x, r.y, r.w, r.h, radius, c.alpha(0.34), 1.0);
         // Any colour can be the accent: it goes towards the text's until it can be read.
         c.lerp(theme::text(), 0.3)
     }
