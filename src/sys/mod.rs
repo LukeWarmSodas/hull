@@ -30,6 +30,8 @@ pub mod plans;
 pub mod power;
 pub mod rollback;
 pub mod shell_hide;
+pub mod eject;
+pub mod ocr;
 pub mod snap;
 pub mod startup;
 pub mod status;

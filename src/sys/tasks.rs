@@ -305,6 +305,46 @@ pub fn close(hwnd: HWND) {
     }
 }
 
+/// The program behind a window: its process and path. A Store app's window is Windows' own frame around the app's.
+pub fn program_of(hwnd: HWND) -> Option<(u32, String)> {
+    unsafe extern "system" fn other(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let p = unsafe { &mut *(l.0 as *mut (u32, u32)) };
+        let pid = util::window_pid(h);
+        if pid != p.0 {
+            p.1 = pid;
+        }
+        (p.1 == 0).into()
+    }
+    let pid = util::window_pid(hwnd);
+    let path = util::process_path(pid)?;
+    if !util::file_name(&path).eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+        return Some((pid, path));
+    }
+    let mut p = (pid, 0u32);
+    unsafe {
+        let _ = EnumChildWindows(Some(hwnd), Some(other), LPARAM(&mut p as *mut _ as isize));
+    }
+    (p.1 != 0).then(|| util::process_path(p.1).map(|path| (p.1, path))).flatten()
+}
+
+/// Ends the program behind a window at once; what it has not saved is lost. Explorer is Windows' desktop too: only the window
+/// closes. The error is for the user.
+pub fn force_quit(hwnd: HWND) -> Result<(), String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    let (pid, path) = program_of(hwnd).ok_or("Windows does not say which app that is")?;
+    if pid == std::process::id() || util::file_name(&path).eq_ignore_ascii_case("explorer.exe") {
+        close(hwnd);
+        return Ok(());
+    }
+    unsafe {
+        let p = OpenProcess(PROCESS_TERMINATE, false, pid).map_err(|_| "Windows does not let Hull end that app (it may run as administrator)")?;
+        let r = TerminateProcess(p, 1);
+        let _ = CloseHandle(p);
+        r.map_err(|e| e.message())
+    }
+}
+
 pub fn is_foreground(hwnd: HWND) -> bool {
     front() == hwnd
 }

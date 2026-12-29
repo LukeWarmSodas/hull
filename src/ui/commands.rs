@@ -5,6 +5,8 @@
 //! Keys are written "Win+Shift+C". "Win" alone is a tap of the Windows key. The user's own are in the settings file
 //! (`[keys]`), only where they differ from the ones here.
 
+use windows::Win32::Foundation::HWND;
+
 use super::config::Config;
 use super::draw::icon;
 use super::{launcher, notif, quick, with_app};
@@ -34,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 69] = [
+pub const COMMANDS: [Command; 73] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -50,6 +52,7 @@ pub const COMMANDS: [Command; 69] = [
     cmd(OPEN, "project", "Project to a screen", icon::PROJECT, &[]),
     cmd(OPEN, "cast", "Cast", icon::CAST, &[]),
     cmd(OPEN, "keyboard", "Keyboard layouts", icon::KEYBOARD, &[]),
+    cmd(OPEN, "eject", "Eject a USB drive", icon::USB, &[]),
     cmd(OPEN, "windows-settings", "Windows settings", icon::SETTINGS, &[]),
     cmd(WIN, "desktop", "Show desktop", icon::DESKTOP, &["Win+D"]),
     cmd(WIN, "minimize-all", "Minimize all windows", icon::MINIMIZE, &["Win+M"]),
@@ -59,6 +62,7 @@ pub const COMMANDS: [Command; 69] = [
     cmd(WIN, "snap-up", "Maximize or snap up", icon::WINDOW, &["Win+Up"]),
     cmd(WIN, "snap-down", "Restore or snap down", icon::WINDOW, &["Win+Down"]),
     cmd(WIN, "close-window", "Close the window in front", icon::CLOSE, &[]),
+    cmd(WIN, "force-quit", "Force quit the app in front", icon::WARN, &[]),
     cmd(WIN, "switch-windows", "Switch to the last window", icon::WINDOW, &[]),
     cmd(WIN, "desktop-next", "Next desktop", icon::CHEVRON, &[]),
     cmd(WIN, "desktop-previous", "Previous desktop", icon::CHEVRON_LEFT, &[]),
@@ -81,12 +85,14 @@ pub const COMMANDS: [Command; 69] = [
     cmd(SWITCH, "nightlight", "Night light settings", icon::SUNSET, &[]),
     cmd(SOUND, "mic", "Mute the microphone", icon::MIC, &[]),
     cmd(SOUND, "mute", "Mute", icon::SPEAKER, &[]),
+    cmd(SOUND, "next-output", "Switch sound output", icon::HEADPHONES, &[]),
     cmd(SOUND, "volume-up", "Volume up", icon::VOLUME, &[]),
     cmd(SOUND, "volume-down", "Volume down", icon::VOLUME, &[]),
     cmd(SOUND, "play", "Play or pause", icon::PLAY, &[]),
     cmd(SOUND, "next", "Next track", icon::NEXT, &[]),
     cmd(SOUND, "previous", "Previous track", icon::PREV, &[]),
     cmd(CAPTURE, "screenshot", "Screenshot", icon::CROP, &[]),
+    cmd(CAPTURE, "text", "Screenshot to text", icon::TEXT, &[]),
     cmd(CAPTURE, "record", "Record the screen", icon::RECORD, &[]),
     cmd(CAPTURE, "color-picker", "Colour picker", icon::DROPPER, &["Win+Shift+C"]),
     cmd(HULL, "settings", "Hull settings", icon::SLIDERS, &[]),
@@ -114,6 +120,10 @@ pub fn find(id: &str) -> Option<&'static Command> {
 pub fn words(id: &str) -> &'static str {
     match id {
         "sleep" => "suspend standby",
+        "force-quit" => "kill end-task terminate not-responding",
+        "next-output" => "speakers headphones audio device",
+        "text" => "ocr copy-text extract-text ss-to-text read",
+        "eject" => "safely remove unplug pendrive flash",
         "sign-out" => "signout logout log-out logoff log-off",
         "restart" => "reboot",
         "shut-down" => "shutdown power-off poweroff turn-off",
@@ -126,24 +136,31 @@ pub fn usable(c: &Command) -> bool {
     c.id != "hibernate" || sys::power::can_hibernate()
 }
 
-/// What a command that ends everything open asks first, so that one press too many does not do it.
-pub fn asks_first(id: &str) -> Option<&'static str> {
+/// What a command that loses what is not saved asks first, so that one press too many does not do it. `on`: the window it is
+/// for.
+pub fn asks_first(id: &str, on: HWND) -> Option<String> {
     Some(match id {
-        "sign-out" => "Again to sign out",
-        "restart" => "Again to restart the PC",
-        "shut-down" => "Again to shut down",
+        "sign-out" => "Again to sign out".into(),
+        "restart" => "Again to restart the PC".into(),
+        "shut-down" => "Again to shut down".into(),
+        "force-quit" => format!("Again to force quit {}", app_name(on)?),
         _ => return None,
     })
 }
 
+/// The app a window belongs to, by name (None: it is no app's window).
+fn app_name(h: HWND) -> Option<String> {
+    sys::tasks::is_task(h).then(|| sys::tasks::program_of(h)).flatten().map(|p| sys::mixer::program_name(&p.1))
+}
+
 thread_local! {
-    /// Asked for once, and until when a second time does it.
-    static ASKED: std::cell::Cell<Option<(&'static str, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+    /// Asked for once, for which window, and until when a second time does it.
+    static ASKED: std::cell::Cell<Option<(&'static str, HWND, std::time::Instant)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Said yes to already (the search palette asks on its own row).
-pub fn agreed(id: &'static str) {
-    ASKED.set(Some((id, std::time::Instant::now() + std::time::Duration::from_secs(4))));
+pub fn agreed(id: &'static str, on: HWND) {
+    ASKED.set(Some((id, on, std::time::Instant::now() + std::time::Duration::from_secs(4))));
 }
 
 /// Whether the panel a command opens is open (None: it has none of its own).
@@ -165,19 +182,22 @@ pub fn is_open(id: &str) -> Option<bool> {
 }
 
 pub fn run(id: &str) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    run_on(id, unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() })
+}
+
+/// `fg`: the window that is meant, for the commands that are about one.
+pub fn run_on(id: &str, fg: HWND) -> bool {
     let Some(c) = find(id) else { return false };
     crate::log!("command: {id}");
-    if let Some(ask) = asks_first(c.id) {
-        let yes = ASKED.take().is_some_and(|(id, until)| id == c.id && std::time::Instant::now() < until);
+    if let Some(ask) = asks_first(c.id, fg) {
+        let yes = ASKED.take().is_some_and(|(id, on, until)| id == c.id && (on == fg || c.id != "force-quit") && std::time::Instant::now() < until);
         if !yes {
-            agreed(c.id);
+            agreed(c.id, fg);
             super::island::hint(c.icon, ask);
             return true;
         }
     }
     super::screens::forget_anchor();
-    let fg = unsafe { GetForegroundWindow() };
     match c.id {
         "search" => launcher::toggle(),
         "commands" if is_open("commands") == Some(true) => launcher::toggle(),
@@ -210,6 +230,33 @@ pub fn run(id: &str) -> bool {
         "snap-up" => sys::snap::arrow(fg, sys::snap::Arrow::Up),
         "snap-down" => sys::snap::arrow(fg, sys::snap::Arrow::Down),
         "close-window" if sys::tasks::is_task(fg) => sys::tasks::close(fg),
+        "force-quit" => match app_name(fg).map(|n| (sys::tasks::force_quit(fg), n)) {
+            Some((Ok(()), n)) => super::island::hint(icon::CLOSE, format!("{n} was ended")),
+            Some((Err(e), _)) => super::island::hint(icon::WARN, e),
+            None => super::island::hint(icon::WARN, "No app is in front"),
+        },
+        "next-output" => super::spawn("hull-output", || {
+            let all = sys::mixer::outputs().unwrap_or_default();
+            let said = match sys::mixer::after(&all) {
+                Some(o) => sys::mixer::set_output(&o.id).map(|_| o.name.clone()).unwrap_or_else(|e| e),
+                None => all.first().map_or("No sound output".into(), |o| format!("Only {}", o.name)),
+            };
+            super::ui_call(move || {
+                super::follow_volume();
+                quick::refresh_sound();
+                super::island::hint(icon::SPEAKER, said);
+            });
+        }),
+        "text" => super::grab::open(),
+        "eject" => super::spawn("hull-eject", || {
+            let all = sys::eject::drives();
+            super::ui_call(move || match &all[..] {
+                [] => super::island::hint(icon::USB, "No USB drive is in"),
+                [one] => eject(one.clone()),
+                // Which one is chosen in the search.
+                _ => launcher::open_with("eject"),
+            });
+        }),
         // Held by the fingers on the trackpad, it is the whole switcher (`ui::on_swipe`).
         "switch-windows" => {
             super::switcher::next(false, false);
@@ -258,6 +305,17 @@ pub fn run(id: &str) -> bool {
         id => quick::run(id),
     }
     true
+}
+
+/// Lets go of a USB drive and says how it went.
+pub fn eject(d: sys::eject::Drive) {
+    super::spawn("hull-eject", move || {
+        let r = sys::eject::eject(&d);
+        super::ui_call(move || match r {
+            Ok(()) => super::island::hint(icon::USB, format!("{} can be unplugged", d.label())),
+            Err(e) => super::island::hint(icon::WARN, e),
+        });
+    });
 }
 
 // ----------------------------------------------------------------------------------------------------------------- chords

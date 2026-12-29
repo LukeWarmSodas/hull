@@ -137,6 +137,8 @@ const PAGES: [(&str, &str, &str); 46] = [
 enum Item {
     Entry(Entry),
     Cmd(&'static Command),
+    /// A USB drive to let go of, and how the row says it.
+    Eject(crate::sys::eject::Drive, String),
     /// A sum's result.
     Calc(String),
     /// Something that was copied, and the line of it that shows (what the search found is in it).
@@ -162,7 +164,7 @@ impl Item {
         match self {
             Item::Entry(e) => &e.name,
             Item::Cmd(c) => c.label,
-            Item::Calc(s) | Item::Clip(_, s) | Item::Page(s, _) | Item::Window(_, s, _) | Item::Web(s, _) | Item::Todo(s) | Item::Timer(_, _, s) | Item::Place(_, s) => s,
+            Item::Calc(s) | Item::Clip(_, s) | Item::Page(s, _) | Item::Window(_, s, _) | Item::Web(s, _) | Item::Todo(s) | Item::Timer(_, _, s) | Item::Place(_, s) | Item::Eject(_, s) => s,
             Item::Event(e, _) => &e.title,
             Item::Theme(i) => looks::LOOKS[*i].name,
             Item::Prefix(i) => PREFIXES[*i].2,
@@ -185,7 +187,9 @@ pub struct Launcher {
     rows: Vec<(R, usize)>,
     origin: (i32, i32),
     /// The window that was in front: what is picked from the clipboard is pasted there.
-    before: HWND,
+    pub before: HWND,
+    /// Where the pointer was (`gdi::pointer`).
+    pointer: (i32, i32),
 }
 
 impl Launcher {
@@ -204,6 +208,7 @@ impl Launcher {
             surf: Surface::new(hwnd),
             rows: Vec::new(),
             origin: (0, 0),
+            pointer: (0, 0),
             before: HWND::default(),
         }
     }
@@ -237,6 +242,7 @@ fn open_palette(text: &str) {
         let l = &mut a.launcher;
         l.open = true;
         l.before = before;
+        l.pointer = gdi::pointer();
         l.query = text.to_string();
         l.caret = true;
         // On the screen it was opened from (a dock there, or the pointer, with docks on every screen).
@@ -442,6 +448,16 @@ fn ranked(mut v: Vec<(u32, Item)>, by_score: bool) -> Vec<Item> {
     v.into_iter().map(|(_, i)| i).collect()
 }
 
+/// The USB drives, when that is what is being asked for ("eje", "eject king", "usb").
+fn to_eject(q: &str) -> Vec<Item> {
+    let (word, rest) = q.split_once(' ').unwrap_or((q, ""));
+    if word.len() < 3 || !["eject", "usb"].iter().any(|w| w.starts_with(word)) {
+        return Vec::new();
+    }
+    let all = crate::sys::eject::drives().into_iter().map(|d| (d.label(), d));
+    all.filter(|(l, _)| l.to_lowercase().contains(rest.trim())).map(|(l, d)| Item::Eject(d, format!("Eject {l}"))).collect()
+}
+
 fn find(mode: Mode, q: &str) -> Vec<Item> {
     let ql = q.to_lowercase();
     let pages = |ql: &str| -> Vec<(u32, Item)> {
@@ -455,6 +471,9 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
             let sum = calc::is_sum(q).then(|| calc::eval(q)).flatten().map(|v| Item::Calc(calc::show(v)));
             let mut out: Vec<Item> = sum.into_iter().collect();
             out.extend(asked(q));
+            let drives = to_eject(&ql);
+            let any = !drives.is_empty();
+            out.extend(drives);
             out.extend(
                 with_app(|a| {
                     let entries = find::search(&a.index, &a.files, q, if q.is_empty() { 400 } else { 24 });
@@ -466,7 +485,8 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
                     }
                     // Commands and settings pages rank between apps (+150) and files (+0) of the same match quality.
                     let mut scored: Vec<(u32, Item)> = entries.into_iter().map(|(s, e)| (s, Item::Entry(e))).collect();
-                    scored.extend(commands(&ql).into_iter().map(|(s, i)| (s + 100, i)));
+                    // With the drives in the list themselves.
+                    scored.extend(commands(&ql).into_iter().filter(|(_, i)| !(any && matches!(i, Item::Cmd(c) if c.id == "eject"))).map(|(s, i)| (s + 100, i)));
                     scored.extend(pages(&ql).into_iter().map(|(s, i)| (s + 50, i)));
                     let mut v = ranked(scored, true);
                     v.truncate(24);
@@ -614,9 +634,15 @@ fn copy_selected() {
     }
 }
 
+/// The middle of the second row, in the window's pixels (the self test).
+pub fn second_row(a: &App) -> Option<(i32, i32)> {
+    let l = &a.launcher;
+    l.rows.get(1).map(|(r, _)| (l.surf.px(r.x + r.w / 2.0), l.surf.px(r.y + r.h / 2.0)))
+}
+
 /// Screenshot mode: Enter on a command that asks first (never on another).
 pub fn shot_enter() {
-    if with_app(|a| matches!(a.launcher.results.get(a.launcher.sel), Some(Item::Cmd(c)) if commands::asks_first(c.id).is_some() && !a.launcher.asked)) == Some(true) {
+    if with_app(|a| matches!(a.launcher.results.get(a.launcher.sel), Some(Item::Cmd(c)) if commands::asks_first(c.id, HWND::default()).is_some() && !a.launcher.asked)) == Some(true) {
         start_selected(false);
     }
 }
@@ -631,7 +657,7 @@ fn start_selected(shift: bool) {
     }
     // One that ends everything open: its row asks, and Enter again does it.
     if let Some(Item::Cmd(c)) = &item
-        && commands::asks_first(c.id).is_some()
+        && commands::asks_first(c.id, before).is_some()
     {
         let sure = with_app(|a| {
             gdi::invalidate(a.launcher.hwnd);
@@ -640,7 +666,7 @@ fn start_selected(shift: bool) {
         if sure != Some(true) {
             return;
         }
-        commands::agreed(c.id);
+        commands::agreed(c.id, before);
     }
     close();
     match item {
@@ -649,9 +675,12 @@ fn start_selected(shift: bool) {
             // As from the window that was in front: snapping and closing act on it.
             if matches!(c.group, "Windows" | "Capture") && !before.is_invalid() {
                 crate::sys::tasks::activate(before);
+                commands::run_on(c.id, before);
+            } else {
+                commands::run(c.id);
             }
-            commands::run(c.id);
         }
+        Some(Item::Eject(d, _)) => commands::eject(d),
         Some(Item::Calc(v)) => {
             let h = with_app(|a| a.launcher.hwnd).unwrap_or_default();
             if crate::sys::clip::write(h, &v) {
@@ -750,7 +779,7 @@ fn render(a: &mut App) {
     let mode = split(&query).0;
     let cfg = config::get();
     let caret = l.caret;
-    let (sel, asked) = (l.sel, l.asked);
+    let (sel, asked, before) = (l.sel, l.asked, l.before);
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
     let list = R::new(M, M + INPUT_H, W, ROW * shown as f32);
     // What is looked for in what was copied, to mark it there.
@@ -821,11 +850,15 @@ fn render(a: &mut App) {
                     }
                     Item::Cmd(cmd) if on && asked => {
                         glyph(c, ib, cmd.icon);
-                        ("Command", commands::asks_first(cmd.id).unwrap_or_default().replacen("Again", "Press Enter again", 1))
+                        ("Command", commands::asks_first(cmd.id, before).unwrap_or_default().replacen("Again", "Press Enter again", 1))
                     }
                     Item::Cmd(cmd) => {
                         glyph(c, ib, cmd.icon);
                         ("Command", if mode == Mode::Commands { cmd.group.to_string() } else { String::new() })
+                    }
+                    Item::Eject(..) => {
+                        glyph(c, ib, icon::USB);
+                        ("Eject", "So that it can be unplugged".into())
                     }
                     Item::Calc(_) => {
                         glyph(c, ib, icon::PLUS);
@@ -1087,7 +1120,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         WM_MOUSEMOVE => {
             let (x, y) = util::lparam_point(lparam);
+            let at = gdi::pointer();
             with_app(|a| {
+                if std::mem::replace(&mut a.launcher.pointer, at) == at {
+                    return;
+                }
                 let (dx, dy) = a.launcher.surf.dip(x, y);
                 if let Some((_, i)) = a.launcher.rows.iter().find(|(r, _)| r.contains(dx, dy)) {
                     if a.launcher.sel != *i {
@@ -1101,9 +1138,14 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         WM_LBUTTONUP => {
             let (x, y) = util::lparam_point(lparam);
+            // The one that is clicked, also when the pointer lay there before the list came.
             let on_row = with_app(|a| {
-                let (dx, dy) = a.launcher.surf.dip(x, y);
-                a.launcher.rows.iter().any(|(r, _)| r.contains(dx, dy))
+                let l = &mut a.launcher;
+                let (dx, dy) = l.surf.dip(x, y);
+                let Some(&(_, i)) = l.rows.iter().find(|(r, _)| r.contains(dx, dy)) else { return false };
+                l.asked &= l.sel == i;
+                l.sel = i;
+                true
             })
             .unwrap_or(false);
             if on_row {

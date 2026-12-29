@@ -14,7 +14,7 @@ layered window, so corners are rounded, shadows are soft and clicks pass through
 | Top bar | Items in three parts you arrange in Settings (desktops, app in front, the island, a clock, a search button, now playing, tray icons, the keep-awake cup, Wi-Fi/sound/battery as one button, the bell). By default: virtual-desktop switcher (click a number to move there), the app in front, tray icons (the ones Windows would show on its taskbar; the rest behind an arrow, or all of them), a cup while Keep awake is on, network, volume and battery buttons (each with its own hover and press) that open the control centre, and a bell |
 | Island | A black pill at the top centre: date and time, and what goes on beside them. Click it for the calendar. Volume, brightness, short confirmations ("Wi-Fi off") and notifications come in pop-ups below it, never over it |
 | Dock | Floating strip at the bottom: a start button (Windows' four panes, a search glass, or your own picture) that opens the search palette, then one tile per app with its icon (Store apps and Settings included), however many windows it has; a bar marks the app in front, two dots an app with several windows, tiles lift on hover. Small, medium or large; always shown or auto-hidden |
-| Search palette | Apps, files and Hull commands (lock, sleep, restart, shut down, sign out, settings, dark mode, Wi-Fi, Bluetooth, focus...) in one box; what ends everything open wants Enter twice; no animation, since a key opens it |
+| Search palette | Apps, files and Hull commands (lock, sleep, restart, shut down, sign out, settings, dark mode, Wi-Fi, Bluetooth, focus, sound output, eject, screenshot to text...) in one box; what ends an app or everything open wants Enter twice; no animation, since a key opens it |
 | Control centre | Wi-Fi, Bluetooth, Airplane, Focus; dark mode, Keep awake (the PC and screen stay on), night light, Hull settings; Windows' power mode (efficiency, balanced, performance); brightness and volume sliders (drag or scroll); now playing with the video's or album's thumbnail; battery, lock, settings, and a power row that asks for a second press |
 | Notifications | Each app's own logo, and Windows' own symbols (Wi-Fi, Bluetooth, USB...) on a tinted tile; newest first; scrolls with the wheel; a cross on each card and Clear all (gone at once, and from Windows' list where Windows allows it) |
 | Hull Settings | An app window of its own, in the dock and Alt+Tab, that can be resized. Six pages (Layout, Look, Control centre, Notifications, Shortcuts, System), a search over every setting, a picture of the screen to arrange the dock and the top bar in, a colour picker, a mark on what was changed, and Undo. See Settings below |
@@ -336,7 +336,16 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
 
 ## What search finds
 
-Apps, and the files of your own folders. New ones, and ones that were renamed or deleted, are noticed as they come and go,
+Apps, and every file and folder in your own folder (`C:\Users\you`), with Documents, Pictures and so on where they are
+somewhere else. Left out is what nobody looks for:
+
+- what is hidden, and names that begin with a dot (AppData is hidden);
+- what tools put there: `node_modules`, `target`, Python environments, and `build`, `dist` or `out` beside a project's own
+  file such as `package.json` (your own folder called "build" is found);
+- what is inside the folders of game launchers and package managers (Epic Games, SteamLibrary, scoop...);
+- files that only programs open (`.dll`, `.tmp`, unfinished downloads...).
+
+It goes twelve folders deep and keeps 200,000 names at most. New ones, and ones that were renamed or deleted, are noticed as they come and go,
 with no restart: Windows says that something changed, and a few seconds later Hull looks again.
 
 Files anywhere else come from Windows' own index, a moment after you stop typing, below the rest. Which places it has is set in
@@ -346,6 +355,17 @@ you choose it. An address such as `github.com/vyeos` opens as one.
 **A right click** (or Shift+F10) on an app or a file: open, run as administrator, pin to the dock, show in folder, copy its
 path, uninstall. Uninstall asks once more and then starts the app's own uninstaller; when Hull is not sure which that is (and
 for Store apps) it opens Windows' list of apps.
+
+## Commands about the app in front, sound, drives and text
+
+Type a part of the name in the search, or give one a shortcut in Settings > Shortcuts.
+
+| Command | What it does |
+|---|---|
+| Force quit the app in front | Ends the program at once; what it has not saved is lost, so it wants Enter (or its shortcut) twice. Of the file manager only the window closes. An app that runs as administrator cannot be ended this way |
+| Switch sound output | The next of your speakers and headphones, in turn |
+| Eject a USB drive | Windows finishes writing and lets go of the drive, or Hull says that something on it is in use. With several in, the search lists them; `eject` and `usb` list them too |
+| Screenshot to text | Draw a box around some text: it is on the clipboard. Windows' own text recognition reads it on your PC, in the languages you have installed; no picture is kept. Esc or a right click leaves it |
 
 ## Search prefixes
 

@@ -10,7 +10,7 @@ pub mod look;
 
 use std::sync::Arc;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -500,7 +500,7 @@ pub fn open() {
         c.target = target;
         c.query.clear();
         (c.hover, c.pressed, c.ask, c.caret) = (None, None, None, true);
-        c.pointer = pointer();
+        c.pointer = gdi::pointer();
         // In the middle, as the search palette: beside the text cursor it would cover what is typed.
         let s = super::screens::panel_screen();
         let (sw, sh) = ((s.right - s.left) as f32 / c.surf.scale, (s.bottom - s.top) as f32 / c.surf.scale);
@@ -902,14 +902,6 @@ fn question(cv: &mut Canvas, w: f32, h: f32, ask: Ask, items: &[Entry], hover: O
 
 // ---------------------------------------------------------------------------------------------------------------- input
 
-fn pointer() -> (i32, i32) {
-    let mut p = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
-}
-
 fn hit_at(x: i32, y: i32) -> Option<Hit> {
     with_app(|a| {
         let c = &a.clip;
@@ -1075,7 +1067,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_MOUSEMOVE => {
             let (x, y) = util::lparam_point(lparam);
             let h = hit_at(x, y);
-            let at = pointer();
+            let at = gdi::pointer();
             let changed = with_app(|a| {
                 let c = &mut a.clip;
                 // The right pane shows what the pointer is on.

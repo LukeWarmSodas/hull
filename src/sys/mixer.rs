@@ -169,6 +169,13 @@ pub fn outputs() -> windows::core::Result<Vec<Output>> {
     Ok(out)
 }
 
+/// The output after the one that is used now, the first after the last (None: there is no other). Pure.
+pub fn after(all: &[Output]) -> Option<&Output> {
+    let now = all.iter().position(|o| o.current);
+    let next = now.map_or(0, |i| (i + 1) % all.len().max(1));
+    all.get(next).filter(|_| now != Some(next))
+}
+
 /// CPolicyConfigClient and IPolicyConfig (Windows 7 and later).
 const POLICY_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 const POLICY: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
@@ -214,4 +221,17 @@ pub fn mic_muted() -> Option<bool> {
 
 pub fn set_mic_muted(m: bool) -> bool {
     mic().and_then(|v| unsafe { v.SetMute(m, &GUID::zeroed()) }).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outputs_in_turn() {
+        let all = |now: usize, n: usize| (0..n).map(|i| Output { id: i.to_string(), name: String::new(), current: i == now }).collect::<Vec<_>>();
+        let next = |now, n| after(&all(now, n)).map(|o| o.id.clone());
+        assert_eq!((next(0, 3).as_deref(), next(2, 3).as_deref(), next(0, 1), next(9, 0)), (Some("1"), Some("0"), None, None));
+        assert_eq!(next(9, 2).as_deref(), Some("0"), "none is used: the first");
+    }
 }

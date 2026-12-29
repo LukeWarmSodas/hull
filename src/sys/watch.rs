@@ -14,6 +14,8 @@ use windows::core::HSTRING;
 pub enum Of {
     /// Files and folders that come, go or are renamed, in the folders below too.
     Names,
+    /// The same in the folder itself only.
+    Here,
     /// Folders that come or go in the folder itself.
     Folders,
     /// Files written in the folder itself.
@@ -141,7 +143,7 @@ impl One {
             match &mut self.source {
                 Source::Dir(d) => {
                     let what = match d.of {
-                        Of::Names => FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                        Of::Names | Of::Here => FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
                         Of::Folders => FILE_NOTIFY_CHANGE_DIR_NAME,
                         Of::Files => FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
                     };

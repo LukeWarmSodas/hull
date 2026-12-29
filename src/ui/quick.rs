@@ -645,7 +645,7 @@ fn refresh_devices() {
     });
 }
 
-fn refresh_sound() {
+pub fn refresh_sound() {
     spawn("hull-sound", || {
         let snd = mixer::read();
         ui_call(move || {

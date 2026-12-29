@@ -128,6 +128,24 @@ pub fn visible(p: &Popup) -> bool {
     p.t.target() > 0.0 || !p.t.done()
 }
 
+/// The short message that shows now.
+pub fn said() -> Option<String> {
+    with_app(|a| match &a.osd.show {
+        Some(Show::Hint(_, t)) if a.osd.t.target() > 0.0 => Some(t.clone()),
+        _ => None,
+    })
+    .flatten()
+}
+
+/// Puts the short message away at once.
+pub fn hush() {
+    with_app(|a| {
+        a.osd.t.set(0.0);
+        a.osd.show = None;
+        gdi::hide(a.osd.hwnd);
+    });
+}
+
 /// Puts both away at once (screenshot mode, a change of where they go).
 pub fn clear() {
     with_app(|a| {

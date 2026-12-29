@@ -164,13 +164,20 @@ pub fn areas_at(x: i32, y: i32) -> (RECT, RECT) {
     (mi.rcWork, mi.rcMonitor)
 }
 
-/// The screen under the pointer, in pixels.
-pub fn pointer_monitor() -> RECT {
+/// Where the pointer is. A window that opens under it is told of a move that was none: a list chooses what is under the
+/// pointer only when this has changed.
+pub fn pointer() -> (i32, i32) {
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);
     }
-    monitor_at(p.x, p.y)
+    (p.x, p.y)
+}
+
+/// The screen under the pointer, in pixels.
+pub fn pointer_monitor() -> RECT {
+    let (x, y) = pointer();
+    monitor_at(x, y)
 }
 
 /// The primary monitor's work area (what maximized windows fill).

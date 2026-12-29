@@ -422,6 +422,9 @@ fn tray(alone: bool) {
 
 // --- Keys -------------------------------------------------------------------------------------------------------------
 
+/// What the test app has in its window.
+const TO_READ: [&str; 2] = ["The quick brown fox", "jumps over 12 lazy dogs"];
+
 /// The test app: a plain window from another process that prints every key it receives.
 fn dummy() {
     unsafe {
@@ -433,6 +436,20 @@ fn dummy() {
                 println!("key {:#x}", w.0);
                 let _ = std::io::stdout().flush();
             }
+            // Something to read, for "Screenshot to text".
+            WM_PAINT => unsafe {
+                use windows::Win32::Graphics::Gdi::*;
+                let mut ps = PAINTSTRUCT::default();
+                let dc = BeginPaint(h, &mut ps);
+                let font = CreateFontW(-22, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, 0, w!("Segoe UI"));
+                let was = SelectObject(dc, font.into());
+                for (i, t) in TO_READ.iter().enumerate() {
+                    let _ = TextOutW(dc, 40, 40 + 36 * i as i32, &t.encode_utf16().collect::<Vec<_>>());
+                }
+                SelectObject(dc, was);
+                let _ = DeleteObject(font.into());
+                let _ = EndPaint(h, &ps);
+            },
             WM_DESTROY => unsafe { PostQuitMessage(0) },
             _ => {}
         }
@@ -1505,6 +1522,23 @@ fn commands() {
         std::thread::sleep(Duration::from_millis(3000));
         let palette = || visible(w!("HullLauncher"));
         let first = || ui::launcher::FIRST_RESULT.lock().map(|f| f.clone()).unwrap_or_default();
+        // The pointer lies where the list will come up: that chooses nothing.
+        let mut lay = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut lay);
+        }
+        let under = || {
+            let r = ui::gdi::window_rect(ours(w!("HullLauncher")));
+            let tall = ask(|| ui::with_app(|a| ui::launcher::second_row(a))).flatten().flatten();
+            if let Some((x, y)) = tall {
+                point(r.left + x, r.top + y, Default::default());
+            }
+            tall.is_some()
+        };
+        ask(|| ui::launcher::open_with(">screenshot"));
+        wait_until(1500, palette);
+        check("the pointer lies on the list", under(), "its second row");
+        ask(ui::launcher::close);
         // Typed by name into the palette, as from the window in front, and Enter.
         let run = |id: &'static str| {
             let label = cmds::find(id).map_or("", |c| c.label);
@@ -1521,6 +1555,8 @@ fn commands() {
             }
             up && found
         };
+        // The short message below the island.
+        let said = || ask(ui::popup::said).flatten();
         // The ones with a panel of their own.
         for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts"] {
             let state = move || match id {
@@ -1600,6 +1636,13 @@ fn commands() {
                 }
             }
         }
+        // At no volume at all Windows keeps the sound muted.
+        let silent = sys::audio::get().filter(|v| v.level < 0.01);
+        if silent.is_some() {
+            let _ = sys::audio::set_level(0.02);
+            let _ = sys::audio::set_muted(true);
+            std::thread::sleep(Duration::from_millis(300));
+        }
         for id in ["mute", "mic", "dnd", "awake", "dark"] {
             let was = read(id);
             if was.is_none() {
@@ -1610,6 +1653,10 @@ fn commands() {
             std::thread::sleep(Duration::from_millis(600));
             let back = run(id) && wait_until(3000, || read(id) == was);
             check(id, there && back, format!("was {was:?}, changed {there}, changed back {back}"));
+        }
+        if let Some(v) = silent {
+            let _ = sys::audio::set_level(v.level);
+            let _ = sys::audio::set_muted(v.muted);
         }
         let vol = || sys::audio::get().map_or(0, |v| (v.level * 100.0).round() as i32);
         let muted = read("mute");
@@ -1673,22 +1720,91 @@ fn commands() {
             if run(id) {
                 std::thread::sleep(Duration::from_millis(300));
                 let once = (left().len() - n, palette());
-                if cmds::asks_first(id).is_some() {
+                if cmds::asks_first(id, HWND::default()).is_some() {
                     tap(0x0D);
                 }
                 let done = wait_until(1500, || left().last() == Some(&how) && left().len() == n + 1);
-                let asked = cmds::asks_first(id).is_none() || once == (0, true);
+                let asked = cmds::asks_first(id, HWND::default()).is_none() || once == (0, true);
                 check(id, done && asked && wait_until(500, || !palette()), format!("after one Enter (done, still open) {once:?}, in the end {:?}", left()));
             }
         }
         let standby = sys::power::modern_standby();
         let right = sys::power::allow(windows::Win32::Security::SE_SHUTDOWN_NAME);
         check("Windows lets Hull ask for sleep", right, format!("by turning the screen off (Modern Standby): {standby}, hibernation {}", sys::power::can_hibernate()));
-        // Last: the window goes, then Hull.
+        // The sound's next output, and back to the one it was.
+        let outputs = || sys::mixer::outputs().unwrap_or_default();
+        let used = || outputs().into_iter().find(|o| o.current).map(|o| o.id);
+        let was = used();
+        let next = sys::mixer::after(&outputs()).map(|o| o.id.clone());
+        if run("next-output") {
+            let went = wait_until(3000, || said().is_some());
+            let did = match &next {
+                Some(n) => wait_until(3000, || used().as_ref() == Some(n)),
+                None => used() == was,
+            };
+            check("next-output", went && did, format!("{} outputs, said {:?}", outputs().len(), said()));
+            if let (Some(_), Some(was)) = (&next, &was) {
+                let _ = sys::mixer::set_output(was);
+            }
+        }
+        // With a drive in, it would be the user's.
+        if !sys::eject::drives().is_empty() {
+            println!("eject was not tried: a USB drive is in");
+        } else if run("eject") {
+            check("eject", wait_until(3000, || said().as_deref() == Some("No USB drive is in")), format!("said {:?}", said()));
+        }
+        // A box around the test window's text. What is read stays off the clipboard, which is the user's.
+        if let Ok(mut t) = ui::grab::TRYING.lock() {
+            *t = Some(String::new());
+        }
+        let read = || ui::grab::TRYING.lock().ok().and_then(|t| t.clone()).unwrap_or_default();
+        let open = || visible(w!("HullGrab"));
+        focus(h);
+        let shown = run("text") && wait_until(1500, open);
+        tap(0x1B);
+        let left = wait_until(1500, || !open()) && wait_until(1000, || fg() == h);
+        check("text: Esc leaves it", shown && left, format!("opened {shown}, left and the window in front again {left}"));
+        focus(h);
+        if run("text") && wait_until(1500, open) {
+            let mut p = POINT { x: 20, y: 24 };
+            unsafe {
+                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut p);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            // From the lower right corner up.
+            point(p.x + 380, p.y + 100, Default::default());
+            point(p.x + 380, p.y + 100, MOUSEEVENTF_LEFTDOWN);
+            for i in 0..=10 {
+                std::thread::sleep(Duration::from_millis(50));
+                point(p.x + 380 - 38 * i, p.y + 100 - 10 * i, Default::default());
+            }
+            point(p.x, p.y, MOUSEEVENTF_LEFTUP);
+            let want = TO_READ.join("\r\n");
+            wait_until(6000, || read() == want);
+            check("text", read() == want && !open() && fg() == h, format!("{:?}, said {:?}", read(), said()));
+        }
+        // Last: the window goes, then its program at once, then Hull.
         focus(h);
         if run("close-window") {
             check("close-window", wait_until(2000, || win().is_invalid()), "the test window");
         }
+        let (mut victim, _) = helper("dummy");
+        wait_until(5000, || !win().is_invalid());
+        std::thread::sleep(Duration::from_millis(500));
+        let h = win();
+        // Nobody else's window may be the one in front.
+        if focus(h) && run("force-quit") {
+            std::thread::sleep(Duration::from_millis(300));
+            let asked = palette() && victim.try_wait().is_ok_and(|e| e.is_none());
+            let meant = ask(|| ui::with_app(|a| a.launcher.before.0 as isize)).flatten() == Some(h.0 as isize);
+            if meant {
+                tap(0x0D);
+            }
+            let ended = meant && wait_until(2000, || victim.try_wait().is_ok_and(|e| e.is_some()));
+            check("force-quit", asked && ended, format!("asked first {asked}, for the test window {meant}, ended {ended}, said {:?}", said()));
+        }
+        let _ = victim.kill();
+        point(lay.x, lay.y, Default::default());
         if run("quit") {
             // Its windows go with the process, which waits for this thread; it no longer answers.
             let (tx, rx) = std::sync::mpsc::channel();

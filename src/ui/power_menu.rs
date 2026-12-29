@@ -99,6 +99,8 @@ pub struct PowerMenu {
     pub hwnd: HWND,
     pub open: bool,
     sel: Option<Row>,
+    /// Where the pointer was (`gdi::pointer`).
+    pointer: (i32, i32),
     /// The second panel shows.
     sub: bool,
     rows: Vec<(R, Row)>,
@@ -112,7 +114,7 @@ impl PowerMenu {
     pub fn create() -> PowerMenu {
         let class = gdi::register_class("HullPowerMenu", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        PowerMenu { hwnd, open: false, sel: None, sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW }
+        PowerMenu { hwnd, open: false, sel: None, pointer: (0, 0), sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW }
     }
 }
 
@@ -147,6 +149,7 @@ pub fn toggle(sel: Option<usize>) {
         let (x, y) = at.place(p.surf.px(W), p.surf.px(height(p.row)), p.surf.px(super::screens::GAP));
         p.origin = (x - p.surf.px(M), y - p.surf.px(M));
         p.sel = sel.map(|i| (false, i));
+        p.pointer = gdi::pointer();
         p.sub = false;
         p.open = true;
         render(a);
@@ -375,8 +378,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_MOUSEMOVE => {
             let (x, y) = util::lparam_point(lparam);
             let r = row_at(x, y);
+            let at = gdi::pointer();
             let changed = with_app(|a| {
-                let c = r.is_some() && a.power.sel != r;
+                let moved = std::mem::replace(&mut a.power.pointer, at) != at;
+                let c = moved && r.is_some() && a.power.sel != r;
                 if let Some(row) = r.filter(|_| c) {
                     a.power.sel = r;
                     // The pointer on "Shut down or sign out" opens its panel; on another row of the first, that goes.

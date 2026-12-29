@@ -19,7 +19,7 @@ fn question(q: &str) -> Option<String> {
 /// Folders whose files are programs' own. Pure.
 fn of_no_use(path: &str) -> bool {
     let p = path.to_lowercase();
-    ["\\appdata\\", "\\windows\\", "\\programdata\\", "\\$recycle.bin\\", "\\node_modules\\", "\\.git\\", "\\start menu\\"].iter().any(|x| p.contains(x))
+    ["\\appdata\\", "\\windows\\", "\\programdata\\", "\\start menu\\"].iter().any(|x| p.contains(x)) || !super::index::shows(path)
 }
 
 fn on_disk(root: &str, ask: &str, most: u32) -> windows::core::Result<Vec<String>> {
@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn programs_files_are_left_out() {
-        assert!(of_no_use(r"C:\Users\x\AppData\Local\a.txt") && of_no_use(r"D:\code\node_modules\b\c.js"));
+        assert!(of_no_use(r"C:\Users\x\AppData\Local\a.txt") && of_no_use(r"D:\code\node_modules\b\c.js") && of_no_use(r"D:\.git\config"));
         assert!(!of_no_use(r"D:\Photos\Windows.jpg"));
     }
 }
