@@ -5,7 +5,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::anim::{self, Curve, Tween};
+use super::anim::{self, Curve, Glow, Tween};
 use super::draw::{self, R, Surface, Text, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::Picture;
@@ -63,6 +63,9 @@ pub struct Menu {
     header: (String, String, Option<Mark>),
     entries: Vec<Entry>,
     sel: Option<usize>,
+    /// The light on the chosen row, and whether a key chose it.
+    glow: Glow,
+    keyed: bool,
     pressed: Option<usize>,
     rows: Vec<(R, usize)>,
     origin: (i32, i32),
@@ -86,6 +89,8 @@ impl Menu {
             header: Default::default(),
             entries: Vec::new(),
             sel: None,
+            glow: Glow::new(),
+            keyed: false,
             pressed: None,
             rows: Vec::new(),
             origin: (0, 0),
@@ -139,6 +144,7 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
         m.header = header;
         m.entries = entries;
         m.sel = None;
+        m.glow = Glow::new();
         m.pressed = None;
         m.pick = Some(Box::new(pick));
         m.closed = Some(Box::new(closed));
@@ -201,6 +207,9 @@ fn render(a: &mut App) {
     let (fx, fy) = m.from;
     let slide = m.slide;
     let mut rows = Vec::new();
+    let above = |i: usize| m.entries[..i].iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>();
+    m.glow.to(sel.map(|i| M + HEAD + PAD + above(i)), m.keyed);
+    let (gy, lit) = m.glow.seen();
     m.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
         // Grows out of the tile: from 96 % at the edge nearest it.
         let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
@@ -223,6 +232,9 @@ fn render(a: &mut App) {
             c.text(&name, tx, M + 8.0, tw, 19.0, &Text::new(13.5, theme::text()).w(600));
             c.text(&line, tx, M + 26.0, tw, 16.0, &Text::new(11.5, theme::muted()));
             c.rect(M + 12.0, M + HEAD - 0.5, W - 24.0, 1.0, theme::border());
+            let g = R::new(M + PAD, gy, W - PAD * 2.0, ROW);
+            let gs = if pressed.is_some() && pressed == sel { 0.98 } else { 1.0 };
+            c.with_transform(gs, g.cx(), g.cy(), 0.0, 0.0, |c| c.rrect(g.x, g.y, g.w, g.h, 8.0, theme::fill_sel().alpha(lit)));
             let mut y = M + HEAD + PAD;
             for (i, e) in entries.iter().enumerate() {
                 match e {
@@ -235,9 +247,6 @@ fn render(a: &mut App) {
                         let on = sel == Some(i);
                         let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
                         c.with_transform(ps, r.cx(), r.cy(), 0.0, 0.0, |c| {
-                            if on {
-                                c.rrect(r.x, r.y, r.w, r.h, 8.0, theme::fill_sel());
-                            }
                             let col = if on { theme::text() } else { theme::text_2() };
                             c.icon(icon, r.x + 18.0, r.cy(), 15.0, if on { theme::accent() } else { theme::muted() }, 1.7);
                             c.text(label, r.x + 36.0, r.y + 7.0, r.w - 46.0 - if *ticked { 18.0 } else { 0.0 }, 19.0, &Text::new(13.0, col).w(if on { 500 } else { 400 }));
@@ -255,7 +264,7 @@ fn render(a: &mut App) {
     m.rows = rows;
     let (dx, dy) = if reduced { (0, 0) } else { (m.surf.px(slide.0 * (1.0 - t)), m.surf.px(slide.1 * (1.0 - t))) };
     m.surf.present(m.origin.0 + dx, m.origin.1 + dy, t);
-    if !m.t.done() {
+    if !m.t.done() || m.glow.moving() {
         anim::frame(m.hwnd);
     }
 }
@@ -296,7 +305,7 @@ fn step(delta: i32) {
                 break;
             }
         }
-        a.menu.sel = Some(i as usize);
+        (a.menu.sel, a.menu.keyed) = (Some(i as usize), true);
         gdi::invalidate(a.menu.hwnd);
     });
 }
@@ -314,7 +323,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             let r = row_at(x, y);
             let changed = with_app(|a| {
                 let c = a.menu.sel != r;
-                a.menu.sel = r;
+                if c {
+                    (a.menu.sel, a.menu.keyed) = (r, false);
+                }
                 c
             });
             if changed == Some(true) {

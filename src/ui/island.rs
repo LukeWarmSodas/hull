@@ -369,7 +369,7 @@ fn render(a: &mut App) {
             c.hanging(pill, super::config::Edge::Top, 13.0);
         } else {
             c.ground(pill.x, pill.y, pill.w, pill.h, 13.0);
-            c.rrect_line(pill.x, pill.y, pill.w, pill.h, 13.0, theme::border(), 1.0);
+            c.rim(pill.x, pill.y, pill.w, pill.h, 13.0);
         }
         c.with_clip(pill.x, pill.y, pill.w, pill.h, 13.0, 1.0, |c| hits = draw_row(c, pill, &row));
     });

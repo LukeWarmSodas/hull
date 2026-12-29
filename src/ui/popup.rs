@@ -231,7 +231,7 @@ fn render(a: &mut App, kind: Kind) {
             let r = if matches!(show, Show::Note(_)) { 18.0 } else { h / 2.0 };
             c.shadow(pill.x, pill.y, pill.w, pill.h, r, 0.8);
             c.ground(pill.x, pill.y, pill.w, pill.h, r);
-            c.rrect_line(pill.x, pill.y, pill.w, pill.h, r, theme::border(), 1.0);
+            c.rim(pill.x, pill.y, pill.w, pill.h, r);
             c.with_clip(pill.x, pill.y, pill.w, pill.h, r, 1.0, |c| super::island::draw_content(c, pill, &show, lv));
         });
     });

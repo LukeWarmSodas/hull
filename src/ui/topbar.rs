@@ -1471,7 +1471,7 @@ fn render_view(a: &mut App, vi: usize) {
                 c.hanging(p, edge, 13.0);
             } else {
                 c.ground(p.x, p.y, p.w, p.h, 13.0);
-                c.rrect_line(p.x, p.y, p.w, p.h, 13.0, theme::border(), 1.0);
+                c.rim(p.x, p.y, p.w, p.h, 13.0);
             }
         };
         if !(empty && form == BarForm::Clear) {

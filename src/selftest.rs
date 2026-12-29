@@ -9,6 +9,8 @@
 //!   waits for their windows and closes them.
 //! - `speed`: how long panels take to open, straight after they were used and after a rest, as the settings file has Hull
 //!   look; and how long the UI thread is ever busy while nothing is asked of it. Takes nothing over.
+//! - `frames`: how long one frame of each window takes to draw and hand over, which has to fit between two refreshes of the
+//!   screen (8.3 ms at 120 Hz) for motion to be smooth. Takes nothing over, about 20 s.
 //! - `dock`: with the real mouse, a click on a tile minimizes and brings back, previews stay and show their window, and
 //!   apps started from a pin or from search open in front.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
@@ -152,6 +154,7 @@ pub fn run(part: &str, args: &[String]) {
         "panels" => panels(),
         "glass" => glass(),
         "speed" => speed(),
+        "frames" => frames(),
         "dock" => dock(),
         "shelf" => shelf(),
         "shelf-client" => shelf_client(),
@@ -164,7 +167,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed | frames"),
     }
 }
 
@@ -1434,6 +1437,47 @@ fn speed() {
         }
     });
     ui::run(ui::Options { no_startup: true, quit_after: Some(300), use_config: true, ..Default::default() });
+    let _ = driver.join();
+    finish();
+}
+
+/// How long a frame takes: what motion has to get done between two refreshes of the screen.
+fn frames() {
+    let driver = std::thread::spawn(|| {
+        if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+            check("setup", false, "Hull did not start");
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        for (what, open, draw) in [
+            ("the dock", (|| ()) as fn(), ui::taskbar::draw_now as fn()),
+            ("the control centre", || _ = ui::commands::run("control"), ui::quick::draw_now),
+            ("search", || _ = ui::commands::run("search"), ui::launcher::draw_now),
+            ("Settings", || ui::settings::open_at("look"), ui::settings::draw_now),
+            ("a window preview", ui::peek::shot_open, ui::peek::draw_now),
+        ] {
+            let _ = timed(open);
+            std::thread::sleep(Duration::from_millis(900));
+            let mut v: Vec<f64> = (0..60).filter_map(|_| timed(draw).map(|t| t.1)).collect();
+            v.sort_by(f64::total_cmp);
+            let at = |part: usize| v.get(v.len() * part / 100).copied().unwrap_or(f64::MAX);
+            check(&format!("a frame of {what} fits in 8.3 ms"), at(50) < 8.3, format!("{:.2} ms, one in ten over {:.2} ms", at(50), at(90)));
+            let _ = timed(|| {
+                ui::settings::close();
+                ui::peek::close();
+                for id in ["control", "search"] {
+                    if ui::commands::is_open(id) == Some(true) {
+                        ui::commands::run(id);
+                    }
+                }
+            });
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(60), use_config: true, ..Default::default() });
     let _ = driver.join();
     finish();
 }

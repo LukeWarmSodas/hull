@@ -775,108 +775,108 @@ fn render(a: &mut App) {
             };
             c.text(msg, M, list.y, W, ROW, &Text::new(13.0, theme::faint()).center());
         }
-        c.push_clip(list);
-        for (i, item) in results.iter().enumerate() {
-            let idx = first + i;
-            let r = R::new(M + 8.0, y, W - 16.0, ROW);
-            let on = idx == sel;
-            if on {
-                c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_sel());
+        c.scrolled(list, sc, n as f32 * ROW - list.h - sc, |c| {
+            for (i, item) in results.iter().enumerate() {
+                let idx = first + i;
+                let r = R::new(M + 8.0, y, W - 16.0, ROW);
+                let on = idx == sel;
+                if on {
+                    c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_sel());
+                }
+                let ib = R::new(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0);
+                let (kind, sub) = match item {
+                    Item::Entry(e) => {
+                        picture(c, ib, picture_of(item), &e.name);
+                        (if e.is_app { "App" } else { "File" }, if e.is_app { String::new() } else { folder_of(e) })
+                    }
+                    Item::Cmd(cmd) => {
+                        glyph(c, ib, cmd.icon);
+                        ("Command", if mode == Mode::Commands { cmd.group.to_string() } else { String::new() })
+                    }
+                    Item::Calc(_) => {
+                        glyph(c, ib, icon::PLUS);
+                        ("Copy", split(&query).1.to_string())
+                    }
+                    Item::Clip(e, _) => {
+                        clipboard::tile(c, ib, e);
+                        (if e.pinned { "Pinned" } else { "Paste" }, String::new())
+                    }
+                    Item::Page(..) => {
+                        glyph(c, ib, icon::SETTINGS);
+                        ("Settings", String::new())
+                    }
+                    Item::Window(_, title, _) => {
+                        picture(c, ib, picture_of(item), title);
+                        ("Window", String::new())
+                    }
+                    Item::Theme(t) => {
+                        let l = &looks::LOOKS[*t];
+                        let (bg, _, ac) = looks::colours(l);
+                        c.circle(ib.cx(), ib.cy(), 12.0, draw::hex(bg, 1.0));
+                        c.circle_line(ib.cx(), ib.cy(), 12.0, theme::border().alpha(2.5), 1.0);
+                        c.circle(ib.cx(), ib.cy(), 5.0, draw::hex(ac, 1.0));
+                        ("Theme", l.about.to_string())
+                    }
+                    Item::Web(_, to) => {
+                        glyph(c, ib, icon::GLOBE);
+                        let on = config::ENGINES.iter().find(|e| to.starts_with(e.2)).map(|e| format!("Search with {}", e.1));
+                        ("Web", on.unwrap_or_default())
+                    }
+                    Item::Todo(_) => {
+                        glyph(c, ib, icon::TODO);
+                        ("Add", "To your to-do list".into())
+                    }
+                    Item::Event(_, at) => {
+                        glyph(c, ib, icon::CALENDAR);
+                        ("Add", at.clone())
+                    }
+                    Item::Timer(..) => {
+                        glyph(c, ib, icon::TIMER);
+                        ("Start", String::new())
+                    }
+                    Item::Place(..) => {
+                        glyph(c, ib, icon::CLOUD_SUN);
+                        ("Weather", "The town's name goes to open-meteo.com".into())
+                    }
+                    Item::Prefix(p) => {
+                        glyph(c, ib, PREFIXES[*p].4);
+                        ("", PREFIXES[*p].3.to_string())
+                    }
+                };
+                let nt = Text::new(13.5, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 });
+                let nx = ib.right() + 12.0;
+                let name = item.name();
+                let wide = if matches!(item, Item::Clip(..) | Item::Window(..)) { 0.78 } else { 0.55 };
+                let name_w = draw::measure(name, &nt).min(r.w * wide);
+                let marks = if let Item::Clip(e, _) = item { e.body.text().map(|_| look::found(name, &copied)).unwrap_or_default() } else { Vec::new() };
+                c.text_marked(name, nx, r.y, name_w + 2.0, r.h, &nt, &marks);
+                // A command shows its shortcut, a prefix its character.
+                let keys = match item {
+                    Item::Cmd(cmd) => commands::keys_of(&cfg, cmd).first().map(|k| commands::chord_parts(*k)).unwrap_or_default(),
+                    Item::Prefix(p) => vec![PREFIXES[*p].0.to_string()],
+                    _ => Vec::new(),
+                };
+                if !sub.is_empty() {
+                    c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::new(12.0, theme::dim()));
+                }
+                if !keys.is_empty() {
+                    let mut kx = r.right() - 10.0;
+                    for k in keys.iter().rev() {
+                        kx -= kbd_width(k);
+                        c.kbd(k, kx, r.cy());
+                        kx -= 4.0;
+                    }
+                } else if on {
+                    c.kbd("↵", r.right() - 32.0, r.cy());
+                } else {
+                    c.text(kind, r.right() - 90.0, r.y, 78.0, r.h, &Text::new(11.5, theme::dim()).right());
+                }
+                if r.cy() > list.y && r.cy() < list.bottom() {
+                    rows.push((r, idx));
+                }
+                y += ROW;
             }
-            let ib = R::new(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0);
-            let (kind, sub) = match item {
-                Item::Entry(e) => {
-                    picture(c, ib, picture_of(item), &e.name);
-                    (if e.is_app { "App" } else { "File" }, if e.is_app { String::new() } else { folder_of(e) })
-                }
-                Item::Cmd(cmd) => {
-                    glyph(c, ib, cmd.icon);
-                    ("Command", if mode == Mode::Commands { cmd.group.to_string() } else { String::new() })
-                }
-                Item::Calc(_) => {
-                    glyph(c, ib, icon::PLUS);
-                    ("Copy", split(&query).1.to_string())
-                }
-                Item::Clip(e, _) => {
-                    clipboard::tile(c, ib, e);
-                    (if e.pinned { "Pinned" } else { "Paste" }, String::new())
-                }
-                Item::Page(..) => {
-                    glyph(c, ib, icon::SETTINGS);
-                    ("Settings", String::new())
-                }
-                Item::Window(_, title, _) => {
-                    picture(c, ib, picture_of(item), title);
-                    ("Window", String::new())
-                }
-                Item::Theme(t) => {
-                    let l = &looks::LOOKS[*t];
-                    let (bg, _, ac) = looks::colours(l);
-                    c.circle(ib.cx(), ib.cy(), 12.0, draw::hex(bg, 1.0));
-                    c.circle_line(ib.cx(), ib.cy(), 12.0, theme::border().alpha(2.5), 1.0);
-                    c.circle(ib.cx(), ib.cy(), 5.0, draw::hex(ac, 1.0));
-                    ("Theme", l.about.to_string())
-                }
-                Item::Web(_, to) => {
-                    glyph(c, ib, icon::GLOBE);
-                    let on = config::ENGINES.iter().find(|e| to.starts_with(e.2)).map(|e| format!("Search with {}", e.1));
-                    ("Web", on.unwrap_or_default())
-                }
-                Item::Todo(_) => {
-                    glyph(c, ib, icon::TODO);
-                    ("Add", "To your to-do list".into())
-                }
-                Item::Event(_, at) => {
-                    glyph(c, ib, icon::CALENDAR);
-                    ("Add", at.clone())
-                }
-                Item::Timer(..) => {
-                    glyph(c, ib, icon::TIMER);
-                    ("Start", String::new())
-                }
-                Item::Place(..) => {
-                    glyph(c, ib, icon::CLOUD_SUN);
-                    ("Weather", "The town's name goes to open-meteo.com".into())
-                }
-                Item::Prefix(p) => {
-                    glyph(c, ib, PREFIXES[*p].4);
-                    ("", PREFIXES[*p].3.to_string())
-                }
-            };
-            let nt = Text::new(13.5, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 });
-            let nx = ib.right() + 12.0;
-            let name = item.name();
-            let wide = if matches!(item, Item::Clip(..) | Item::Window(..)) { 0.78 } else { 0.55 };
-            let name_w = draw::measure(name, &nt).min(r.w * wide);
-            let marks = if let Item::Clip(e, _) = item { e.body.text().map(|_| look::found(name, &copied)).unwrap_or_default() } else { Vec::new() };
-            c.text_marked(name, nx, r.y, name_w + 2.0, r.h, &nt, &marks);
-            // A command shows its shortcut, a prefix its character.
-            let keys = match item {
-                Item::Cmd(cmd) => commands::keys_of(&cfg, cmd).first().map(|k| commands::chord_parts(*k)).unwrap_or_default(),
-                Item::Prefix(p) => vec![PREFIXES[*p].0.to_string()],
-                _ => Vec::new(),
-            };
-            if !sub.is_empty() {
-                c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::new(12.0, theme::dim()));
-            }
-            if !keys.is_empty() {
-                let mut kx = r.right() - 10.0;
-                for k in keys.iter().rev() {
-                    kx -= kbd_width(k);
-                    c.kbd(k, kx, r.cy());
-                    kx -= 4.0;
-                }
-            } else if on {
-                c.kbd("↵", r.right() - 32.0, r.cy());
-            } else {
-                c.text(kind, r.right() - 90.0, r.y, 78.0, r.h, &Text::new(11.5, theme::dim()).right());
-            }
-            if r.cy() > list.y && r.cy() < list.bottom() {
-                rows.push((r, idx));
-            }
-            y += ROW;
-        }
-        c.pop_clip();
+        });
         // Where in the list: a thin bar, only while there is more than fits.
         if n > ROWS {
             let total = n as f32 * ROW;
@@ -957,6 +957,11 @@ fn glyph(c: &mut draw::Canvas, b: R, ic: &'static str) {
     c.rrect(b.x, b.y, b.w, b.h, 7.0, theme::fill());
     c.rrect_line(b.x, b.y, b.w, b.h, 7.0, theme::border(), 1.0);
     c.icon(ic, b.cx(), b.cy(), 15.0, theme::text_2(), 1.7);
+}
+
+/// Draws it at once (`selftest frames`).
+pub fn draw_now() {
+    with_app(render);
 }
 
 #[cfg(test)]

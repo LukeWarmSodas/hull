@@ -72,8 +72,15 @@ pub fn render(a: &mut App) {
         if std::mem::take(&mut s.glides) { s.glide.to(s.scroll, 160, Curve::Out) } else { s.glide.set(s.scroll) }
     }
     moving |= !s.glide.done();
+    let lit = match s.hover {
+        Some(Ctl::Section(i)) if finding || i != s.page => Some(section(h, i)),
+        _ => None,
+    };
+    s.glow.to(lit, false);
+    moving |= s.glow.moving();
     // Whole pixels, so the text is as sharp as when it rests.
     let scroll = (s.glide.value() * surf.scale).round() / surf.scale;
+    let furthest = s.furthest();
     let mut out = None;
     surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         c.with_transform(0.97 + 0.03 * k, M + w / 2.0, M + h / 2.0, 0.0, 0.0, |c| {
@@ -89,7 +96,9 @@ pub fn render(a: &mut App) {
             // The page, scrolled and clipped to the view; only what is inside the view can be clicked.
             let fixed = p.hits.len();
             let mut end = 0.0;
-            c.with_clip(view.x, view.y, view.w, view.h, 0.0, 1.0, |c| {
+            // Its ends fade inside the window's round corners.
+            let inner = R::new(view.x + 24.0, view.y, view.w - 48.0, view.h);
+            c.scrolled(inner, scroll, furthest - scroll, |c| {
                 let top = view.y + 4.0 - scroll;
                 end = p.rows(c, &list, top) - top;
                 p.ring(c, true);
@@ -150,6 +159,19 @@ struct Page<'a> {
     list: Option<f32>,
 }
 
+/// How far apart the pages' names are in a window `h` high, and how much further where a group begins: closer together in a
+/// low window, so that all of them are there.
+fn sections(h: f32) -> (f32, f32) {
+    let step = ((h - 62.0 - 12.0) / PAGES.len() as f32).min(38.0);
+    (step, ((h - 62.0 - 52.0 - step * PAGES.len() as f32) / GROUPS.len() as f32).clamp(0.0, 12.0))
+}
+
+/// Where the name of page `i` is.
+fn section(h: f32, i: usize) -> f32 {
+    let (step, gap) = sections(h);
+    M + 62.0 + i as f32 * step + GROUPS.iter().filter(|g| **g <= i).count() as f32 * gap
+}
+
 fn chip_text() -> Text {
     Text::new(12.5, theme::text()).w(500)
 }
@@ -202,27 +224,22 @@ impl Page<'_> {
         self.field_text(c, R::new(r.x + 32.0, r.y, r.w - 60.0, r.h), &value, "Search settings", typing, false);
         self.add(r, Ctl::Search);
         let finding = !self.s.query.trim().is_empty();
-        let mut y = M + 62.0;
-        // Closer together in a low window, so that all of them are there.
-        let step = ((h - 62.0 - 12.0) / PAGES.len() as f32).min(38.0);
-        let gap = ((h - 62.0 - 52.0 - step * PAGES.len() as f32) / GROUPS.len() as f32).clamp(0.0, 12.0);
+        let mut y = 0.0;
+        let step = sections(h).0;
+        let (gy, lit) = self.s.glow.seen();
+        c.rrect(M + 10.0, gy, SIDE - 20.0, step - 3.0, 9.0, theme::fill_hover().alpha(lit));
         for (i, (_, name, ic)) in PAGES.iter().enumerate() {
-            if GROUPS.contains(&i) {
-                y += gap;
-            }
+            y = section(h, i);
             let r = R::new(M + 10.0, y, SIDE - 20.0, step - 3.0);
             let on = i == self.s.page && !finding;
             if on {
                 c.rrect(r.x, r.y, r.w, r.h, 9.0, theme::fill_sel());
-            } else if self.hot(Ctl::Section(i)) {
-                c.rrect(r.x, r.y, r.w, r.h, 9.0, theme::fill_hover());
             }
             c.icon(ic, r.x + 20.0, r.cy(), 15.0, if on { theme::accent().lerp(theme::text(), 0.25) } else { theme::muted() }, 1.7);
             c.text(name, r.x + 38.0, r.y, r.w - 44.0, r.h, &Text::new(13.0, if on { theme::text() } else { theme::text_2() }).w(if on { 600 } else { 400 }));
             self.add(r, Ctl::Section(i));
-            y += step;
         }
-        if M + h - 44.0 > y {
+        if M + h - 44.0 > y + step {
             let y = M + h - 40.0;
             c.app_mark(R::new(M + 20.0, y, 20.0, 20.0));
             c.text(&format!("Hull {}", env!("CARGO_PKG_VERSION")), M + 48.0, y, 120.0, 20.0, &Text::new(12.0, theme::muted()));

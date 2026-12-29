@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, S
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 
-use super::anim::{Presence, Tween};
+use super::anim::{Glow, Presence, Tween};
 use super::commands::{self, COMMANDS};
 use super::config::{self, ACCENTS, BAR_ITEMS, CONTROLS, Config, GESTURES};
 use super::draw::{R, Surface, icon};
@@ -190,6 +190,8 @@ pub struct State {
     /// Where the page is on its way there, and whether it glides (a wheel's notch) or goes at once.
     glide: Tween,
     glides: bool,
+    /// The light on the page's name under the pointer.
+    glow: Glow,
     content_h: f32,
     /// A heading to scroll to at the next drawing.
     jump: Option<&'static str>,
@@ -286,6 +288,7 @@ impl Settings {
                 scroll: 0.0,
                 glide: Tween::new(0.0),
                 glides: false,
+                glow: Glow::new(),
                 content_h: 0.0,
                 jump: None,
                 editing: None,

@@ -2,6 +2,7 @@
 //! Bluetooth, sound, screens and keyboard layouts. `quick` holds the state and does the work; this file only draws it and
 //! says what is where.
 
+use super::anim;
 use super::config::{self, PAGE, Size};
 use super::draw::{self, R, Text, icon, theme};
 use super::extras::{self, Tell};
@@ -44,6 +45,9 @@ pub struct View {
     pub vol: Option<sys::audio::Volume>,
     pub bright: Option<u8>,
     pub media: Option<Now>,
+    /// How long the song's title has been there, and how much longer than its room it is, once drawn (it runs, once).
+    pub title_t: f64,
+    pub title_over: std::cell::Cell<Option<f32>>,
     pub art: Option<std::sync::Arc<sys::image::Image>>,
     pub power: Option<sys::power::Mode>,
     pub power_x: f32,
@@ -785,7 +789,14 @@ fn bar(c: &mut draw::Canvas, r: R, value: Option<f32>, muted: bool, label: bool,
     draw_icon(c, r.x + 20.0, r.cy(), if fw > 34.0 { theme::solid() } else { theme::text_2() });
     if label {
         let t = if muted { "Muted".to_string() } else { value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_default() };
-        c.text(&t, r.right() - 48.0, r.y, 36.0, r.h, &Text::new(11.5, if fw > r.w - 30.0 { theme::solid() } else { theme::muted() }).mono().num().right());
+        // In two colours where the filled part ends under it.
+        let look = |col| Text::new(11.5, col).mono().num().right();
+        let fill = r.x + fw;
+        for (x, w, col) in [(r.x, fw, theme::solid()), (fill, r.right() - fill, theme::muted())] {
+            if w > 0.0 && x + w > r.right() - 48.0 {
+                c.with_clip(x, r.y, w, r.h, 0.0, 1.0, |c| c.text(&t, r.right() - 48.0, r.y, 36.0, r.h, &look(col)));
+            }
+        }
     }
 }
 
@@ -821,6 +832,14 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
         Some(img) => c.image(img, art, 10.0, 1.0),
         None => c.letter_tile(&m.title, art, 10.0),
     }
+    let title = |c: &mut draw::Canvas, x: f32, y: f32, w: f32, h: f32, t: &Text| {
+        let over = draw::measure(&m.title, t) - w;
+        v.title_over.set(Some(over));
+        match anim::run(over, v.title_t) {
+            (_, anim::Run::Over) => c.text(&m.title, x, y, w, h, t),
+            (by, _) => c.text_run(&m.title, x, y, w, h, t, by),
+        }
+    };
     let button = |c: &mut draw::Canvas, act: Act, ic: &'static str, b: R, s: f32, hits: &mut Vec<(R, Act)>| {
         c.with_transform(press_scale(v, act), b.cx(), b.cy(), 0.0, 0.0, |c| {
             if v.hot(act) {
@@ -835,12 +854,12 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
     let artist = if m.artist.is_empty() { "Now playing" } else { &m.artist };
     match size {
         Size::Medium => {
-            c.text(&m.title, x - 2.0, r.y, r.right() - x - 36.0, r.h, &Text::new(12.0, theme::text()).w(500));
+            title(c, x - 2.0, r.y, r.right() - x - 36.0, r.h, &Text::new(12.0, theme::text()).w(500));
             button(c, Act::MediaToggle, toggle, R::new(r.right() - 38.0, r.cy() - 16.0, 32.0, 32.0), 14.0, hits);
         }
         Size::Full => {
             let w = r.right() - x - 12.0;
-            c.text(&m.title, x, r.y + 12.0, w, 20.0, &Text::new(14.0, theme::text()).w(600));
+            title(c, x, r.y + 12.0, w, 20.0, &Text::new(14.0, theme::text()).w(600));
             c.text(artist, x, r.y + 32.0, w, 18.0, &Text::new(12.0, theme::muted()));
             let y = r.y + 54.0;
             if let Some((at, len)) = m.at {
@@ -862,7 +881,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
         }
         _ => {
             let w = r.w - 64.0 - 108.0;
-            c.text(&m.title, x, r.y + 13.0, w, 20.0, &Text::new(13.0, theme::text()).w(600));
+            title(c, x, r.y + 13.0, w, 20.0, &Text::new(13.0, theme::text()).w(600));
             c.text(artist, x, r.y + 32.0, w, 18.0, &Text::new(12.0, theme::muted()));
             for (i, (act, ic, s)) in [(Act::MediaPrev, icon::PREV, 13.0), (Act::MediaToggle, toggle, 16.0), (Act::MediaNext, icon::NEXT, 13.0)].into_iter().enumerate() {
                 button(c, act, ic, R::new(r.right() - 10.0 - 32.0 * (3 - i) as f32, r.cy() - 16.0, 32.0, 32.0), s, hits);
@@ -1313,16 +1332,16 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     let (_, list_h, shown) = detail_height(v, d);
     let clip = R::new(x0 - 6.0, M + PAD + HEAD_H - 4.0, INNER + 12.0, shown);
     let mut own: Vec<(R, Act)> = Vec::new();
-    c.push_clip(clip);
-    let mut y = clip.y - v.scroll;
-    for row in rows(v, d) {
-        let h = row_h(v, &row);
-        if y + h > clip.y && y < clip.bottom() {
-            detail_row(c, v, &row, R::new(clip.x, y, clip.w, h), &mut own);
+    c.scrolled(clip, v.scroll, list_h - shown - v.scroll, |c| {
+        let mut y = clip.y - v.scroll;
+        for row in rows(v, d) {
+            let h = row_h(v, &row);
+            if y + h > clip.y && y < clip.bottom() {
+                detail_row(c, v, &row, R::new(clip.x, y, clip.w, h), &mut own);
+            }
+            y += h;
         }
-        y += h;
-    }
-    c.pop_clip();
+    });
     thumb(c, M + W - 6.0, clip, list_h, v.scroll);
     hits.extend(clipped(own, clip));
     // Windows' own settings for it.
@@ -1706,24 +1725,24 @@ pub fn paint_side(c: &mut draw::Canvas, v: &View, p: R, hits: &mut Vec<(R, Act)>
     let clip = R::new(p.x + FOOT_GAP, p.y + SIDE_HEAD, p.w - FOOT_GAP * 2.0, shown);
     let col = (clip.w - SIDE_GAP) / 2.0;
     let mut own = Vec::new();
-    c.push_clip(clip);
-    for (k, idx) in miss.into_iter().enumerate() {
-        let r = R::new(clip.x + (k % 2) as f32 * (col + SIDE_GAP), clip.y - v.side_scroll + (k / 2) as f32 * SIDE_ROW, col, SIDE_ROW);
-        if r.bottom() < clip.y || r.y > clip.bottom() {
-            continue;
+    c.scrolled(clip, v.side_scroll, all - shown - v.side_scroll, |c| {
+        for (k, idx) in miss.into_iter().enumerate() {
+            let r = R::new(clip.x + (k % 2) as f32 * (col + SIDE_GAP), clip.y - v.side_scroll + (k / 2) as f32 * SIDE_ROW, col, SIDE_ROW);
+            if r.bottom() < clip.y || r.y > clip.bottom() {
+                continue;
+            }
+            let (k, act) = (&config::CONTROLS[idx], Act::Add(idx));
+            let hot = v.hot(act);
+            // One being dragged away is dimmed where it was.
+            let dim = if v.dragging.as_deref() == Some(k.id) { 0.35 } else { 1.0 };
+            row_bg(c, r, hot, false);
+            c.knob(r.x + 20.0, r.cy(), 13.5, theme::fill_sel().alpha(dim), None);
+            c.icon(super::topbar::icon_of(k.id), r.x + 20.0, r.cy(), 14.0, theme::text_2().alpha(dim), 1.7);
+            c.text(k.label, r.x + 41.0, r.y, r.w - 41.0 - 22.0, r.h, &Text::new(12.5, theme::text().alpha(dim)).w(500));
+            c.icon(icon::PLUS, r.right() - 13.0, r.cy(), 11.0, if hot { theme::accent() } else { theme::faint() }, 2.0);
+            own.push((r, act));
         }
-        let (k, act) = (&config::CONTROLS[idx], Act::Add(idx));
-        let hot = v.hot(act);
-        // One being dragged away is dimmed where it was.
-        let dim = if v.dragging.as_deref() == Some(k.id) { 0.35 } else { 1.0 };
-        row_bg(c, r, hot, false);
-        c.knob(r.x + 20.0, r.cy(), 13.5, theme::fill_sel().alpha(dim), None);
-        c.icon(super::topbar::icon_of(k.id), r.x + 20.0, r.cy(), 14.0, theme::text_2().alpha(dim), 1.7);
-        c.text(k.label, r.x + 41.0, r.y, r.w - 41.0 - 22.0, r.h, &Text::new(12.5, theme::text().alpha(dim)).w(500));
-        c.icon(icon::PLUS, r.right() - 13.0, r.cy(), 11.0, if hot { theme::accent() } else { theme::faint() }, 2.0);
-        own.push((r, act));
-    }
-    c.pop_clip();
+    });
     thumb(c, p.right() - 6.0, clip, all, v.side_scroll);
     hits.extend(clipped(own, clip));
     // Where one is dropped to hide it (anywhere on this panel will do).

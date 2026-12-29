@@ -678,19 +678,19 @@ fn render(a: &mut App) {
         cv.with_transform(s, M + w / 2.0, M, 0.0, 0.0, |cv| {
             cv.panel(M, M, w, h, 16.0);
             // The list, scrolled by pixels.
-            cv.push_clip(list);
-            for (k, i) in view.iter().enumerate().filter(|_| on) {
-                let y = list.y + row_y(k, pins) - sc;
-                if pins > 0 && (k == 0 || k == pins) {
-                    cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + 18.0, y - TITLE, 120.0, TITLE, &Text::new(11.5, theme::muted()).w(600));
+            cv.scrolled(list, sc, rows_height(view.len(), pins) - list.h - sc, |cv| {
+                for (k, i) in view.iter().enumerate().filter(|_| on) {
+                    let y = list.y + row_y(k, pins) - sc;
+                    if pins > 0 && (k == 0 || k == pins) {
+                        cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + 18.0, y - TITLE, 120.0, TITLE, &Text::new(11.5, theme::muted()).w(600));
+                    }
+                    if y + ROW > list.y && y < list.bottom() {
+                        let e = &items[*i];
+                        let r = R::new(list.x + PAD, y, list.w - PAD * 2.0, ROW);
+                        row(cv, r, e, &q, sel == Some(e.id), hover, pressed == Some(Hit::Row(e.id)), &mut hits);
+                    }
                 }
-                if y + ROW > list.y && y < list.bottom() {
-                    let e = &items[*i];
-                    let r = R::new(list.x + PAD, y, list.w - PAD * 2.0, ROW);
-                    row(cv, r, e, &q, sel == Some(e.id), hover, pressed == Some(Hit::Row(e.id)), &mut hits);
-                }
-            }
-            cv.pop_clip();
+            });
             scroll_bar(cv, list.right() - 5.0, list.y, list.h, rows_height(view.len(), pins), sc);
             head(cv, w, query, caret, items.iter().any(|e| !e.pinned), hover, &mut hits);
             cv.rect(M, M + HEAD, w, 1.0, theme::border());

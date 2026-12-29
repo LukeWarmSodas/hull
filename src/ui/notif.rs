@@ -394,7 +394,7 @@ fn render(a: &mut App) {
                 c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::new(11.5, theme::faint()).center().wrap());
                 return;
             }
-            c.with_clip(M, top, W, view, 0.0, 1.0, |c| {
+            c.scrolled(R::new(M, top, W, view), scroll, list_h - view - scroll, |c| {
                 let mut y = top - scroll;
                 for it in &items {
                     if y + CARD >= top && y <= top + view {

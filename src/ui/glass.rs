@@ -7,16 +7,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use windows::Foundation::{IPropertyValue, PropertyValue};
+use windows::Graphics::Effects::{IGraphicsEffect, IGraphicsEffect_Impl, IGraphicsEffectSource, IGraphicsEffectSource_Impl};
 use windows::System::DispatcherQueueController;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, SpriteVisual};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::UI::Composition::{CompositionBrush, CompositionEffectSourceParameter, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, SpriteVisual};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::CLSID_D2D1Saturation;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+use windows::Win32::System::WinRT::Graphics::Direct2D::{GRAPHICS_EFFECT_PROPERTY_MAPPING, IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl};
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, Interface, Result};
+use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, Result, h, implement};
 use windows_numerics::{Vector2, Vector3};
 
 use super::gdi;
@@ -36,6 +40,54 @@ static ON: AtomicBool = AtomicBool::new(false);
 
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+/// How much stronger the colours behind glass are made: a blur mixes them towards grey.
+const VIVID: f32 = 1.45;
+
+/// Direct2D's saturation effect, as the compositor wants it described: which effect, its one number, and what goes in.
+/// (Learned from the `compose` crate of Smooth, see docs/THIRD-PARTY.md.)
+#[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
+struct Vivid;
+
+impl IGraphicsEffect_Impl for Vivid_Impl {
+    fn Name(&self) -> Result<HSTRING> {
+        Ok(HSTRING::new())
+    }
+    fn SetName(&self, _: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl IGraphicsEffectSource_Impl for Vivid_Impl {}
+
+impl IGraphicsEffectD2D1Interop_Impl for Vivid_Impl {
+    fn GetEffectId(&self) -> Result<GUID> {
+        Ok(CLSID_D2D1Saturation)
+    }
+    fn GetNamedPropertyMapping(&self, _: &PCWSTR, _: *mut u32, _: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING) -> Result<()> {
+        Err(E_INVALIDARG.into())
+    }
+    fn GetPropertyCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+    fn GetProperty(&self, i: u32) -> Result<IPropertyValue> {
+        if i == 0 { PropertyValue::CreateSingle(VIVID)?.cast() } else { Err(E_INVALIDARG.into()) }
+    }
+    fn GetSource(&self, _: u32) -> Result<IGraphicsEffectSource> {
+        CompositionEffectSourceParameter::Create(h!("behind"))?.cast()
+    }
+    fn GetSourceCount(&self) -> Result<u32> {
+        Ok(1)
+    }
+}
+
+/// `behind`, its colours stronger.
+fn vivid(c: &Compositor, behind: &CompositionBrush) -> Result<CompositionBrush> {
+    let effect: IGraphicsEffect = Vivid.into();
+    let brush = c.CreateEffectFactory(&effect)?.CreateBrush()?;
+    brush.SetSourceParameter(h!("behind"), behind)?;
+    brush.cast()
 }
 
 struct Shape {
@@ -70,7 +122,9 @@ impl Glass {
         let how = DispatcherQueueOptions { dwSize: std::mem::size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE };
         let queue = unsafe { CreateDispatcherQueueController(how)? };
         let compositor = Compositor::new()?;
-        let brush = compositor.CreateHostBackdropBrush()?.cast()?;
+        let behind: CompositionBrush = compositor.CreateHostBackdropBrush()?.cast()?;
+        // The plain blur will do where Windows does not take the effect.
+        let brush = vivid(&compositor, &behind).inspect_err(|e| crate::log!("glass: its colours stay as they are: {e}")).unwrap_or(behind);
         Ok(Glass { compositor, brush, _queue: queue, panes: HashMap::new() })
     }
 

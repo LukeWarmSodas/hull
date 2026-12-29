@@ -186,6 +186,90 @@ pub struct DockView {
     /// The items on it: (zone 3 to 6, place in the zone, rectangle); and the apps' pill (DIPs; empty when there is none).
     slots: Vec<(usize, usize, R)>,
     pill: R,
+    glide: Glide,
+}
+
+/// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
+#[derive(Default)]
+struct Glide {
+    /// What was laid out, in its order: only when that changes does anything glide (a tile the pointer makes grow pushes the
+    /// others along at once).
+    laid: Vec<isize>,
+    /// How far each part still is from its place, and where it was drawn last (DIPs along the dock).
+    off: HashMap<isize, Tween>,
+    at: HashMap<isize, f32>,
+    /// How much there is of a tile that has just come.
+    come: HashMap<isize, Tween>,
+}
+
+/// The parts that are no tiles, by numbers no window has.
+const PILL_START: isize = -1001;
+const PILL_END: isize = -1002;
+const START: isize = -1003;
+const LEFT: isize = -1004;
+const RIGHT: isize = -1005;
+
+/// What a tile is to the glide: its pin, by name (starting its app, or another order of the pins, does not make it another
+/// tile), or its window.
+fn glide_key(t: &Tile, pins: &[String]) -> isize {
+    use std::hash::{Hash, Hasher};
+    match t.pin.and_then(|i| pins.get(i)) {
+        Some(p) => {
+            let mut h = std::hash::DefaultHasher::new();
+            p.hash(&mut h);
+            // Never one of the numbers above, or a window's.
+            -((h.finish() >> 2) as isize) - 10_000
+        }
+        None => tile_key(t.hit),
+    }
+}
+
+impl DockView {
+    /// Whether its apps were drawn before: what shows for the first time is in its place.
+    fn pill_seen(&self) -> bool {
+        self.pill.w > 0.0
+    }
+}
+
+impl Glide {
+    /// The parts and their places now. After another order each starts from where it was seen.
+    fn lay(&mut self, parts: &[(isize, f32)], order: Vec<isize>, still: bool) {
+        let first = self.at.is_empty();
+        if self.laid != order {
+            for (k, u) in parts {
+                match self.at.get(k) {
+                    Some(was) if !still && (was - u).abs() > 0.5 => {
+                        let t = self.off.entry(*k).or_insert_with(|| Tween::new(0.0));
+                        t.shift(was - u);
+                        t.to(0.0, 260, Curve::Out);
+                    }
+                    Some(_) => _ = self.off.remove(k),
+                    None if !first && !still && order.contains(k) => {
+                        let mut t = Tween::new(0.0);
+                        t.to(1.0, 200, Curve::Out);
+                        self.come.insert(*k, t);
+                    }
+                    None => {}
+                }
+            }
+            self.laid = order;
+        }
+        self.off.retain(|k, t| !t.done() && parts.iter().any(|p| p.0 == *k));
+        self.come.retain(|_, t| !t.done());
+        self.at = parts.iter().map(|(k, u)| (*k, u + self.off(*k))).collect();
+    }
+
+    fn off(&self, k: isize) -> f32 {
+        self.off.get(&k).map_or(0.0, Tween::value)
+    }
+
+    fn come(&self, k: isize) -> f32 {
+        self.come.get(&k).map_or(1.0, Tween::value)
+    }
+
+    fn moving(&self) -> bool {
+        !self.off.is_empty() || !self.come.is_empty()
+    }
 }
 
 impl DockView {
@@ -208,6 +292,7 @@ impl DockView {
             drop_before: None,
             slots: Vec::new(),
             pill: R::default(),
+            glide: Glide::default(),
         }
     }
 }
@@ -866,7 +951,35 @@ fn render_view(a: &mut App, vi: usize) {
     let (at, inner) = parts([lw, if start_w > 0.0 { sizes[0] } else { 0.0 }, tiles_w(slots.iter().map(|s| s.1).sum::<f32>(), slots.len()), rw]);
     let has_pill = inner > 0.0;
     let pu = pill_u(inner);
-    let pill = if has_pill { mapr(pu, outer, inner + 12.0, thick) } else { R::default() };
+    // Where each part goes, and how far it still is from there.
+    let iu = pu + 6.0;
+    let mut tile_u = Vec::with_capacity(slots.len());
+    let mut u = iu + at[2];
+    for (i, w) in &slots {
+        tile_u.push((*i, u, *w));
+        u += w + GAP;
+    }
+    let keys: Vec<isize> = shown.iter().map(|t| glide_key(t, &cfg.dock_pinned)).collect();
+    {
+        let mut all = vec![(PILL_START, pu), (PILL_END, pu + inner + 12.0), (START, iu + at[1]), (LEFT, iu + at[0]), (RIGHT, iu + at[3])];
+        let mut order = vec![start_w as isize, (lw > 0.0) as isize, (rw > 0.0) as isize];
+        for (i, u, _) in &tile_u {
+            let k = keys.get(*i).copied().unwrap_or_default();
+            order.push(k);
+            if k != 0 {
+                all.push((k, *u));
+            }
+        }
+        // The one in the hand is where the hand is; let go of, it glides from there.
+        if let Some((h, _, x, _)) = drag && let Some(i) = shown.iter().position(|t| t.hit == h) {
+            all.push((keys[i], x - tile / 2.0));
+        }
+        v.glide.lay(&all, order, !has_pill || !v.pill_seen() || anim::reduced());
+        moving |= v.glide.moving();
+    }
+    let glide = &v.glide;
+    let (p0, p1) = (pu + glide.off(PILL_START), pu + inner + 12.0 + glide.off(PILL_END));
+    let pill = if has_pill { mapr(p0, outer, p1 - p0, thick) } else { R::default() };
     let hover = v.hover;
     let pressed = v.pressed;
     for t in &shown {
@@ -920,8 +1033,7 @@ fn render_view(a: &mut App, vi: usize) {
             }
         }
         // Items beside the apps, each side set off by a line.
-        let iu = pu + 6.0;
-        for (z, items, w, u) in [(3, &cfg.dock_left, lw, iu + at[0]), (4, &cfg.dock_right, rw, iu + at[3])] {
+        for (z, items, w, u) in [(3, &cfg.dock_left, lw, iu + at[0] + glide.off(LEFT)), (4, &cfg.dock_right, rw, iu + at[3] + glide.off(RIGHT))] {
             if w <= 0.0 {
                 continue;
             }
@@ -1004,7 +1116,7 @@ fn render_view(a: &mut App, vi: usize) {
         }
         if start_w > 0.0 {
             // The start button: Windows' four panes, a search glass, or the user's picture.
-            let sr = mapr(iu + at[1], outer + 6.0, sizes[0], sizes[0]);
+            let sr = mapr(iu + at[1] + glide.off(START), outer + 6.0, sizes[0], sizes[0]);
             let s_on = launcher_open || hover == Some(Hit::Search);
             let press = if pressed == Some(Hit::Search) { 0.97 } else { 1.0 };
             c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| {
@@ -1044,18 +1156,16 @@ fn render_view(a: &mut App, vi: usize) {
             return;
         }
         if at[2] > 0.0 && (start_w > 0.0 || lw <= 0.0) {
-            line(c, iu + at[2] - 9.0);
+            line(c, iu + at[2] - 9.0 + glide.off(START));
         }
-        let mut x = iu + at[2];
         let mut dragged: Option<usize> = None;
         let mut places: Vec<(usize, R)> = Vec::new();
-        for (i, w) in &slots {
+        for (i, x, w) in &tile_u {
             if *i != usize::MAX {
                 // Held at its outer side, so a grown tile rises out of the dock.
-                let r = mapr(x, outer + 6.0 + (tile_max - tile) / 2.0, *w, *w);
+                let r = mapr(x + glide.off(keys[*i]), outer + 6.0 + (tile_max - tile) / 2.0, *w, *w);
                 places.push((*i, r));
             }
-            x += w + GAP;
         }
         if let Some((h, _, px_, _)) = drag {
             if let Some(i) = tasks.iter().position(|t| t.hit == h) {
@@ -1073,7 +1183,9 @@ fn render_view(a: &mut App, vi: usize) {
             let several = tl.windows.len() > 1;
             let menu_on = lit == Some(hit);
             let asks = !active && tl.windows.iter().any(|t| wants.contains(&(t.hwnd.0 as isize)));
-            let s = if pressed == Some(hit) { 0.97 } else { 1.0 };
+            // One that has just come grows the last bit into its place.
+            let come = glide.come(keys[i]);
+            let s = if pressed == Some(hit) { 0.97 } else { 0.8 + 0.2 * come };
             c.with_transform(s, r.cx(), r.cy(), up.0 * 2.0 * lift, up.1 * 2.0 * lift, |c| {
                 if menu_on {
                     // Its menu is open: lit, with the accent ring the open start button has.
@@ -1087,7 +1199,7 @@ fn render_view(a: &mut App, vi: usize) {
                     c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_hover().alpha(if active { 1.0 } else { lift }));
                 }
                 let isz = (tile * 0.72).round();
-                let op = if minimized { 0.55 } else { 1.0 };
+                let op = if minimized { 0.55 } else { 1.0 } * come;
                 let own = tl.task.as_ref().map(|t| pics.get(&(t.hwnd.0 as isize)).cloned());
                 // On its way: nothing yet, rather than a letter that turns into a picture.
                 let pinned = tl.pin.and_then(|p| cfg.dock_pinned.get(p)).map(|k| pin_pics.get(k).cloned());

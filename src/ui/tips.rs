@@ -162,7 +162,7 @@ fn render(a: &mut App) {
     p.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         c.shadow(M, M, w, h, 9.0, 0.6);
         c.ground(M, M, w, h, 9.0);
-        c.rrect_line(M, M, w, h, 9.0, theme::border(), 1.0);
+        c.rim(M, M, w, h, 9.0);
         for (i, l) in all.iter().enumerate() {
             let y = M + 5.5 + i as f32 * LINE;
             c.text(l, M + 10.0, y, w - 20.0 - if i == 0 { kw } else { 0.0 }, LINE, if i == 0 { &name } else { &more });

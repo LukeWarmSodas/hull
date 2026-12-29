@@ -233,11 +233,14 @@ const SWITCHES: [&str; 8] = ["wifi", "bluetooth", "airplane", "dnd", "dark", "aw
 const TIMER_ARMED: usize = 1;
 const TIMER_DRAG: usize = 2;
 const TIMER_FOCUS: usize = 3;
+const TIMER_TITLE: usize = 4;
 
 pub struct Quick {
     pub hwnd: HWND,
     pub snapshot: Option<Snapshot>,
     pub media: Option<Now>,
+    /// The title that shows, and since when.
+    title: Option<(String, f64)>,
     /// The thumbnail of what is playing, and the title it belongs to.
     art: Option<(String, std::sync::Arc<sys::image::Image>)>,
     art_asked: String,
@@ -323,6 +326,7 @@ impl Quick {
             hwnd,
             snapshot: None,
             media: None,
+            title: None,
             art: None,
             art_asked: String::new(),
             power: None,
@@ -1716,6 +1720,8 @@ pub struct Swipe {
     /// The strongest of it since then, and the weakest after that: growing again is a new push.
     peak: i32,
     low: i32,
+    /// How fast it pushes (pages a second): the page goes on at that speed when it turns.
+    speed: f32,
 }
 
 /// What a step of a push does.
@@ -1756,6 +1762,8 @@ impl Swipe {
             return Push::Nothing;
         }
         self.off += d as f32 / 420.0;
+        // Smoothed: steps come unevenly.
+        self.speed = self.speed * 0.6 + d as f32 / 420.0 / quiet.clamp(0.004, 0.1) as f32 * 0.4;
         let wall = (first && self.off < 0.0) || (last && self.off > 0.0);
         if !wall && self.off.abs() >= 0.28 {
             self.done = true;
@@ -2022,9 +2030,15 @@ fn go_page(p: i32, animate: bool) {
         q.page = p;
         q.scroll.set(0.0);
         q.hover = None;
-        // One the fingers are moving already only has to arrive.
-        let curve = if q.page_x.done() && q.page_x.value().fract() != 0.0 { Curve::Out } else { Curve::InOut };
-        if animate { q.page_x.to(p as f32, if anim::reduced() { 1 } else { 240 }, curve) } else { q.page_x.set(p as f32) }
+        let ms = if anim::reduced() { 1 } else { 240 };
+        if !animate {
+            q.page_x.set(p as f32);
+        } else if q.page_x.done() && q.page_x.value().fract() != 0.0 {
+            // One the fingers are moving already only has to arrive, as fast as they went.
+            q.page_x.fling(p as f32, ms, Curve::Out, q.swipe.speed.clamp(-20.0, 20.0));
+        } else {
+            q.page_x.to(p as f32, ms, Curve::InOut);
+        }
         gdi::invalidate(q.hwnd);
     });
 }
@@ -2271,6 +2285,9 @@ fn view_of(a: &App) -> View {
         vol: a.taskbar.volume,
         bright: s.brightness.or(a.taskbar.brightness),
         media: q.media.clone(),
+        // Not running, unless the panel says so.
+        title_t: f64::MAX,
+        title_over: Default::default(),
         art: q.art.as_ref().filter(|(t, _)| q.media.as_ref().is_some_and(|m| &m.title == t)).map(|(_, i)| i.clone()),
         power: q.power,
         power_x: q.power_x.value(),
@@ -2354,6 +2371,7 @@ fn render(a: &mut App) {
         }
         q.editing = false;
         q.detail = None;
+        q.title = None;
         (q.alone, q.side) = (None, None);
         q.side_t.set(0.0);
         q.found.clear();
@@ -2404,6 +2422,14 @@ fn render(a: &mut App) {
     let mut v = view_of(a);
     (v.dragging, v.target, v.room) = (dragging, target, room);
     let q = &mut a.quick;
+    // A new song, or the panel came up: a title too long for its place runs to its end once.
+    let playing = q.media.as_ref().map(|m| &m.title);
+    if playing != q.title.as_ref().map(|t| &t.0) {
+        q.title = playing.map(|t| (t.clone(), anim::clock()));
+    }
+    if let Some((_, since)) = q.title.as_ref().filter(|_| !q.editing && !super::shots::active() && !anim::reduced()) {
+        v.title_t = anim::clock() - since;
+    }
     let kept = |t: &mut Tween, list: f32, shown: f32| {
         let max = (list - shown).max(0.0);
         if t.target() > max {
@@ -2498,6 +2524,17 @@ fn render(a: &mut App) {
     (q.key, q.going) = (key, going);
     PLACED.with(|p| *p.borrow_mut() = placed);
     q.surf.present(q.origin.0, q.origin.1, k);
+    if v.title_over.get().is_none() {
+        // On another page: its time begins when it is seen.
+        q.title = None;
+    }
+    match anim::run(v.title_over.get().unwrap_or(0.0), v.title_t).1 {
+        anim::Run::Moves => moving = true,
+        anim::Run::Waits(s) => unsafe {
+            let _ = SetTimer(Some(hwnd), TIMER_TITLE, (s * 1000.0) as u32 + 1, None);
+        },
+        anim::Run::Over => {}
+    }
     if moving {
         anim::frame(hwnd);
     }
@@ -2983,6 +3020,11 @@ pub fn shot_scanning(on: bool) {
         (a.quick.scanning, a.quick.looking) = (on, on);
         gdi::invalidate(a.quick.hwnd);
     });
+}
+
+/// Draws it at once (`selftest frames`).
+pub fn draw_now() {
+    with_app(render);
 }
 
 #[cfg(test)]

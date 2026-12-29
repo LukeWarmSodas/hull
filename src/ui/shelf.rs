@@ -700,16 +700,16 @@ fn render(a: &mut App) {
             }
             // The files, scrolled by pixels.
             let list = R::new(M, M + HEAD, W, room);
-            c.push_clip(list);
-            for (i, it) in items.iter().enumerate() {
-                let r = R::new(M + PAD + (i % COLS) as f32 * CELL.0, list.y + (i / COLS) as f32 * CELL.1 - sc, CELL.0, CELL.1);
-                if r.bottom() > list.y && r.y < list.bottom() {
-                    let look = Look { selected: selected.contains(&it.id), hover, down: pressed == Some(Hit::Item(it.id)) };
-                    cell(c, r, list, it, look, &mut hits);
-                }
-            }
-            c.pop_clip();
             let all = rows as f32 * CELL.1;
+            c.scrolled(list, sc, all - room - sc, |c| {
+                for (i, it) in items.iter().enumerate() {
+                    let r = R::new(M + PAD + (i % COLS) as f32 * CELL.0, list.y + (i / COLS) as f32 * CELL.1 - sc, CELL.0, CELL.1);
+                    if r.bottom() > list.y && r.y < list.bottom() {
+                        let look = Look { selected: selected.contains(&it.id), hover, down: pressed == Some(Hit::Item(it.id)) };
+                        cell(c, r, list, it, look, &mut hits);
+                    }
+                }
+            });
             if all > room + 1.0 {
                 let bar = (room * room / all).max(24.0);
                 c.rrect(list.right() - 6.0, list.y + (room - bar) * (sc / (all - room)).clamp(0.0, 1.0), 3.0, bar, 1.5, theme::fill_hover().alpha(2.0));

@@ -4,6 +4,10 @@
 //! drawer curve for the island's morph; under 300 ms; leaving is faster than arriving; nothing grows from nothing; nothing a
 //! key opens animates at all. With Windows' "Animation effects" off, every duration is zero.
 //!
+//! What is moving and gets a new target keeps its speed: it slows down, turns and settles as a spring with no bounce
+//! ([`Spring`]). Only what starts from rest follows its curve. So the island, a panel or a page changing its mind half way
+//! never jerks, and a page let go of goes on as fast as the fingers moved it ([`Tween::fling`]).
+//!
 //! Frames: a window that is still moving calls [`frame`] at the end of drawing; a thread waits for the screen's next refresh
 //! and tells the main window, which asks each of those windows to draw again. With none asking, the thread sleeps. (A
 //! Windows timer comes at best 64 times a second, unevenly, and only after everything else: motion stuttered.)
@@ -104,7 +108,8 @@ pub fn thaw() {
     FROZEN.with(|f| f.set(None));
 }
 
-fn clock() -> f64 {
+/// Seconds since some moment, standing still while a drawing is made.
+pub fn clock() -> f64 {
     thread_local! {
         static START: Instant = Instant::now();
     }
@@ -123,7 +128,35 @@ pub fn reduced() -> bool {
     !on.as_bool()
 }
 
-/// A value that moves to a new target over time, from wherever it is now (so a change mid-way never jumps).
+/// A spring that settles without swinging past its target (critically damped), from any distance and speed.
+#[derive(Clone, Copy, Debug)]
+struct Spring {
+    /// How stiff: it is there, to a thousandth, after `SETTLED / w` seconds.
+    w: f64,
+    /// Where it starts, seen from the target, and how fast it goes there (per second).
+    d: f64,
+    v: f64,
+}
+
+const SETTLED: f64 = 9.0;
+
+impl Spring {
+    fn new(d: f64, v: f64, dur: f64) -> Spring {
+        let w = SETTLED / dur;
+        // Faster than this towards the target it would go past it.
+        let v = if v * d < 0.0 && v.abs() > w * d.abs() { -w * d } else { v };
+        Spring { w, d, v }
+    }
+
+    /// How far from the target it is after `t` seconds, and its speed.
+    fn at(&self, t: f64) -> (f64, f64) {
+        let (e, b) = ((-self.w * t).exp(), self.v + self.w * self.d);
+        ((self.d + b * t) * e, (b - self.w * (self.d + b * t)) * e)
+    }
+}
+
+/// A value that moves to a new target over time, from wherever it is now and at the speed it has (so a change mid-way neither
+/// jumps nor jerks).
 #[derive(Clone, Copy, Debug)]
 pub struct Tween {
     from: f32,
@@ -131,11 +164,13 @@ pub struct Tween {
     start: f64,
     dur: f64,
     curve: Curve,
+    /// It was moving when it got this target.
+    spring: Option<Spring>,
 }
 
 impl Tween {
     pub fn new(v: f32) -> Tween {
-        Tween { from: v, to: v, start: 0.0, dur: 0.0, curve: Curve::Out }
+        Tween { from: v, to: v, start: 0.0, dur: 0.0, curve: Curve::Out, spring: None }
     }
 
     /// Moves to `to` over `ms` milliseconds (none with reduced motion).
@@ -143,12 +178,49 @@ impl Tween {
         if (to - self.to).abs() < f32::EPSILON && !self.done() {
             return;
         }
+        let v = if self.done() { 0.0 } else { self.speed() };
+        self.go(to, ms, curve, v);
+    }
+
+    /// The same for what a hand let go of while it moved, `v` a second.
+    pub fn fling(&mut self, to: f32, ms: u32, curve: Curve, v: f32) {
+        self.go(to, ms, curve, v as f64);
+    }
+
+    fn go(&mut self, to: f32, ms: u32, curve: Curve, v: f64) {
         let now = self.value();
         self.from = now;
         self.to = to;
         self.start = clock();
         self.dur = if reduced() { 0.0 } else { ms as f64 / 1000.0 };
         self.curve = curve;
+        self.spring = (self.dur > 0.0 && v != 0.0).then(|| Spring::new((now - to) as f64, v, self.dur));
+    }
+
+    /// How fast it goes now, a second.
+    fn speed(&self) -> f64 {
+        if self.done() {
+            return 0.0;
+        }
+        let t = clock() - self.start;
+        match &self.spring {
+            Some(s) => s.at(t).1,
+            None => {
+                const D: f64 = 0.004;
+                let (a, b) = ((t / self.dur - D).max(0.0), (t / self.dur + D).min(1.0));
+                (self.to - self.from) as f64 * (self.curve.ease(b) - self.curve.ease(a)) / ((b - a) * self.dur)
+            }
+        }
+    }
+
+    /// Its place changed by `d` the other way: it is seen where it was, and goes on at the speed it has.
+    pub fn shift(&mut self, seen: f32) {
+        let v = self.speed();
+        *self = Tween::new(seen);
+        if v != 0.0 {
+            // Said again at once by `to`, which asks for the speed.
+            self.go(seen, 1000, Curve::Out, v);
+        }
     }
 
     /// Jumps to `v` (no motion: keyboard-opened surfaces, first values).
@@ -168,11 +240,86 @@ impl Tween {
         if t >= 1.0 {
             return self.to;
         }
-        self.from + (self.to - self.from) * self.curve.ease(t) as f32
+        match &self.spring {
+            Some(s) => self.to + s.at(t * self.dur).0 as f32,
+            None => self.from + (self.to - self.from) * self.curve.ease(t) as f32,
+        }
     }
 
     pub fn done(&self) -> bool {
         self.dur <= 0.0 || clock() - self.start >= self.dur
+    }
+}
+
+/// The light under what the pointer is on in a list. It glides from one to the next, and comes and goes in its place; to what
+/// a key chose it goes at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Glow {
+    y: Tween,
+    lit: Tween,
+}
+
+impl Glow {
+    pub fn new() -> Glow {
+        Glow { y: Tween::new(0.0), lit: Tween::new(0.0) }
+    }
+
+    /// Where it belongs now: at `y`, or nowhere.
+    pub fn to(&mut self, y: Option<f32>, by_key: bool) {
+        let on = y.is_some();
+        if let Some(y) = y {
+            // From nowhere it does not come flying in.
+            if by_key || self.lit.value() <= 0.01 {
+                self.y.set(y);
+            } else if self.y.target() != y {
+                self.y.to(y, 130, Curve::Out);
+            }
+        }
+        let k = if on { 1.0 } else { 0.0 };
+        if by_key {
+            self.lit.set(k);
+        } else if self.lit.target() != k {
+            self.lit.to(k, if on { 70 } else { 110 }, Curve::Out);
+        }
+    }
+
+    /// Where it is, and how bright, 0 to 1.
+    pub fn seen(&self) -> (f32, f32) {
+        (self.y.value(), self.lit.value())
+    }
+
+    pub fn moving(&self) -> bool {
+        !self.y.done() || !self.lit.done()
+    }
+}
+
+/// What a title that is running does next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Run {
+    /// Stands for so many more seconds.
+    Waits(f64),
+    Moves,
+    /// It has been shown to its end and is back.
+    Over,
+}
+
+/// A title `over` DIPs longer than its room, `t` seconds after it came up: how far it has run, and what it does next. It
+/// stands, runs to its end at reading speed, stands and comes back, once: nothing goes on moving in the corner of the eye.
+pub fn run(over: f32, t: f64) -> (f32, Run) {
+    const STANDS: f64 = 1.2;
+    const BACK: f64 = 0.6;
+    let soft = |k: f64| k * k * (3.0 - 2.0 * k);
+    let going = over as f64 / 45.0 + 0.4;
+    if over <= 0.0 || t >= STANDS * 2.0 + going + BACK {
+        (0.0, Run::Over)
+    } else if t < STANDS {
+        (0.0, Run::Waits(STANDS - t))
+    } else if t < STANDS + going {
+        ((over as f64 * soft((t - STANDS) / going)) as f32, Run::Moves)
+    } else if t < STANDS * 2.0 + going {
+        (over, Run::Waits(STANDS * 2.0 + going - t))
+    } else {
+        ((over as f64 * (1.0 - soft((t - STANDS * 2.0 - going) / BACK))) as f32, Run::Moves)
     }
 }
 
@@ -284,6 +431,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_long_title_runs_once_and_comes_back() {
+        assert_eq!(run(0.0, 0.0), (0.0, Run::Over), "it fits");
+        assert_eq!(run(90.0, 0.0), (0.0, Run::Waits(1.2)));
+        assert_eq!(run(90.0, 1.2 + 2.4 + 0.1).0, 90.0, "its end stands too");
+        assert_eq!(run(90.0, 60.0), (0.0, Run::Over));
+        let (mut last, mut t) = (0.0f32, 0.0);
+        while t < 6.0 {
+            let (x, _) = run(90.0, t);
+            assert!((0.0..=90.0).contains(&x) && (x - last).abs() < 7.0, "no jump at {t}: {last} to {x}");
+            (last, t) = (x, t + 0.008);
+        }
+    }
+
+    #[test]
+    fn the_light_glides_only_between_things() {
+        let mut g = Glow::new();
+        g.to(Some(40.0), false);
+        assert_eq!(g.seen().0, 40.0, "it comes up in its place");
+        g.to(Some(80.0), true);
+        assert_eq!(g.seen(), (80.0, 1.0), "a key: at once");
+        g.to(None, false);
+        assert_eq!(g.y.target(), 80.0, "it goes out where it is");
+    }
+
+    #[test]
     fn curve_ends() {
         for c in [Curve::Out, Curve::InOut, Curve::Drawer, Curve::Linear] {
             assert!((c.ease(0.0)).abs() < 1e-6);
@@ -310,6 +482,36 @@ mod tests {
         assert_eq!((t.done(), t.value()), (was, v));
         thaw();
         assert!(t.done());
+    }
+
+    #[test]
+    fn a_spring_starts_as_it_was_and_settles_without_going_past() {
+        for (d, v) in [(100.0, 0.0), (100.0, 900.0), (-40.0, -300.0), (100.0, -400.0), (100.0, -90_000.0)] {
+            let s = Spring::new(d, v, 0.2);
+            assert!((s.at(0.0).0 - d).abs() < 1e-9 && (s.at(0.0).1 - s.v).abs() < 1e-9);
+            assert!((0..=200).all(|i| s.at(i as f64 / 1000.0).0 * d >= 0.0), "{d} {v} went past");
+            let most = d.abs() + v.abs() * 0.2;
+            assert!(s.at(0.2).0.abs() < most * 0.003, "{d} {v}: {} left", s.at(0.2).0);
+        }
+    }
+
+    #[test]
+    fn turning_back_half_way_keeps_the_speed() {
+        // As a panel that is closed while it still opens: no jump, and no jerk either.
+        let mut t = Tween { from: 0.0, to: 1.0, start: 0.0, dur: 0.2, curve: Curve::Out, spring: None };
+        FROZEN.set(Some(0.05));
+        let (at, v) = (t.value(), t.speed());
+        assert!(v > 1.0);
+        t.go(0.0, 130, Curve::Out, v);
+        if reduced() {
+            return FROZEN.set(None);
+        }
+        assert!((t.value() - at).abs() < 1e-5 && (t.speed() - v).abs() < 1e-3);
+        FROZEN.set(Some(0.0501));
+        assert!(t.value() > at, "it goes on a moment before it turns");
+        FROZEN.set(Some(0.05 + 0.13));
+        assert!(t.done() && t.value() == 0.0);
+        FROZEN.set(None);
     }
 
     #[test]
