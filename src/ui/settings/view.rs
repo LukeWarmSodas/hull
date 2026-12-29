@@ -93,9 +93,9 @@ pub fn render(a: &mut App) {
     surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         c.with_transform(0.97 + 0.03 * k, M + w / 2.0, M + h / 2.0, 0.0, 0.0, |c| {
             c.panel(M, M, w, h, round::PANEL);
-            // The sidebar, as round as the window on its left and straight on its right.
+            // The sidebar, as round as the window on its left and straight on its right; the edge of the window stays seen around it.
             c.push_clip(R::new(M, M, SIDE, h));
-            c.rrect(M, M, w, h, round::PANEL, theme::stage().alpha(0.5));
+            c.rrect(M + 1.0, M + 1.0, w - 2.0, h - 2.0, round::PANEL - 1.0, theme::stage().alpha(0.5));
             c.pop_clip();
             // The cards are 28 from the page's sides, what is on them and every heading in one line inside that.
             let cx = view.x + 28.0 + PAD;
