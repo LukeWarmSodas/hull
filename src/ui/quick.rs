@@ -2481,14 +2481,14 @@ fn render(a: &mut App) {
             let d = 16.0 * (1.0 - st);
             let mut paint = |c: &mut draw::Canvas| {
                 c.with_transform(1.0, 0.0, 0.0, dx * d, dy * d, |c| {
-                    c.panel(s.x, s.y, s.w, s.h, 16.0);
+                    c.panel(s.x, s.y, s.w, s.h, draw::round::PANEL);
                     view::paint_side(c, &v, s, &mut side_hits);
                 })
             };
             if st < 1.0 { c.with_clip(0.0, 0.0, ww + M * 2.0, wh + M * 2.0, 0.0, st.max(0.02), paint) } else { paint(c) }
         }
         c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
-            c.panel(M + off.0, M + off.1, W, ph, 16.0);
+            c.panel(M + off.0, M + off.1, W, ph, draw::round::PANEL);
             // Its contents are placed as if it were alone.
             c.with_transform(1.0, 0.0, 0.0, off.0, off.1, |c| {
                 let body = |c: &mut draw::Canvas, hits: &mut Vec<(R, Act)>, placed: &mut (Vec<Placed>, usize)| match detail {

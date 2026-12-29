@@ -676,7 +676,7 @@ fn render(a: &mut App) {
     surf.draw(w + M * 2.0, h + M * 2.0, |cv| {
         let s = if reduced { 1.0 } else { 0.97 + 0.03 * t };
         cv.with_transform(s, M + w / 2.0, M, 0.0, 0.0, |cv| {
-            cv.panel(M, M, w, h, 16.0);
+            cv.panel(M, M, w, h, draw::round::PANEL);
             // The list, scrolled by pixels.
             cv.scrolled(list, sc, rows_height(view.len(), pins) - list.h - sc, |cv| {
                 for (k, i) in view.iter().enumerate().filter(|_| on) {
@@ -881,7 +881,7 @@ fn question(cv: &mut Canvas, w: f32, h: f32, ask: Ask, items: &[Entry], hover: O
     cv.rrect(M, M, w, h, 16.0, theme::solid().alpha(0.7));
     hits.push((R::new(M, M, w, h), Hit::Veil));
     let r = R::new(M + w / 2.0 - 170.0, M + h / 2.0 - 72.0, 340.0, 144.0);
-    cv.panel(r.x, r.y, r.w, r.h, 14.0);
+    cv.panel(r.x, r.y, r.w, r.h, draw::round::SMALL);
     cv.text(&title, r.x + 20.0, r.y + 18.0, r.w - 40.0, 24.0, &Text::new(15.0, theme::text()).w(600));
     cv.text(say, r.x + 20.0, r.y + 44.0, r.w - 40.0, 22.0, &Text::new(12.5, theme::muted()));
     let bw = (r.w - 48.0) / 2.0;

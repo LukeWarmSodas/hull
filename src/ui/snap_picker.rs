@@ -192,7 +192,7 @@ fn render(a: &mut App) {
     let hover = sp.hover;
     let mut zones = Vec::new();
     sp.surf.draw(W + M * 2.0, H + M * 2.0, |c| {
-        c.panel(M, M, W, H, 16.0);
+        c.panel(M, M, W, H, draw::round::PANEL);
         let pad = 14.0;
         let cols = 3;
         let cw = (W - pad * (cols as f32 + 1.0)) / cols as f32;

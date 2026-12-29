@@ -214,7 +214,7 @@ fn render(a: &mut App) {
         // Grows out of the tile: from 96 % at the edge nearest it.
         let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
-            c.panel(M, M, W, h, 14.0);
+            c.panel(M, M, W, h, draw::round::SMALL);
             // Header: the app's logo and name, and a quieter line under it.
             let hx = M + 14.0;
             let icon_sz = 26.0;

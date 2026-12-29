@@ -1236,7 +1236,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let t = R::new(slot.x + 30.0, slot.cy() - 2.0, SLIDER, 4.0);
                 c.rrect(t.x, t.y, t.w, t.h, 2.0, theme::fill_sel().alpha(1.8));
                 c.rrect(t.x, t.y, t.w * level, t.h, 2.0, theme::accent());
-                c.handle(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::white_fill(), None);
+                c.handle(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::text(), None);
                 c.text(&ctl_word(id, cx), t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h, &word_t());
                 hits.push((R::new(t.x - 6.0, slot.y, t.w + 12.0, slot.h), Hit::Slide(id)));
             });
@@ -2230,7 +2230,7 @@ fn render_flyout(a: &mut App) {
     let (tx, ty) = f.anchor.toward(4.0 * (1.0 - k));
     f.surf.draw(w + FM * 2.0, h + FM * 2.0, |c| {
         c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
-            c.panel(FM, FM, w, h, 12.0);
+            c.panel(FM, FM, w, h, draw::round::SMALL);
             if hot {
                 c.rrect(FM, FM, w, h, 12.0, theme::accent().alpha(0.10));
                 c.rrect_line(FM + 0.5, FM + 0.5, w - 1.0, h - 1.0, 12.0, theme::accent(), 1.2);

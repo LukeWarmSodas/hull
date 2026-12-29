@@ -84,7 +84,7 @@ pub fn render(a: &mut App) {
     let mut out = None;
     surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         c.with_transform(0.97 + 0.03 * k, M + w / 2.0, M + h / 2.0, 0.0, 0.0, |c| {
-            c.panel(M, M, w, h, 16.0);
+            c.panel(M, M, w, h, draw::round::PANEL);
             c.with_clip(M, M, SIDE, h, 16.0, 1.0, |c| c.rect(M, M, SIDE, h, theme::stage().alpha(0.5)));
             let cx = view.x + 28.0;
             let mut p = Page { cfg: &cfg, s, cx, cw: (view.w - 56.0).min(900.0), hits: Vec::new(), stops: Vec::new(), pic: None, boards: Vec::new(), centre: centre.take(), jump: None, tip: None, list: None };
@@ -684,7 +684,7 @@ impl Page<'_> {
                     c.rrect(t.x, cy - 2.0, t.w * k, 4.0, 2.0, theme::accent());
                 }
                 let size = if self.hot(ctl) || self.down(ctl) { 9.0 } else { 8.0 };
-                c.handle(t.x + t.w * k, cy, size, theme::white_fill(), None);
+                c.handle(t.x + t.w * k, cy, size, theme::text(), None);
                 c.handle(t.x + t.w * k, cy, size, theme::border(), Some(1.0));
                 let label = if v == 0 { "Off".to_string() } else { format!("{v}%") };
                 c.text(&label, r.x, t.y, 38.0, t.h, &Text::new(12.0, theme::text_2()).num().right());

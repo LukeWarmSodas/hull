@@ -196,7 +196,7 @@ fn render(a: &mut App) {
             }
             c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text_2() } else { theme::faint() }).mono().right());
         };
-        c.panel(x0, M, W, h, 12.0);
+        c.panel(x0, M, W, h, draw::round::SMALL);
         let mut y = M + PAD;
         let mut at = M;
         for (i, (item, label, key)) in ITEMS.iter().enumerate() {
@@ -216,7 +216,7 @@ fn render(a: &mut App) {
         if sub {
             let sx = if left { M } else { x0 + W + SGAP };
             let sy = (at - PAD).min(M + h - sh);
-            c.panel(sx, sy, SW, sh, 12.0);
+            c.panel(sx, sy, SW, sh, draw::round::SMALL);
             for (i, (item, label, key)) in session.iter().enumerate() {
                 let r = R::new(sx + PAD, sy + PAD + i as f32 * ROW, SW - PAD * 2.0, ROW);
                 row(c, r, *item, label, *key, sel == Some((true, i)));

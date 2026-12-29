@@ -358,7 +358,7 @@ fn render(a: &mut App) {
     n.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
         let sc = 0.96 + 0.04 * k;
         c.with_transform(sc, ox, oy, tx, ty, |c| {
-            c.panel(M, M, W, h, 16.0);
+            c.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
             let inner = W - PAD * 2.0;
             c.text("Notifications", x0 + 2.0, M, 200.0, HEAD, &Text::new(13.5, theme::text()).w(600));

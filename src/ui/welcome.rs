@@ -150,7 +150,7 @@ fn render(a: &mut App) {
     let (hover, pressed, key, pinned, n) = (w.hover, w.pressed, w.key, w.pinned, w.pins.len());
     let mut hits = Vec::new();
     w.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        c.panel(M, M, W, h, 18.0);
+        c.panel(M, M, W, h, draw::round::PANEL);
         let (x, r) = (M + PAD, M + W - PAD);
         c.keel(R::new(x, M + PAD, 40.0, 40.0), theme::icon());
         c.text("Welcome to Hull", x + 54.0, M + PAD, W - 120.0, 24.0, &Text::new(17.0, theme::text()).w(600));

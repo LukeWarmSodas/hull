@@ -140,7 +140,7 @@ fn colours(px: &[u8]) -> Option<(Colours, Colours)> {
     // A picture without colours gets a look without any.
     let grey = share < 0.02;
     let tint = if grey { 0.0 } else { (share * 1.6).clamp(0.10, 0.34) };
-    let s = if grey { 0.0 } else { (sat[strong] / much[strong].max(1e-4)).clamp(0.55, 0.92) };
+    let s = if grey { 0.0 } else { (sat[strong] / much[strong].max(1e-4)).clamp(0.45, 0.75) };
     let made = |background: u32, foreground: u32, mut l: f32, way: f32| {
         // As light (or dark) as it takes to be read.
         let mut accent = rgb(hue(strong), s, l);
@@ -151,7 +151,8 @@ fn colours(px: &[u8]) -> Option<(Colours, Colours)> {
         Colours { background, foreground, accent }
     };
     Some((
-        made(rgb(hue(main), tint, 0.085), rgb(hue(main), tint.min(0.25), 0.96), 0.66, 0.02),
+        // The dark one is nearly black, and nearly grey: the accent is the colour there is.
+        made(rgb(hue(main), tint * 0.45, 0.072), rgb(hue(main), tint.min(0.25), 0.96), 0.66, 0.02),
         made(rgb(hue(main), tint.max(if grey { 0.0 } else { 0.2 }), 0.955), rgb(hue(main), tint, 0.12), 0.42, -0.02),
     ))
 }

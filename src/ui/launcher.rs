@@ -731,7 +731,7 @@ fn render(a: &mut App) {
     let entry = matches!(l.results.get(sel), Some(Item::Entry(_)));
     let mut rows = Vec::new();
     l.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        c.panel(M, M, W, h, 16.0);
+        c.panel(M, M, W, h, draw::round::PANEL);
         // The box.
         let cy = M + INPUT_H / 2.0;
         // The sign of what it searches: a prefix changes it.

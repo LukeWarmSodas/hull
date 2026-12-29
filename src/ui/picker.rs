@@ -725,7 +725,7 @@ fn render(a: &mut App) {
     p.surf.draw(W + M * 2.0, H + M * 2.0, |c| {
         let k = if anim::reduced() { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
-            c.panel(M, M, W, H, 16.0);
+            c.panel(M, M, W, H, draw::round::PANEL);
             let s = R::new(M + PAD, M + PAD, W - PAD * 2.0, SWATCH);
             let several = colours.len() > 1;
             if several {

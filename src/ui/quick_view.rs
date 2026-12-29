@@ -783,7 +783,7 @@ fn bar(c: &mut draw::Canvas, r: R, value: Option<f32>, muted: bool, label: bool,
     let f = value.unwrap_or(0.0).clamp(0.0, 1.0);
     let fw = (r.w * f).max(if f > 0.0 { 24.0 } else { 0.0 });
     if fw > 0.0 {
-        c.with_clip(r.x, r.y, r.w, r.h, 12.0, 1.0, |c| c.rrect(r.x, r.y, fw, r.h, 12.0, if muted { theme::faint() } else { theme::white_fill() }));
+        c.with_clip(r.x, r.y, r.w, r.h, 12.0, 1.0, |c| c.rrect(r.x, r.y, fw, r.h, 12.0, if muted { theme::faint() } else { theme::accent() }));
     }
     // On the filled part, the icon and number take the background's colour.
     draw_icon(c, r.x + 20.0, r.cy(), if fw > 34.0 { theme::solid() } else { theme::text_2() });
@@ -872,7 +872,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
                 c.rrect(s.x, s.y, s.w, s.h, 2.0, theme::fill_sel().alpha(1.6));
                 c.rrect(s.x, s.y, s.w * part, s.h, 2.0, theme::accent());
                 let held = v.hot(Act::Seek) || v.pressed == Some(Act::Seek);
-                c.handle(s.x + s.w * part, s.cy(), if held { 6.5 } else { 5.0 }, theme::white_fill(), None);
+                c.handle(s.x + s.w * part, s.cy(), if held { 6.5 } else { 5.0 }, theme::text(), None);
                 hits.push((R::new(s.x, s.y - 9.0, s.w, 22.0), Act::Seek));
             }
             for (i, (act, ic, s)) in [(Act::MediaPrev, icon::PREV, 14.0), (Act::MediaToggle, toggle, 18.0), (Act::MediaNext, icon::NEXT, 14.0)].into_iter().enumerate() {
@@ -1020,7 +1020,7 @@ fn app_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Ac
     let on = s.w * a.level;
     c.rrect(s.x, s.y, s.w, s.h, 2.0, theme::fill_sel().alpha(1.6));
     c.rrect(s.x, s.y, on, s.h, 2.0, if a.muted { theme::faint() } else { theme::accent() });
-    c.handle(s.x + on, s.cy(), if v.hot(act) || v.pressed == Some(act) { 7.0 } else { 6.0 }, theme::white_fill(), None);
+    c.handle(s.x + on, s.cy(), if v.hot(act) || v.pressed == Some(act) { 7.0 } else { 6.0 }, theme::text(), None);
     c.text(&format!("{:.0}", a.level * 100.0), r.right() - 28.0, r.y, 28.0, r.h, &Text::new(11.0, theme::muted()).mono().num().right());
     hits.push((R::new(s.x, r.y, s.w, r.h), act));
 }
@@ -1774,7 +1774,7 @@ pub fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Ve
         let hot = v.hot(act);
         c.knob(bx + 9.0, by + 9.0, 9.5, theme::stage(), None);
         c.knob(bx + 9.0, by + 9.0, 8.5, if hot { theme::DANGER } else { theme::fill_sel().alpha(2.0) }, None);
-        c.icon(icon::MINUS, bx + 9.0, by + 9.0, 10.0, if hot { theme::white_fill() } else { theme::text() }, 2.0);
+        c.icon(icon::MINUS, bx + 9.0, by + 9.0, 10.0, if hot { theme::text() } else { theme::text() }, 2.0);
         badges.push((R::new(bx - 2.0, by - 2.0, 22.0, 22.0), act));
         slots.push((r, Act::Slot(p.at)));
     }

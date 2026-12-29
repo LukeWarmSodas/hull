@@ -395,7 +395,7 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                 let (tx, tw) = (pill.x + 42.0, pill.w - 42.0 - 52.0);
                 c.rrect(tx, cy - 2.5, tw, 5.0, 2.5, theme::fill_sel().alpha(1.6));
                 if value.is_some() {
-                    c.rrect(tx, cy - 2.5, (tw * lv).max(5.0), 5.0, 2.5, theme::white_fill());
+                    c.rrect(tx, cy - 2.5, (tw * lv).max(5.0), 5.0, 2.5, theme::accent());
                 }
                 let label = value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_else(|| "Muted".into());
                 c.text(&label, pill.right() - 50.0, pill.y, 36.0, pill.h, &Text::new(12.0, theme::text_2()).mono().num().right());

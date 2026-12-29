@@ -8,6 +8,11 @@
 //! rounded once is kept: lines of text ([`Laid`]), pictures, shadows. So a frame of any window fits between two refreshes at
 //! 120 Hz (`hull selftest frames`).
 //!
+//! The look: a panel is calm and nearly one colour, and what stands on it is a plain fill ([`Canvas::card`]). Nothing has an
+//! outline but the panel itself and the field that is typed into, and space parts things, not lines. The accent means "on",
+//! and only that: a switch, how far a slider is, the one button that matters. Corners are [`round`]'s, less round the further
+//! in. Two kinds of text: `text`, and `muted` for what says more about it.
+//!
 //! Units: drawing is in device-independent pixels (the render target's DPI is the window's); hit tests divide mouse pixels
 //! by `Surface::scale`.
 
@@ -116,18 +121,19 @@ pub mod theme {
     pub fn dim() -> Color {
         fg().lerp(bg(), 0.68)
     }
+    /// What stands on a panel: a card, a tile, a field, a button. It has no outline, so the fill alone has to show it.
     pub fn fill() -> Color {
-        fg().alpha(0.06)
+        fg().alpha(if light() { 0.06 } else { 0.075 })
     }
     pub fn fill_hover() -> Color {
-        fg().alpha(0.09)
+        fg().alpha(if light() { 0.10 } else { 0.12 })
     }
     pub fn fill_sel() -> Color {
-        fg().alpha(0.10)
+        fg().alpha(if light() { 0.11 } else { 0.13 })
     }
-    /// Slider fills: the foreground, nearly solid.
-    pub fn white_fill() -> Color {
-        fg().alpha(0.92)
+    /// A card whose control is on, where the accent itself would be too much (it holds a name, a state and a button).
+    pub fn tint() -> Color {
+        accent().alpha(if light() { 0.15 } else { 0.18 })
     }
     /// The accent, from the settings (default #7c8cff).
     pub fn accent() -> Color {
@@ -157,6 +163,21 @@ pub mod theme {
     }
     pub const BLACK: Color = hex(0x000000, 1.0);
     pub const CLEAR: Color = hex(0x000000, 0.0);
+}
+
+/// How round things are, before the settings' shape has its say (see [`Shape`]). What lies in something else is less round
+/// than it by about the space between them.
+pub mod round {
+    /// Whatever opens over the desktop.
+    pub const PANEL: f32 = 22.0;
+    /// The same where it is small: a menu, a list of choices, a card that says something.
+    pub const SMALL: f32 = 16.0;
+    /// A card, a tile, a slider, a big button, right on a panel.
+    pub const CARD: f32 = 14.0;
+    /// A row under the pointer, a button, a field.
+    pub const ROW: f32 = 10.0;
+    /// A key, a mark, what lies in a card.
+    pub const CHIP: f32 = 7.0;
 }
 
 /// Applies the look from the settings: colours, fonts and text size (fonts are picked again on the next draw).
@@ -230,7 +251,8 @@ impl Shape {
             // A row, a button or a field becomes a pill, a checkbox a circle. A picture's square stays a square.
             Shape::Round if r >= half * 0.4 && half <= if square { 10.0 } else { 28.0 } => half,
             Shape::Round if square && r < half - 0.6 => (r * 1.6).min(half * 0.75).max(r),
-            Shape::Round => (r * 1.6).min(half),
+            // No more than a panel's contents leave room for.
+            Shape::Round => (r * 1.6).min(half).min(30.0f32.max(r)),
         }
     }
 
@@ -1816,6 +1838,21 @@ impl Canvas<'_> {
                 let (to, from) = (D2D_RECT_F { left: l, top: t, right: r, bottom: b_ }, D2D_RECT_F { left: sl, top: st, right: sr, bottom: sb });
                 unsafe { self.rt.DrawBitmap(&b, Some(&to), strength, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, Some(&from)) };
             }
+        }
+    }
+
+    /// Something on a panel: a plain fill, never an outline. `on`, 0 to 1: how far its control is switched on.
+    pub fn card(&mut self, r: R, radius: f32, hot: bool, on: f32) {
+        let off = if hot { theme::fill_hover() } else { theme::fill() };
+        let lit = if hot { theme::accent().alpha(theme::tint().3 + 0.06) } else { theme::tint() };
+        self.rrect(r.x, r.y, r.w, r.h, radius, off.lerp(lit, on.clamp(0.0, 1.0)));
+    }
+
+    /// A place to type in. The one that is typed into has the accent around it: the only outline there is.
+    pub fn field(&mut self, r: R, hot: bool, typing: bool) {
+        self.card(r, round::ROW, hot || typing, 0.0);
+        if typing {
+            self.rrect_line(r.x, r.y, r.w, r.h, round::ROW, theme::accent(), 1.5);
         }
     }
 

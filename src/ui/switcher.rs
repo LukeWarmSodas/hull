@@ -240,7 +240,7 @@ fn render(a: &mut App) {
         .map(|(i, t)| if i >= first_row * cols && i < (first_row + rows) * cols && (last || !t.minimized) { sw.thumbs.source_size(dest, t.hwnd) } else { None })
         .collect();
     sw.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
-        c.panel(M, M, w, h, 18.0);
+        c.panel(M, M, w, h, draw::round::PANEL);
         if !typed.is_empty() {
             c.icon(draw::icon::SEARCH, M + PAD + 16.0, M + 28.0, 16.0, theme::accent(), 1.8);
             c.text(&typed, M + PAD + 34.0, M + 10.0, w - 80.0, 36.0, &Text::new(15.0, theme::text()).w(500));

@@ -197,7 +197,7 @@ fn render(a: &mut App) {
     let shot = c.shot.as_ref().map(|s| (s.small.clone(), s.size));
     c.surf.draw(W + M * 2.0, H + M * 2.0, |cv| {
         cv.with_transform(1.0, 0.0, 0.0, 0.0, -8.0 * (1.0 - k), |cv| {
-            cv.panel(M, M, W, H, 18.0);
+            cv.panel(M, M, W, H, draw::round::PANEL);
             let Some((img, size)) = &shot else { return };
             let well = R::new(M + 10.0, M + 10.0, PIC, H - 20.0);
             let f = (well.w / img.w as f32).min(well.h / img.h as f32);
@@ -429,7 +429,7 @@ fn render_edit(a: &mut App) {
     let hover = c.edit_hover;
     let mut hits = Vec::new();
     c.edit_surf.draw(w + M * 2.0, h + M * 2.0, |cv| {
-        cv.panel(M, M, w, h, 18.0);
+        cv.panel(M, M, w, h, draw::round::PANEL);
         cv.image(&shown, at, 8.0, 1.0);
         cv.push_clip(at);
         for st in &strokes {

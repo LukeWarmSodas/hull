@@ -283,7 +283,7 @@ fn render(a: &mut App) {
     c.surf.draw(W + M * 2.0, h + M * 2.0, |cv| {
         let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         cv.with_transform(s, M + W / 2.0, M, 0.0, 0.0, |cv| {
-            cv.panel(M, M, W, h, 16.0);
+            cv.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
             // Today.
             cv.text(&format!("{} {} {}", td, MONTHS[(tm - 1) as usize], ty), x0, M + 10.0, W - PAD * 2.0, 28.0, &Text::new(16.0, theme::text()).w(600));

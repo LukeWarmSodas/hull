@@ -680,7 +680,7 @@ fn render(a: &mut App) {
     surf.draw(W + M * 2.0, h + M * 2.0, |c| {
         let k = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
-            c.panel(M, M, W, h, 16.0);
+            c.panel(M, M, W, h, draw::round::PANEL);
             c.text("Shelf", M + 18.0, M + 8.0, 160.0, 20.0, &Text::new(14.0, theme::text()).w(600));
             let line = if selected.is_empty() { holds(n) } else { format!("{} of {n} selected", selected.len()) };
             c.text(&line, M + 18.0, M + 27.0, 200.0, 16.0, &Text::new(11.5, theme::muted()).num());

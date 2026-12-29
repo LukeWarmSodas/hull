@@ -1125,7 +1125,7 @@ fn render_view(a: &mut App, vi: usize) {
                 // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash and a ring.
                 let full = |c: &mut Canvas| {
                     if s_on {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::white_fill().alpha(if launcher_open { 0.14 } else { 0.08 }));
+                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if launcher_open { 0.14 } else { 0.08 }));
                     }
                     if launcher_open {
                         c.rrect_line(sr.x + 0.75, sr.y + 0.75, sr.w - 1.5, sr.h - 1.5, sr.w * draw::LOGO_CORNER, theme::accent().alpha(0.9), 1.5);
