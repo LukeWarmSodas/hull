@@ -312,6 +312,8 @@ pub struct Quick {
     /// its first or last.
     key: Option<Act>,
     going: Option<Go>,
+    /// The control a page was opened from by a key: the keyboard is there again afterwards.
+    came: Option<Act>,
     /// How far the page's list can be scrolled.
     scroll_max: f32,
     /// The screens whose brightness can be changed.
@@ -383,6 +385,7 @@ impl Quick {
             before: HWND::default(),
             key: None,
             going: None,
+            came: None,
             scroll_max: 0.0,
             lights: Vec::new(),
         }
@@ -1884,7 +1887,10 @@ fn press_key(key: Act) {
         let q = &mut a.quick;
         // Into a control's page: to its first control. Back: to the one it was opened from.
         if q.pres.open && q.detail != before {
-            (q.key, q.going) = (before.map(Act::Open), Some(Go::First));
+            if before.is_none() {
+                q.came = Some(key);
+            }
+            (q.key, q.going) = (if q.detail.is_none() { q.came.take() } else { None }, Some(Go::First));
             // What a key opens does not move.
             q.detail_t.set(1.0);
             gdi::invalidate(q.hwnd);
@@ -1895,12 +1901,16 @@ fn press_key(key: Act) {
 /// What resting on a button that has only a picture says.
 fn tip(on: Act) -> Option<super::tips::Tip> {
     let r = rect_of(on)?;
+    let tile = r.w < W / 4.0 && with_app(|a| a.quick.detail.is_none()) == Some(true);
     let (text, command) = match on {
         Act::Edit => ("Edit controls", "edit-controls"),
         Act::Settings => ("Windows settings", "windows-settings"),
         Act::Power => ("Power", ""),
         // Its name is beside it everywhere but at the foot.
         Act::Toggle("lock") if r.w < 33.0 => ("Lock screen", "lock"),
+        // A small tile has only a short word: its name, how it is, and its shortcut.
+        Act::Toggle(id) if tile => (&*with_app(|a| view::about_now(&view_of(a), id))?, id),
+        Act::Open(d) if tile && r.w > 41.0 => (&*format!("Open {}", d.title()), ""),
         Act::Open(Detail::Sound) if r.w < 41.0 => ("App volumes and output", "mixer"),
         Act::Back => ("Back", ""),
         Act::Rescan => ("Look again", ""),
@@ -2507,7 +2517,7 @@ fn render(a: &mut App) {
                     }
                 } else {
                     // Between pages and heights: kept inside the panel; a page that opens slides in from its side.
-                    c.with_clip(M, M, W, ph, 16.0, dk.clamp(0.02, 1.0), |c| {
+                    c.with_clip(M, M, W, ph, draw::round::PANEL, dk.clamp(0.02, 1.0), |c| {
                         let dx = (1.0 - dk) * if detail.is_some() { 22.0 } else { -22.0 };
                         c.with_transform(1.0, 0.0, 0.0, dx, 0.0, |c| body(c, &mut hits, &mut placed));
                     });
