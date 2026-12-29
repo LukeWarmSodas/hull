@@ -46,6 +46,12 @@ impl Reveal {
         (self.enabled && self.t.target() < 0.5 && self.t.done() && !super::shots::active() && !super::film::on()).then_some(n)
     }
 
+    /// Where the window of a bar goes whose strip is `rest`: there, or past its edge while it is slid away (`far`: how many
+    /// pixels take it off the screen).
+    pub fn spot(&self, rest: RECT, edge: Edge, far: i32) -> (i32, i32) {
+        super::topbar::slid(rest, edge, if self.away(1).is_some() { far } else { 0 })
+    }
+
     /// `instant`: at once, with no slide and no wait.
     fn want(&mut self, show: bool, linger_ms: u32, instant: bool) -> bool {
         if show {
@@ -79,6 +85,8 @@ thread_local! {
     static STILL: std::cell::Cell<((i32, i32), u32)> = const { std::cell::Cell::new(((0, 0), 0)) };
     /// It is looked at seldom now: it rests on a bar that is out.
     static SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// For how many looks in a row no mouse button was down while something was being dragged.
+    static LOST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The screen a full-screen app covers: no strips there.
     static FULL: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
 }
@@ -254,7 +262,21 @@ fn foreign_menu() -> bool {
     unsafe { FindWindowW(windows::core::w!("#32768"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
 
+/// Something is being dragged and no button has been down for a few looks: the release went unheard (another desktop had the
+/// pointer: the lock screen, a password prompt). A few, as a release on its way is no lost one.
+fn lost_grip() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, VK_LBUTTON, VK_RBUTTON};
+    // A finger or a pen may count as no button, but the window it is on has the pointer as long as it is down.
+    let held = !unsafe { GetCapture() }.is_invalid() || [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+    let n = if held || super::shots::active() || super::film::on() { 0 } else { LOST.with(|l| l.get()) + 1 };
+    LOST.with(|l| l.set(n));
+    n > 5
+}
+
 pub fn poll() {
+    if super::itemdrag::anything() && lost_grip() {
+        super::itemdrag::let_go();
+    }
     let mut pt = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut pt);
@@ -327,6 +349,17 @@ mod tests {
         assert!(!r.want(false, 60_000, false), "it stays for a while");
         assert!(r.want(false, 60_000, true) && r.value() == 0.0 && !r.moving(), "gone, with nothing in between");
         assert!(r.want(true, 60_000, true) && r.value() == 1.0 && !r.moving());
+    }
+
+    #[test]
+    fn a_hidden_bar_is_put_where_it_hides() {
+        let rest = RECT { left: 0, top: 0, right: 100, bottom: 40 };
+        let mut r = Reveal { enabled: true, ..Reveal::new() };
+        assert_eq!(r.spot(rest, Edge::Top, 44), (0, 0));
+        r.want(false, 0, true);
+        assert_eq!(r.spot(rest, Edge::Top, 44), (0, -44), "a new screen size does not bring it back");
+        r.enabled = false;
+        assert_eq!(r.spot(rest, Edge::Top, 44), (0, 0));
     }
 
     #[test]

@@ -525,7 +525,7 @@ pub fn switch(cx: &Cx, a: &[&str]) -> Res {
 }
 
 pub fn power(cx: &Cx, a: &[&str]) -> Res {
-    use sys::power::Mode;
+    use sys::power::{Leave, Mode};
     const MODES: [(Mode, &str); 3] = [(Mode::Efficiency, "saver"), (Mode::Balanced, "balanced"), (Mode::Performance, "performance")];
     match a.first().copied() {
         None => {}
@@ -533,21 +533,16 @@ pub fn power(cx: &Cx, a: &[&str]) -> Res {
             unsafe { windows::Win32::System::Shutdown::LockWorkStation().map_err(|e| e.message())? };
             return Ok(());
         }
-        Some("sleep") => {
-            unsafe {
-                let _ = windows::Win32::System::Power::SetSuspendState(0, 0, 0);
-            }
-            return Ok(());
-        }
+        // The running Hull lets go of keeping the PC awake for it.
+        Some("sleep") => return ask(&["run", "sleep"]).map(|_| ()).or_else(|_| Ok(sys::power::leave(Leave::Sleep)?)),
         Some(x @ ("sign-out" | "reboot" | "shut-down")) => {
-            let (args, say): (&[&str], &str) = match x {
-                // Windows takes no delay with signing out.
-                "sign-out" => (&["/l"], "Sign out of Windows now?"),
-                "reboot" => (&["/r", "/t", "0"], "Restart the PC now?"),
-                _ => (&["/s", "/t", "0"], "Turn the PC off now?"),
+            let (how, say) = match x {
+                "sign-out" => (Leave::SignOut, "Sign out of Windows now?"),
+                "reboot" => (Leave::Restart, "Restart the PC now?"),
+                _ => (Leave::ShutDown, "Turn the PC off now?"),
             };
             confirm(cx, &format!("{say} What is not saved is lost."))?;
-            std::process::Command::new("shutdown.exe").args(args).status().map_err(|e| e.to_string())?;
+            sys::power::leave(how)?;
             return Ok(());
         }
         Some(x) => {

@@ -343,12 +343,12 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
     let grown = if pressed { 0.97 } else if t.offered && hover { 1.06 } else { 0.9 + 0.1 * t.t };
     if t.offered {
         // Here, let go.
-        c.rrect(p.x, p.y, p.w, p.h, 18.0, theme::accent().alpha(if hover { 0.28 } else { 0.12 }));
-        c.rrect_line(p.x + 0.5, p.y + 0.5, p.w - 1.0, p.h - 1.0, 18.0, theme::accent().alpha(if hover { 1.0 } else { 0.6 }), if hover { 1.6 } else { 1.0 });
+        c.rrect(p.x, p.y, p.w, p.h, draw::dock_island(p.w, p.h), theme::accent().alpha(if hover { 0.28 } else { 0.12 }));
+        c.rrect_line(p.x + 0.5, p.y + 0.5, p.w - 1.0, p.h - 1.0, draw::dock_island(p.w, p.h), theme::accent().alpha(if hover { 1.0 } else { 0.6 }), if hover { 1.6 } else { 1.0 });
     }
     c.with_transform(grown, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if t.open || (hover && !t.offered) {
-            c.rrect(r.x, r.y, r.w, r.h, r.w * draw::LOGO_CORNER, if t.open { theme::fill_sel() } else { theme::fill_hover() });
+            c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), if t.open { theme::fill_sel() } else { theme::fill_hover() });
         }
         if t.count == 0 {
             c.icon(icon::SHELF, r.cx(), r.cy(), r.w * 0.5, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);

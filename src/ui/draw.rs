@@ -1492,6 +1492,17 @@ impl Surface {
 /// The theme's roundness applies to it, as to everything.
 pub const LOGO_CORNER: f32 = 0.3;
 
+/// How round what is lit on the dock is, `side` across: as a logo is, or a circle (a longer thing a pill) where the dock's own
+/// ends are half circles.
+pub fn dock_round(side: f32) -> f32 {
+    side * if shape() == Shape::Round { 0.5 } else { LOGO_CORNER }
+}
+
+/// How round one of the dock's islands is, `w` by `h`: a pill in the round shape, and a circle where it holds one thing.
+pub fn dock_island(w: f32, h: f32) -> f32 {
+    if shape() == Shape::Round { (w.min(h) / 2.0).min(30.0) } else { 18.0 }
+}
+
 /// The colour the logo picture was rendered in (icon.html's `--c`).
 const KEEL_SOURCE: u32 = 0x7c8cff;
 
@@ -2601,6 +2612,13 @@ mod tests {
         // The colour picker's glass is a circle in each; an app's picture never becomes one.
         assert_eq!(of(120.0, 120.0, 60.0), [60.0; 3]);
         assert!(Shape::Round.corner(42.0, 42.0, 10.0) < 21.0);
+        // The dock's tiles lie 6 inside it, and their corners run along with its own.
+        for tile in [34.0, 40.0, 48.0] {
+            for (s, r) in [(Shape::Soft, tile * LOGO_CORNER), (Shape::Round, tile * 0.5)] {
+                let gap = s.corner(400.0, tile + 12.0, 18.0) - 6.0 - s.corner(tile, tile, r);
+                assert!(gap.abs() < 4.6, "{s:?} {tile}: {gap}");
+            }
+        }
     }
 
     #[test]

@@ -11,6 +11,9 @@
 //!   look; and how long the UI thread is ever busy while nothing is asked of it. Takes nothing over.
 //! - `frames`: how long one frame of each window takes to draw and hand over, which has to fit between two refreshes of the
 //!   screen (8.3 ms at 120 Hz) for motion to be smooth. Takes nothing over, about 20 s.
+//! - `commands`: runs the search palette's commands the way a user does (its name, then Enter) and checks what each did. Not
+//!   those that would cut the PC off (Wi-Fi, Bluetooth, airplane mode, lock); sleeping and shutting down only up to the point
+//!   where Windows would be told. Takes the keyboard for about a minute, and puts back what it changes.
 //! - `dock`: with the real mouse, a click on a tile minimizes and brings back, previews stay and show their window, and
 //!   apps started from a pin or from search open in front.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
@@ -155,6 +158,7 @@ pub fn run(part: &str, args: &[String]) {
         "glass" => glass(),
         "speed" => speed(),
         "frames" => frames(),
+        "commands" => commands(),
         "dock" => dock(),
         "shelf" => shelf(),
         "shelf-client" => shelf_client(),
@@ -167,7 +171,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed | frames"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1484,6 +1488,223 @@ fn frames() {
 
 /// The dock with the real mouse: a click on an app's tile minimizes its window and brings it back, an app started from
 /// its pin or from search opens in front, and a window shows at full size while the pointer is on its preview.
+/// The search palette's commands, each by its name and Enter (see the top of the file).
+fn commands() {
+    use sys::power::{Leave, TRYING};
+    use ui::commands::{self as cmds, is_open};
+    if let Ok(mut t) = TRYING.lock() {
+        *t = Some(Vec::new());
+    }
+    let (mut dummy, _) = helper("dummy");
+    sys::keys::accept_test_input(true);
+    let driver = std::thread::spawn(|| {
+        if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+            check("setup", false, "Hull did not start");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(3000));
+        let palette = || visible(w!("HullLauncher"));
+        let first = || ui::launcher::FIRST_RESULT.lock().map(|f| f.clone()).unwrap_or_default();
+        // Typed by name into the palette, as from the window in front, and Enter.
+        let run = |id: &'static str| {
+            let label = cmds::find(id).map_or("", |c| c.label);
+            ask(move || ui::launcher::open_with(&format!(">{label}")));
+            let up = wait_until(1500, palette);
+            std::thread::sleep(Duration::from_millis(120));
+            let found = first() == label;
+            if up && found {
+                tap(0x0D);
+                std::thread::sleep(Duration::from_millis(80));
+            } else {
+                check(id, false, format!("palette open {up}, first in it: {:?}", first()));
+                ask(ui::launcher::close);
+            }
+            up && found
+        };
+        // The ones with a panel of their own.
+        for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts"] {
+            let state = move || match id {
+                "clipboard" => Some(visible(w!("HullClipboard"))),
+                "edit-controls" => is_open("control"),
+                "settings" | "shortcuts" => Some(visible(w!("HullSettings"))),
+                _ => is_open(id),
+            };
+            if run(id) {
+                let open = wait_until(2500, || ask(state).flatten() == Some(true));
+                std::thread::sleep(Duration::from_millis(350));
+                let stays = ask(state).flatten() == Some(true);
+                tap(0x1B);
+                if !wait_until(700, || ask(state).flatten() != Some(true)) {
+                    tap(0x1B);
+                }
+                let gone = wait_until(1500, || ask(state).flatten() != Some(true));
+                check(id, open && stays && gone, format!("opened {open}, stayed {stays}, Esc closed it {gone}"));
+                if !gone {
+                    ask(|| ui::close_popups_except(HWND::default()));
+                }
+            }
+        }
+        // What they do to a window.
+        let win = || unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+        let mid = |h: HWND| {
+            let r = frame(h);
+            ((r.left + r.right) / 2, r.right - r.left)
+        };
+        let screen = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+        let h = win();
+        for (id, ok) in [
+            ("snap-left", (|(m, w), s, _| m < s / 2 && w < s * 3 / 5) as fn((i32, i32), i32, HWND) -> bool),
+            ("snap-right", |(m, w), s, _| m > s / 2 && w < s * 3 / 5),
+            ("snap-up", |_, _, h| unsafe { IsZoomed(h).as_bool() } || frame(h).bottom < unsafe { GetSystemMetrics(SM_CYSCREEN) } * 3 / 5),
+            ("snap-down", |_, _, h| !unsafe { IsZoomed(h).as_bool() }),
+        ] {
+            focus(h);
+            if run(id) {
+                let did = wait_until(1500, || ok(mid(h), screen, h));
+                check(id, did, format!("the window is at {}", fmt(frame(h))));
+            }
+        }
+        focus(h);
+        if run("snap") {
+            let up = wait_until(1500, || visible(w!("HullSnap")));
+            tap(0x1B);
+            check("snap", up && wait_until(1500, || !visible(w!("HullSnap"))), format!("opened {up}"));
+        }
+        focus(h);
+        if run("switch-windows") {
+            let away = wait_until(1500, || fg() != h && sys::tasks::is_task(fg()));
+            let to = exe_of(fg());
+            check("switch-windows", away, format!("now in front: {to}"));
+        }
+        for id in ["minimize-all", "desktop"] {
+            focus(h);
+            std::thread::sleep(Duration::from_millis(200));
+            if run(id) {
+                let down = wait_until(2000, || unsafe { IsIconic(h).as_bool() });
+                std::thread::sleep(Duration::from_millis(400));
+                run("desktop");
+                let back = wait_until(2500, || !unsafe { IsIconic(h).as_bool() });
+                check(id, down && back, format!("minimized {down}, and Show desktop brought it back {back}"));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        // Switches, twice each: as it was again.
+        fn read(id: &str) -> Option<bool> {
+            match id {
+                "dark" => Some(sys::status::dark_mode()),
+                "mute" => sys::audio::get().map(|v| v.muted),
+                "mic" => sys::mixer::mic_muted(),
+                id => {
+                    let id = id.to_string();
+                    ask(move || ui::with_app(|a| ui::quick::state(a, &id)).flatten()).flatten()
+                }
+            }
+        }
+        for id in ["mute", "mic", "dnd", "awake", "dark"] {
+            let was = read(id);
+            if was.is_none() {
+                check(id, true, "not on this PC: not tried");
+                continue;
+            }
+            let there = run(id) && wait_until(3000, || read(id) == was.map(|w| !w));
+            std::thread::sleep(Duration::from_millis(600));
+            let back = run(id) && wait_until(3000, || read(id) == was);
+            check(id, there && back, format!("was {was:?}, changed {there}, changed back {back}"));
+        }
+        let vol = || sys::audio::get().map_or(0, |v| (v.level * 100.0).round() as i32);
+        let muted = read("mute");
+        let bright = || ask(|| ui::with_app(|a| a.taskbar.brightness).flatten()).flatten().map_or(-1, i32::from);
+        for (up, down, level) in [("volume-up", "volume-down", &vol as &dyn Fn() -> i32), ("brightness-up", "brightness-down", &bright)] {
+            let was = level();
+            if was < 0 {
+                check(up, true, "no screen that can: not tried");
+                continue;
+            }
+            // Not up from the top.
+            let (a, b) = if was > 90 { (down, up) } else { (up, down) };
+            run(a);
+            let went = wait_until(1500, || level() != was);
+            let there = level();
+            run(b);
+            let back = wait_until(1500, || (level() - was).abs() <= 3);
+            check(&format!("{up} and {down}"), went && back, format!("{was}, {there}, {}", level()));
+            if up == "volume-up" {
+                let _ = sys::audio::set_level(was as f32 / 100.0);
+                let _ = sys::audio::set_muted(muted == Some(true));
+            }
+        }
+        // What opens something of Windows'. Only what was not there before is closed again.
+        let tasks = || sys::tasks::list().into_iter().map(|t| t.hwnd.0 as isize).collect::<Vec<_>>();
+        for id in ["files", "windows-settings", "nightlight", "cast", "screenshot", "record"] {
+            focus(h);
+            let (before, was) = (tasks(), fg());
+            if run(id) {
+                let came = wait_until(7000, || tasks().iter().any(|t| !before.contains(t)) || (!fg().is_invalid() && fg() != was && util::window_pid(fg()) != std::process::id()));
+                std::thread::sleep(Duration::from_millis(900));
+                let front = format!("{} ({})", exe_of(fg()), util::class_name(fg()));
+                let new: Vec<isize> = tasks().into_iter().filter(|t| !before.contains(t)).collect();
+                if new.is_empty() || matches!(id, "screenshot" | "record" | "cast") {
+                    tap(0x1B);
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+                for t in new {
+                    if unsafe { IsWindow(Some(HWND(t as *mut _))).as_bool() } {
+                        sys::tasks::close(HWND(t as *mut _));
+                    }
+                }
+                check(id, came, format!("in front then: {front}"));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        let theme = || ask(|| ui::looks::current(&ui::config::get()).map(|l| l.name)).flatten();
+        let was = theme();
+        if run("next-theme") {
+            check("next-theme", wait_until(1500, || theme() != was), format!("from {was:?} to {:?}", theme()));
+        }
+        // Leaving the PC: nothing is told to Windows here (`TRYING`).
+        let left = || TRYING.lock().ok().and_then(|t| t.clone()).unwrap_or_default();
+        for (id, typed, how) in [("sleep", "sleep", Leave::Sleep), ("sign-out", "signout", Leave::SignOut), ("restart", "reboot", Leave::Restart), ("shut-down", "shutdown", Leave::ShutDown)] {
+            ask(move || ui::launcher::open_with(typed));
+            wait_until(1500, palette);
+            std::thread::sleep(Duration::from_millis(200));
+            check(&format!("typing {typed} finds it"), cmds::find(id).is_some_and(|c| c.label == first()), format!("first: {:?}", first()));
+            ask(ui::launcher::close);
+            let n = left().len();
+            if run(id) {
+                std::thread::sleep(Duration::from_millis(300));
+                let once = (left().len() - n, palette());
+                if cmds::asks_first(id).is_some() {
+                    tap(0x0D);
+                }
+                let done = wait_until(1500, || left().last() == Some(&how) && left().len() == n + 1);
+                let asked = cmds::asks_first(id).is_none() || once == (0, true);
+                check(id, done && asked && wait_until(500, || !palette()), format!("after one Enter (done, still open) {once:?}, in the end {:?}", left()));
+            }
+        }
+        let standby = sys::power::modern_standby();
+        let right = sys::power::allow(windows::Win32::Security::SE_SHUTDOWN_NAME);
+        check("Windows lets Hull ask for sleep", right, format!("by turning the screen off (Modern Standby): {standby}, hibernation {}", sys::power::can_hibernate()));
+        // Last: the window goes, then Hull.
+        focus(h);
+        if run("close-window") {
+            check("close-window", wait_until(2000, || win().is_invalid()), "the test window");
+        }
+        if run("quit") {
+            // Its windows go with the process, which waits for this thread; it no longer answers.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::sleep(Duration::from_millis(700));
+            ui::ui_call(move || _ = tx.send(()));
+            let gone = rx.recv_timeout(Duration::from_millis(800)).is_err();
+            check("quit", gone, format!("Hull has stopped {gone}"));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(150), sample_notes: 3, ..Default::default() });
+    let _ = driver.join();
+    sys::keys::accept_test_input(false);
+    let _ = dummy.kill();
+    finish();
+}
+
 /// Swipes of three and four fingers, from the moment Hull has understood them (there is no sending a trackpad's reports), and
 /// Windows' own actions for them set aside and put back.
 fn swipes() {

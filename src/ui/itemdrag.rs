@@ -111,6 +111,19 @@ pub fn cancel() {
     }
 }
 
+/// Whether an item, a control or a tray icon is being dragged.
+pub fn anything() -> bool {
+    moving().is_some() || with_app(|a| a.topbar.dragging()).unwrap_or(false)
+}
+
+/// Everything held is let go of and stays where it was: the screen went off or was locked, and nobody will hear the button.
+pub fn let_go() {
+    cancel();
+    super::topbar::drag_cancel();
+    super::topbar::slide_end();
+    redraw_all();
+}
+
 /// Whether `pt` is near a bar or the dock (dropped there, nothing is taken away).
 fn near_bars(pt: (i32, i32)) -> bool {
     let close = |r: windows::Win32::Foundation::RECT, m: i32| pt.0 >= r.left - m && pt.0 < r.right + m && pt.1 >= r.top - m && pt.1 < r.bottom + m;

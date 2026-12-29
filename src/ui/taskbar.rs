@@ -41,13 +41,12 @@ pub fn visible_thickness() -> f32 {
     c.tile() + 12.0 + outer_gap(&c)
 }
 
-/// How round the dock's islands are. Its tiles lie 6 further in and are as round as a logo is ([`draw::LOGO_CORNER`]).
-const ROUND: f32 = 18.0;
-
 /// One of the dock's islands. Along the bottom its shadow falls off the screen; elsewhere it would be cut where the dock's
 /// window ends, so it stays close.
 fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
-    if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, ROUND) } else { c.panel_close(r.x, r.y, r.w, r.h, ROUND) }
+    // What is lit on it lies 6 further in, and its corners go with these (`draw::dock_round`).
+    let k = draw::dock_island(r.w, r.h);
+    if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, k) } else { c.panel_close(r.x, r.y, r.w, r.h, k) }
 }
 
 /// Between the dock and the screen's edge.
@@ -468,16 +467,21 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     } else {
         sys::appbar::place_on(hwnd, edge, t, super::WM_HULL_APPBAR, s)
     };
-    with_app(|a| {
+    // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
+    // has no edge to touch).
+    let (x, y) = with_app(|a| {
         if let Some(v) = a.taskbar.view(hwnd) {
             v.rest = rc;
         }
-    });
+        a.taskbar.away = None;
+        a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4))
+    })
+    .unwrap_or((rc.left, rc.top));
     if shell && main {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
     }
     if !shell && main {
         super::beside_work_area();
@@ -1058,7 +1062,7 @@ fn render_view(a: &mut App, vi: usize) {
             };
             for (z, (u, w)) in super::topbar::drop_parts(len, if bar_style { None } else { Some(if vert { 160.0 } else { 240.0 }) }, 6.0).into_iter().enumerate() {
                 let p = mapr(u, outer, w, thick);
-                let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { ROUND });
+                let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { draw::dock_island(p.w, p.h) });
                 if bar_style {
                     c.ground(p.x, p.y, p.w, p.h, 0.0);
                 } else {
@@ -1090,8 +1094,8 @@ fn render_view(a: &mut App, vi: usize) {
                 } else if z >= 5 {
                     let w = tile_max + 12.0;
                     let p = mapr(if z == 5 { side } else { len - side - w }, outer, w, thick);
-                    c.rrect(p.x, p.y, p.w, p.h, ROUND, theme::accent().alpha(0.14));
-                    c.rrect_line(p.x, p.y, p.w, p.h, ROUND, theme::accent(), 1.2);
+                    c.rrect(p.x, p.y, p.w, p.h, draw::dock_island(p.w, p.h), theme::accent().alpha(0.14));
+                    c.rrect_line(p.x, p.y, p.w, p.h, draw::dock_island(p.w, p.h), theme::accent(), 1.2);
                     if z == 5 { side + w / 2.0 } else { len - side - w / 2.0 }
                 } else if z == 3 {
                     pu + 4.0
@@ -1136,7 +1140,7 @@ fn render_view(a: &mut App, vi: usize) {
                         full(c);
                     }
                     (b, _) => {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, if launcher_open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
+                        c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if launcher_open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
                         if b == "search" {
                             c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
                         } else {
@@ -1191,7 +1195,7 @@ fn render_view(a: &mut App, vi: usize) {
                     (lift > 0.01).then(|| theme::fill_hover().alpha(lift))
                 };
                 if let Some(col) = ground {
-                    c.rrect(r.x, r.y, r.w, r.h, r.w * draw::LOGO_CORNER, col);
+                    c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), col);
                 }
                 let isz = (tile * 0.72).round();
                 let op = if minimized { 0.55 } else { 1.0 } * come;
@@ -1354,6 +1358,16 @@ pub fn shot_pointer(n: Option<usize>) {
         let v = &mut a.taskbar.views[0];
         v.mouse_x = n.and_then(|i| v.hits.iter().filter(|(_, h)| matches!(h, Hit::Task(_) | Hit::Pin(_))).nth(i).map(|(r, _)| if super::config::get().dock_edge.vertical() { r.cy() } else { r.cx() }));
         v.mag.set(if v.mouse_x.is_some() { 1.0 } else { 0.0 });
+        gdi::invalidate(v.hwnd);
+    });
+}
+
+/// Screenshot mode: the first tile lit, as under the pointer.
+pub fn shot_lit() {
+    with_app(|a| {
+        let v = &mut a.taskbar.views[0];
+        v.hover = v.hits.iter().map(|h| h.1).find(|h| matches!(h, Hit::Task(_) | Hit::Pin(_)));
+        v.pressed = None;
         gdi::invalidate(v.hwnd);
     });
 }
@@ -2276,6 +2290,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             if matches!(wparam.0 as u32, WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT) {
                 sys::keys::check_held();
             }
+            // Locked or unlocked with something in the hand.
+            super::itemdrag::let_go();
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
@@ -2286,16 +2302,20 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             match super::idle::on_power(wparam.0, lparam) {
                 // Off: the clock and the polling stop (nothing is drawn).
-                Some(false) => unsafe {
-                    let _ = KillTimer(Some(hwnd), TIMER_TICK);
-                    let _ = KillTimer(Some(hwnd), super::autohide::TIMER_AUTOHIDE);
-                },
+                Some(false) => {
+                    super::itemdrag::let_go();
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_TICK);
+                        let _ = KillTimer(Some(hwnd), super::autohide::TIMER_AUTOHIDE);
+                    }
+                }
                 // On: everything catches up at once.
                 Some(true) => {
                     unsafe {
                         let _ = SetTimer(Some(hwnd), TIMER_TICK, 1000, None);
                     }
                     on_tick();
+                    super::power_menu::awake_again();
                     // What came in the dark waits in the panel: a night's worth of banners is no way to be greeted.
                     with_app(|a| a.notif.first_poll = true);
                     super::notif::look_now();

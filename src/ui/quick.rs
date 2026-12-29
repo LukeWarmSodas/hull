@@ -22,6 +22,7 @@ use super::focus::{self, Go};
 use super::menu::{self, Entry, Mark};
 use super::quick_view::{self as view, M, Placed, View, W, radio_on};
 use super::{App, Mail, config, gdi, post_mail, spawn, ui_call, with_app};
+use crate::sys::power::Leave;
 use crate::sys::{self, bt, extra, media::Now, mixer, monitors, status::RadioOn, wifi};
 use crate::util;
 
@@ -1566,9 +1567,7 @@ pub fn act(which: Act) {
         }
         Act::Sleep => {
             close(false);
-            unsafe {
-                let _ = windows::Win32::System::Power::SetSuspendState(0, 0, 0);
-            }
+            super::power_menu::leave(Leave::Sleep);
         }
         Act::SignOut | Act::Restart | Act::ShutDown => {
             // Press once to arm ("Restart?"), again within 4 s to do it.
@@ -1581,7 +1580,11 @@ pub fn act(which: Act) {
             .unwrap_or(false);
             if go {
                 close(false);
-                power(which);
+                super::power_menu::leave(match which {
+                    Act::SignOut => Leave::SignOut,
+                    Act::Restart => Leave::Restart,
+                    _ => Leave::ShutDown,
+                });
             } else {
                 unsafe {
                     let _ = SetTimer(Some(hwnd), TIMER_ARMED, 4100, None);
@@ -2051,22 +2054,6 @@ fn go_page(p: i32, animate: bool) {
         }
         gdi::invalidate(q.hwnd);
     });
-}
-
-fn power(which: Act) {
-    use windows::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx, SHTDN_REASON_MAJOR_OTHER};
-    match which {
-        Act::SignOut => unsafe {
-            let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER);
-        },
-        // shutdown.exe holds the shutdown privilege itself, so Hull needs none.
-        Act::Restart => {
-            let _ = std::process::Command::new("shutdown.exe").args(["/r", "/t", "0"]).spawn();
-        }
-        _ => {
-            let _ = std::process::Command::new("shutdown.exe").args(["/s", "/t", "0"]).spawn();
-        }
-    }
 }
 
 /// A slider was dragged to `x` (DIPs in the panel).

@@ -418,16 +418,21 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     } else {
         sys::appbar::place_on(hwnd, edge, t, super::WM_HULL_APPBAR, s)
     };
-    with_app(|a| {
+    // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
+    // has no edge to touch).
+    let (x, y) = with_app(|a| {
         if let Some(v) = a.topbar.view(hwnd) {
             v.rest = rc;
         }
-    });
+        a.topbar.away = None;
+        a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4))
+    })
+    .unwrap_or((rc.left, rc.top));
     if shell && main {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
     }
     gdi::invalidate(hwnd);
     draw::show(hwnd, true, false);
@@ -682,7 +687,7 @@ impl Ctx {
 
     /// How round what is lit on the dock is: as its tiles.
     fn dock_round(&self) -> f32 {
-        self.half * 2.0 * draw::LOGO_CORNER
+        draw::dock_round(self.half * 2.0)
     }
 }
 
@@ -1405,6 +1410,7 @@ fn render_view(a: &mut App, vi: usize) {
     let (hv, pr) = (a.topbar.views[vi].hover, a.topbar.views[vi].pressed);
     let mut ctx = item_ctx(a, hv, pr, false);
     let target = super::itemdrag::target();
+    let dragging = super::itemdrag::moving().is_some() || a.topbar.dragging();
     let tb = &a.topbar;
     let moving = !tb.desk_x.done() || !tb.arrow.done() || reveal_moving;
     let edge = cfg.bar_edge;
@@ -1493,7 +1499,7 @@ fn render_view(a: &mut App, vi: usize) {
                 BarForm::Clear => shade(c, edge, sw, sh),
             }
         }
-        if empty {
+        if empty && dragging {
             // Out only while something is dragged: where to drop it. The whole bar, or the three islands it can have.
             let over = match target {
                 super::itemdrag::Target::Zone(z @ 0..=2, _) => Some(z),
@@ -2134,6 +2140,18 @@ pub fn drag_move() -> bool {
     .unwrap_or(false);
     super::ghost::move_to(pt.0, pt.1, ok);
     true
+}
+
+/// A drag ends with nothing moved.
+pub fn drag_cancel() {
+    if with_app(|a| {
+        (a.topbar.flyout.drop_at, a.topbar.tray_drop) = (None, None);
+        gdi::invalidate(a.topbar.flyout.hwnd);
+        a.topbar.drag.take().is_some_and(|d| d.active)
+    }) == Some(true)
+    {
+        super::ghost::hide();
+    }
 }
 
 /// The button came up: a drag drops (true), a press that never moved is left to be a click (false).

@@ -1,7 +1,7 @@
 //! `hull --shots <folder> [part]`: opens each of Hull's windows in turn and saves a picture of that window alone, then quits. For
 //! checking the design without capturing the rest of the screen. Layered windows are saved from the picture Hull drew;
 //! the desktop through PrintWindow. `part` takes one part of the tour only: "layout", "control", "edit", "centre", "extras", "search", "clipboard", "shelf", "picker", "settings",
-//! "themes", "apps", "notes", "corners", "bars", "tips", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
+//! "themes", "dock-corners", "apps", "notes", "corners", "bars", "tips", "view", "keys", "rest" (no pictures: at rest for a while, to measure). `film <script>` films them instead (see `film`).
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -709,6 +709,18 @@ fn bar_steps(only: Option<&str>) -> Vec<Step> {
     v
 }
 
+/// The dock's ends and what is lit on it, in each shape and size.
+fn dock_corner_steps() -> Vec<Step> {
+    let mut v = Vec::new();
+    for (shape, _) in super::looks::CORNERS {
+        for size in ["small", "medium", "large"] {
+            v.push(step_(&[], look(move |c| (c.corners, c.dock_size) = (shape.into(), size.into()))));
+            v.push(step_(&[(Win::Dock, &format!("dock-{shape}-{size}"))], super::taskbar::shot_lit));
+        }
+    }
+    v
+}
+
 /// The same things in each of the three shapes: the control centre, a page of it, the pop-ups, the calendar and Settings.
 fn corner_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
@@ -1099,6 +1111,9 @@ fn search_steps() -> Vec<Step> {
         .into_iter()
         .map(|(n, t)| step_(&[(Win::Launcher, &format!("search-{n}"))], move || super::launcher::open_with(t)))
         .collect();
+    // Asked for once: its row wants Enter again.
+    v.push(step_(&[], || super::launcher::open_with("reboot")));
+    v.push(step_(&[(Win::Launcher, "search-asks")], super::launcher::shot_enter));
     v.push(step_(&[], super::launcher::close));
     v
 }
@@ -1370,6 +1385,7 @@ pub fn step() {
                 "centre" => centre_steps(),
                 "limits" => limit_steps(),
                 "corners" => corner_steps(),
+                "dock-corners" => dock_corner_steps(),
                 "tips" => tip_steps(),
                 p if p.starts_with("bars") => bar_steps(p.strip_prefix("bars-")),
                 "extras" => extra_steps(),

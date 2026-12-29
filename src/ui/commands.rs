@@ -9,6 +9,7 @@ use super::config::Config;
 use super::draw::icon;
 use super::{launcher, notif, quick, with_app};
 use crate::sys;
+use crate::sys::power::Leave;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Command {
@@ -33,7 +34,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 65] = [
+pub const COMMANDS: [Command; 69] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -97,12 +98,52 @@ pub const COMMANDS: [Command; 65] = [
     cmd(POWER, "power-menu", "Power menu", icon::POWER, &["Win+X"]),
     cmd(POWER, "lock", "Lock screen", icon::LOCK, &[]),
     cmd(POWER, "sleep", "Sleep", icon::SLEEP, &[]),
+    cmd(POWER, "hibernate", "Hibernate", icon::SLEEP, &[]),
+    cmd(POWER, "sign-out", "Sign out", icon::PERSON, &[]),
+    cmd(POWER, "restart", "Restart the PC", icon::REFRESH, &[]),
+    cmd(POWER, "shut-down", "Shut down", icon::POWER, &[]),
     cmd(POWER, "brightness-up", "Brightness up", icon::SUN, &[]),
     cmd(POWER, "brightness-down", "Brightness down", icon::SUN, &[]),
 ];
 
 pub fn find(id: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| c.id == id)
+}
+
+/// What else a command is looked for as.
+pub fn words(id: &str) -> &'static str {
+    match id {
+        "sleep" => "suspend standby",
+        "sign-out" => "signout logout log-out logoff log-off",
+        "restart" => "reboot",
+        "shut-down" => "shutdown power-off poweroff turn-off",
+        _ => "",
+    }
+}
+
+/// Whether this PC can do it (it is not offered where it cannot).
+pub fn usable(c: &Command) -> bool {
+    c.id != "hibernate" || sys::power::can_hibernate()
+}
+
+/// What a command that ends everything open asks first, so that one press too many does not do it.
+pub fn asks_first(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "sign-out" => "Again to sign out",
+        "restart" => "Again to restart the PC",
+        "shut-down" => "Again to shut down",
+        _ => return None,
+    })
+}
+
+thread_local! {
+    /// Asked for once, and until when a second time does it.
+    static ASKED: std::cell::Cell<Option<(&'static str, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Said yes to already (the search palette asks on its own row).
+pub fn agreed(id: &'static str) {
+    ASKED.set(Some((id, std::time::Instant::now() + std::time::Duration::from_secs(4))));
 }
 
 /// Whether the panel a command opens is open (None: it has none of its own).
@@ -127,6 +168,14 @@ pub fn run(id: &str) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     let Some(c) = find(id) else { return false };
     crate::log!("command: {id}");
+    if let Some(ask) = asks_first(c.id) {
+        let yes = ASKED.take().is_some_and(|(id, until)| id == c.id && std::time::Instant::now() < until);
+        if !yes {
+            agreed(c.id);
+            super::island::hint(c.icon, ask);
+            return true;
+        }
+    }
     super::screens::forget_anchor();
     let fg = unsafe { GetForegroundWindow() };
     match c.id {
@@ -199,9 +248,11 @@ pub fn run(id: &str) -> bool {
         "restart-hull" => super::settings::restart(&[]),
         "quit" => super::quit(),
         "power-menu" => super::power_menu::toggle_at_start(),
-        "sleep" => unsafe {
-            let _ = windows::Win32::System::Power::SetSuspendState(0, 0, 0);
-        },
+        "sleep" => super::power_menu::leave(Leave::Sleep),
+        "hibernate" => super::power_menu::leave(Leave::Hibernate),
+        "sign-out" => super::power_menu::leave(Leave::SignOut),
+        "restart" => super::power_menu::leave(Leave::Restart),
+        "shut-down" => super::power_menu::leave(Leave::ShutDown),
         id if id.starts_with("app-") => super::taskbar::activate_nth(id[4..].parse::<usize>().unwrap_or(1).saturating_sub(1)),
         // The rest are the control centre's own controls.
         id => quick::run(id),

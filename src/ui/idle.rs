@@ -111,7 +111,7 @@ pub fn keep_resident() {
     let ok = unsafe {
         let me = GetCurrentProcess();
         // Windows asks for this right; every user has it, switched off until it is asked for.
-        allow_working_set();
+        crate::sys::power::allow(windows::Win32::Security::SE_INC_WORKING_SET_NAME);
         GetProcessMemoryInfo(me, &mut m, n).and_then(|_| {
             let keep = m.WorkingSetSize.min(KEEP_MOST);
             SetProcessWorkingSetSizeEx(me, keep, KEEP_MOST * 4, QUOTA_LIMITS_HARDWS_MIN_ENABLE | QUOTA_LIMITS_HARDWS_MAX_DISABLE)
@@ -121,21 +121,4 @@ pub fn keep_resident() {
         Ok(()) => "kept while idle".to_string(),
         Err(e) => format!("not kept: {e}"),
     });
-}
-
-fn allow_working_set() {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::Security::{AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_INC_WORKING_SET_NAME, SE_PRIVILEGE_ENABLED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES};
-    use windows::Win32::System::Threading::OpenProcessToken;
-    unsafe {
-        let mut token = HANDLE::default();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).is_err() {
-            return;
-        }
-        let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, Privileges: [LUID_AND_ATTRIBUTES { Attributes: SE_PRIVILEGE_ENABLED, ..Default::default() }] };
-        if LookupPrivilegeValueW(None, SE_INC_WORKING_SET_NAME, &mut p.Privileges[0].Luid).is_ok() {
-            let _ = AdjustTokenPrivileges(token, false, Some(&p), 0, None, None);
-        }
-        let _ = CloseHandle(token);
-    }
 }

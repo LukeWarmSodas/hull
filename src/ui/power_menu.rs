@@ -6,6 +6,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::sys::power::Leave;
 use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::apps;
@@ -82,7 +83,7 @@ pub const SESSION: [(Item, &str, char); 5] =
 
 /// The second panel's rows (no Hibernate where it is off).
 fn session() -> Vec<(Item, &'static str, char)> {
-    let hibernate = unsafe { windows::Win32::System::Power::IsPwrHibernateAllowed() } != 0;
+    let hibernate = crate::sys::power::can_hibernate();
     SESSION.into_iter().filter(|i| i.0 != Item::Hibernate || hibernate).collect()
 }
 
@@ -288,20 +289,16 @@ fn run(row: Row) {
             Ok(())
         }
         Item::Mobility => tool("mblctr.exe", None, None),
-        Item::Sleep | Item::Hibernate => {
-            unsafe {
-                let _ = windows::Win32::System::Power::SetSuspendState((item == Item::Hibernate).into(), 0, 0);
-            }
+        Item::Sleep | Item::Hibernate | Item::SignOut | Item::Restart | Item::ShutDown => {
+            leave(match item {
+                Item::Sleep => Leave::Sleep,
+                Item::Hibernate => Leave::Hibernate,
+                Item::SignOut => Leave::SignOut,
+                Item::Restart => Leave::Restart,
+                _ => Leave::ShutDown,
+            });
             Ok(())
         }
-        Item::SignOut => unsafe {
-            use windows::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx, SHTDN_REASON_MAJOR_OTHER};
-            let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER);
-            Ok(())
-        },
-        // shutdown.exe holds the shutdown privilege itself.
-        Item::Restart => std::process::Command::new("shutdown.exe").args(["/r", "/t", "0"]).spawn().map(|_| ()).map_err(|e| e.to_string()),
-        Item::ShutDown => std::process::Command::new("shutdown.exe").args(["/s", "/t", "0"]).spawn().map(|_| ()).map_err(|e| e.to_string()),
         Item::Desktop => {
             super::show_desktop();
             Ok(())
@@ -318,6 +315,36 @@ fn run(row: Row) {
     };
     if let Err(e) = r {
         crate::log!("quick-link menu: {e}");
+    }
+}
+
+/// Leaves the PC, away from the UI thread, and says so when Windows does not do it.
+pub fn leave(how: Leave) {
+    crate::log!("leaving the PC: {how:?}");
+    // Kept awake no longer: this is asked for. As the screen comes on again it is as it was (`awake_again`).
+    if matches!(how, Leave::Sleep | Leave::Hibernate) {
+        crate::sys::power::keep_awake(false);
+    }
+    super::spawn("hull-leave", move || {
+        let r = crate::sys::power::leave(how);
+        crate::log!("leaving the PC: {r:?}");
+        // The screen takes a moment to go off.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        super::ui_call(move || {
+            if !super::idle::screen_off() {
+                awake_again();
+            }
+            if let Err(e) = r {
+                super::island::hint(super::draw::icon::POWER, e);
+            }
+        });
+    });
+}
+
+/// Keeps the PC awake if that is on.
+pub fn awake_again() {
+    if with_app(|a| a.keep_awake).unwrap_or(false) {
+        crate::sys::power::keep_awake(true);
     }
 }
 

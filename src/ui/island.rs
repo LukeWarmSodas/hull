@@ -512,6 +512,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_DPICHANGED | WM_DISPLAYCHANGE => {
+            with_app(|a| a.island.away = false);
             gdi::invalidate(hwnd);
             LRESULT(0)
         }

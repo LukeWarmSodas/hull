@@ -176,6 +176,8 @@ pub struct Launcher {
     query: String,
     results: Vec<Item>,
     sel: usize,
+    /// The chosen command has been asked for once and wants to be again (`commands::asks_first`).
+    asked: bool,
     /// How far the list is scrolled, in DIPs (smooth: the wheel eases it, keys jump).
     scroll: Tween,
     caret: bool,
@@ -196,6 +198,7 @@ impl Launcher {
             query: String::new(),
             results: Vec::new(),
             sel: 0,
+            asked: false,
             scroll: Tween::new(0.0),
             caret: true,
             surf: Surface::new(hwnd),
@@ -291,6 +294,7 @@ pub fn requery() {
     with_app(|a| {
         a.launcher.results = results;
         a.launcher.sel = sel;
+        a.launcher.asked = false;
         a.launcher.scroll.set((sel + 1).saturating_sub(ROWS) as f32 * ROW);
         gdi::invalidate(a.launcher.hwnd);
     });
@@ -445,7 +449,7 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
         v.extend(PAGES.iter().filter_map(|(name, uri, words)| match_of(name, words, ql).map(|s| (s, Item::Page(name.to_string(), uri.to_string())))));
         v
     };
-    let commands = |ql: &str| -> Vec<(u32, Item)> { commands::COMMANDS.iter().filter_map(|c| match_of(c.label, &format!("{} {}", c.id, c.group), ql).map(|s| (s, Item::Cmd(c)))).collect() };
+    let commands = |ql: &str| -> Vec<(u32, Item)> { commands::COMMANDS.iter().filter(|c| commands::usable(c)).filter_map(|c| match_of(c.label, &format!("{} {} {}", c.id, c.group, commands::words(c.id)), ql).map(|s| (s, Item::Cmd(c)))).collect() };
     match mode {
         Mode::All => {
             let sum = calc::is_sum(q).then(|| calc::eval(q)).flatten().map(|v| Item::Calc(calc::show(v)));
@@ -610,6 +614,13 @@ fn copy_selected() {
     }
 }
 
+/// Screenshot mode: Enter on a command that asks first (never on another).
+pub fn shot_enter() {
+    if with_app(|a| matches!(a.launcher.results.get(a.launcher.sel), Some(Item::Cmd(c)) if commands::asks_first(c.id).is_some() && !a.launcher.asked)) == Some(true) {
+        start_selected(false);
+    }
+}
+
 /// Starts, opens or pastes what is chosen. `shift`: the other way to, where there is one.
 fn start_selected(shift: bool) {
     let Some((item, before)) = with_app(|a| (a.launcher.results.get(a.launcher.sel).cloned(), a.launcher.before)) else { return };
@@ -617,6 +628,19 @@ fn start_selected(shift: bool) {
         // Help: the prefix goes into the box.
         edit(|q| *q = PREFIXES[i].0.to_string());
         return;
+    }
+    // One that ends everything open: its row asks, and Enter again does it.
+    if let Some(Item::Cmd(c)) = &item
+        && commands::asks_first(c.id).is_some()
+    {
+        let sure = with_app(|a| {
+            gdi::invalidate(a.launcher.hwnd);
+            std::mem::replace(&mut a.launcher.asked, true)
+        });
+        if sure != Some(true) {
+            return;
+        }
+        commands::agreed(c.id);
     }
     close();
     match item {
@@ -677,6 +701,7 @@ fn move_sel(delta: isize) {
             return;
         }
         l.sel = (l.sel as isize + delta).clamp(0, n as isize - 1) as usize;
+        l.asked = false;
         // Keys jump (nothing a key does animates).
         let top = l.scroll.target();
         let (y0, y1) = (l.sel as f32 * ROW, (l.sel + 1) as f32 * ROW);
@@ -725,7 +750,7 @@ fn render(a: &mut App) {
     let mode = split(&query).0;
     let cfg = config::get();
     let caret = l.caret;
-    let sel = l.sel;
+    let (sel, asked) = (l.sel, l.asked);
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
     let list = R::new(M, M + INPUT_H, W, ROW * shown as f32);
     // What is looked for in what was copied, to mark it there.
@@ -793,6 +818,10 @@ fn render(a: &mut App) {
                     Item::Entry(e) => {
                         picture(c, ib, picture_of(item), &e.name);
                         (if e.is_app { "App" } else { "File" }, if e.is_app { String::new() } else { folder_of(e) })
+                    }
+                    Item::Cmd(cmd) if on && asked => {
+                        glyph(c, ib, cmd.icon);
+                        ("Command", commands::asks_first(cmd.id).unwrap_or_default().replacen("Again", "Press Enter again", 1))
                     }
                     Item::Cmd(cmd) => {
                         glyph(c, ib, cmd.icon);
@@ -1062,6 +1091,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 let (dx, dy) = a.launcher.surf.dip(x, y);
                 if let Some((_, i)) = a.launcher.rows.iter().find(|(r, _)| r.contains(dx, dy)) {
                     if a.launcher.sel != *i {
+                        a.launcher.asked &= a.launcher.sel == *i;
                         a.launcher.sel = *i;
                         gdi::invalidate(hwnd);
                     }
