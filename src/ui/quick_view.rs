@@ -868,7 +868,13 @@ fn power_mode(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(
         if small {
             c.icon(ic, sr.cx(), sr.cy(), 16.0, col, 1.7);
         } else {
-            fitted(c, label, sr.inset(4.0), Text::new(12.0, col).w(if on { 600 } else { 500 }).center());
+            let mut t = Text::new(12.0, col).w(if on { 600 } else { 500 });
+            // A larger text size leaves the icon its place.
+            t.size *= ((sr.w - 28.0) / draw::measure(label, &t)).min(1.0);
+            let tw = draw::measure(label, &t);
+            let x = sr.cx() - (20.0 + tw) / 2.0;
+            c.icon(ic, x + 7.0, sr.cy(), 14.0, col, 1.7);
+            c.text(label, x + 20.0, sr.y, tw + 2.0, sr.h, &t);
         }
         hits.push((sr, Act::PowerMode(*m)));
     }
@@ -882,29 +888,21 @@ fn bar(c: &mut draw::Canvas, r: R, value: Option<f32>, muted: bool, label: bool,
     let fw = (r.w * f).max(if f > 0.0 { 24.0 } else { 0.0 });
     // Muted, how loud it would be is a grey: nothing is on.
     let (fill, over) = if muted { (theme::fill_sel(), theme::text()) } else { (theme::accent(), theme::on_accent()) };
-    if fw > 0.0 {
-        c.with_clip(r.x, r.y, r.w, r.h, round::CARD, 1.0, |c| c.rrect(r.x, r.y, fw, r.h, round::CARD, fill));
-    }
-    let end = r.x + fw;
-    let both = |c: &mut draw::Canvas, from: f32, to: f32, off: draw::Color, f: &dyn Fn(&mut draw::Canvas, draw::Color)| {
-        if end <= from {
-            f(c, off);
-        } else if end >= to {
-            f(c, over);
-        } else {
-            for (x, w, col) in [(r.x, fw, over), (end, r.right() - end, off)] {
-                c.push_clip(R::new(x, r.y, w, r.h));
-                f(c, col);
-                c.pop_clip();
-            }
-        }
+    let t = if !label { String::new() } else if muted { "Muted".to_string() } else { value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_default() };
+    let contents = |c: &mut draw::Canvas, icon: draw::Color, number: draw::Color| {
+        draw_icon(c, r.x + 21.0, r.cy(), icon);
+        c.text(&t, r.right() - 64.0, r.y, 50.0, r.h, &Text::new(12.0, number).w(500).num().right());
     };
-    both(c, r.x + 10.0, r.x + 32.0, theme::text(), &|c, col| draw_icon(c, r.x + 21.0, r.cy(), col));
-    if label {
-        let t = if muted { "Muted".to_string() } else { value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_default() };
-        let look = Text::new(12.0, theme::muted()).w(500).num().right();
-        let w = draw::measure(&t, &look) + 4.0;
-        both(c, r.right() - 14.0 - w, r.right() - 14.0, theme::muted(), &|c, col| c.text(&t, r.right() - 14.0 - w, r.y, w, r.h, &look.color(col)));
+    contents(c, theme::text(), theme::muted());
+    if fw > 0.0 {
+        // The filled part covers them, and has its own: so they change along its end, however round that is.
+        c.with_clip(r.x, r.y, r.w, r.h, round::CARD, 1.0, |c| {
+            c.with_clip(r.x, r.y, fw, r.h, round::CARD, 1.0, |c| {
+                c.rect(r.x, r.y, fw, r.h, theme::solid());
+                c.rect(r.x, r.y, fw, r.h, fill);
+                contents(c, over, over);
+            })
+        });
     }
 }
 
