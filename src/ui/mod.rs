@@ -329,7 +329,8 @@ pub fn run(opts: Options) {
     if shell {
         sys::mode::become_shell(backdrop::create(), tb_hwnd);
         sys::mode::hide_minimized_bars();
-        if !opts.no_startup {
+        // Filming happens on a desktop of its own, where Hull looks like the shell of a new sign-in.
+        if !opts.no_startup && !film::on() {
             run_startup_once();
         }
     }
