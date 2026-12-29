@@ -13,7 +13,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState,
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Presence};
-use super::draw::{self, Canvas, R, Surface, Text, icon, theme};
+use super::draw::{self, Canvas, R, Surface, Text, icon, round, theme};
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::clip::{self, Copied};
 use crate::sys::image::{self, Image};
@@ -21,8 +21,9 @@ use crate::sys::pen::{self, Stroke, Tool};
 use crate::util;
 
 const M: f32 = 26.0;
-const W: f32 = 330.0;
-const H: f32 = 96.0;
+const PAD: f32 = 14.0;
+const W: f32 = 340.0;
+const H: f32 = 100.0;
 const PIC: f32 = 120.0;
 /// How long it waits, and how often that is looked at.
 const STAYS: Duration = Duration::from_secs(7);
@@ -31,7 +32,9 @@ const TIMER_GO: usize = 1;
 /// The colours to draw with.
 const INKS: [u32; 6] = [0xff453a, 0xffd60a, 0x32d74b, 0x3b9dff, 0xffffff, 0x111114];
 const TOOLS: [(Tool, &str); 4] = [(Tool::Pen, icon::PENCIL), (Tool::Marker, icon::MARKER), (Tool::Arrow, icon::ARROW), (Tool::Box, icon::SQUARE)];
-const BAR: f32 = 52.0;
+/// Under the picture: the tools, and the room around them.
+const TOOL: f32 = 34.0;
+const BAR: f32 = 12.0 + TOOL + PAD;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
@@ -175,11 +178,17 @@ pub fn close() {
     });
 }
 
-fn button(c: &mut Canvas, r: R, ic: &'static str, hot: bool, on: bool) {
+fn button(c: &mut Canvas, r: R, ic: &'static str, hot: bool) {
+    c.card(r, round::ROW, hot, 0.0);
+    c.icon(ic, r.cx(), r.cy(), 16.0, theme::text(), 1.8);
+}
+
+/// One of the tools to draw with: only the one in hand lies on something.
+fn tool_button(c: &mut Canvas, r: R, ic: &'static str, hot: bool, on: bool) {
     if hot || on {
-        c.rrect(r.x, r.y, r.w, r.h, 9.0, if on { theme::fill_sel() } else { theme::fill_hover() });
+        c.rrect(r.x, r.y, r.w, r.h, round::ROW, if on { theme::fill_sel().alpha(1.4) } else { theme::fill() });
     }
-    c.icon(ic, r.cx(), r.cy(), 16.0, if on { theme::accent() } else { theme::text_2() }, 1.8);
+    c.icon(ic, r.cx(), r.cy(), 16.0, if hot || on { theme::text() } else { theme::muted() }, 1.8);
 }
 
 fn render(a: &mut App) {
@@ -199,24 +208,27 @@ fn render(a: &mut App) {
         cv.with_transform(1.0, 0.0, 0.0, 0.0, -8.0 * (1.0 - k), |cv| {
             cv.panel(M, M, W, H, draw::round::PANEL);
             let Some((img, size)) = &shot else { return };
-            let well = R::new(M + 10.0, M + 10.0, PIC, H - 20.0);
+            let well = R::new(M + PAD, M + PAD, PIC, H - PAD * 2.0);
             let f = (well.w / img.w as f32).min(well.h / img.h as f32);
             let (w, h) = (img.w as f32 * f, img.h as f32 * f);
             let r = R::new(well.cx() - w / 2.0, well.cy() - h / 2.0, w, h);
-            cv.rrect(well.x, well.y, well.w, well.h, 10.0, theme::fill());
-            cv.image(img, r, 6.0, 1.0);
+            // Only a picture of quite another shape needs something behind it.
+            if w < well.w * 0.88 || h < well.h * 0.88 {
+                cv.card(well, round::ROW, false, 0.0);
+            }
+            cv.image(img, r, round::CHIP, 1.0);
             let x = well.right() + 14.0;
-            cv.text("Screenshot", x, M + 12.0, 120.0, 20.0, &Text::new(13.0, theme::text()).w(600));
-            cv.text(&format!("{} × {}", size.0, size.1), x, M + 31.0, 120.0, 16.0, &Text::new(11.5, theme::muted()).num());
+            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::new(13.0, theme::text()).w(600));
+            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::new(11.5, theme::muted()).num());
             for (i, (h, ic)) in [(Hit::Draw, icon::PENCIL), (Hit::Save, icon::SAVE)].into_iter().enumerate() {
-                let b = R::new(x - 6.0 + i as f32 * 36.0, M + H - 42.0, 32.0, 32.0);
-                button(cv, b, ic, hover == Some(h), false);
+                let b = R::new(x + i as f32 * 38.0, M + H - PAD - 32.0, 32.0, 32.0);
+                button(cv, b, ic, hover == Some(h));
                 hits.push((b, h));
             }
-            cv.text("Drag it anywhere", x + 72.0, M + H - 42.0, W - (x + 72.0 - M) - 6.0, 32.0, &Text::new(11.0, theme::faint()));
-            let b = R::new(M + W - 34.0, M + 8.0, 26.0, 26.0);
+            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::new(11.0, theme::muted()));
+            let b = R::new(M + W - 38.0, M + 12.0, 26.0, 26.0);
             if hover == Some(Hit::Close) {
-                cv.rrect(b.x, b.y, b.w, b.h, 8.0, theme::fill_hover());
+                cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());
             }
             cv.icon(icon::CLOSE, b.cx(), b.cy(), 11.0, theme::muted(), 1.8);
             hits.push((b, Hit::Close));
@@ -421,16 +433,16 @@ fn render_edit(a: &mut App) {
     let Some(e) = c.edit.as_mut() else { return };
     let (pw, ph) = (e.at.w, e.at.h);
     // As wide as the picture, but never too narrow for the tools.
-    let w = (pw + 20.0).max(470.0);
-    let h = ph + 20.0 + BAR;
-    e.at = R::new(M + (w - pw) / 2.0, M + 10.0, pw, ph);
+    let w = (pw + PAD * 2.0).max(530.0);
+    let h = PAD + ph + BAR;
+    e.at = R::new(M + (w - pw) / 2.0, M + PAD, pw, ph);
     let (at, per, tool, ink) = (e.at, e.per, e.tool, e.ink);
     let (shown, strokes) = (e.shown.clone(), e.strokes.clone());
     let hover = c.edit_hover;
     let mut hits = Vec::new();
     c.edit_surf.draw(w + M * 2.0, h + M * 2.0, |cv| {
         cv.panel(M, M, w, h, draw::round::PANEL);
-        cv.image(&shown, at, 8.0, 1.0);
+        cv.image(&shown, at, round::ROW, 1.0);
         cv.push_clip(at);
         for st in &strokes {
             let col = draw::hex(st.colour, st.opacity());
@@ -440,30 +452,33 @@ fn render_edit(a: &mut App) {
             }
         }
         cv.pop_clip();
-        let y = at.bottom() + 10.0;
-        let mut x = M + 10.0;
+        let y = at.bottom() + 12.0;
+        let mut x = M + PAD;
         for (i, (_, ic)) in TOOLS.iter().enumerate() {
-            let b = R::new(x, y, 34.0, 34.0);
-            button(cv, b, ic, hover == Some(Hit::Tool(i)), tool == i);
+            let b = R::new(x, y, TOOL, TOOL);
+            tool_button(cv, b, ic, hover == Some(Hit::Tool(i)), tool == i);
             hits.push((b, Hit::Tool(i)));
-            x += 36.0;
+            x += TOOL + 2.0;
         }
-        x += 10.0;
+        x += 12.0;
         for (i, col) in INKS.iter().enumerate() {
             let b = R::new(x, y + 4.0, 26.0, 26.0);
             cv.knob(b.cx(), b.cy(), 8.0, draw::hex(*col, 1.0), None);
-            cv.knob(b.cx(), b.cy(), 8.0, theme::border(), Some(1.0));
+            // White and black would be lost on a panel of nearly the same colour.
+            if i >= 4 {
+                cv.knob(b.cx(), b.cy(), 8.0, theme::border(), Some(1.0));
+            }
             if ink == i {
                 cv.knob(b.cx(), b.cy(), 12.5, theme::accent(), Some(2.0));
             }
             hits.push((b, Hit::Ink(i)));
             x += 28.0;
         }
-        let mut x = M + w - 10.0;
+        let mut x = M + w - PAD + 6.0;
         for (h, ic) in [(Hit::Close, icon::CLOSE), (Hit::Save, icon::SAVE), (Hit::Copy, icon::CLIPBOARD), (Hit::Undo, icon::UNDO)] {
-            x -= 34.0;
-            let b = R::new(x, y, 32.0, 34.0);
-            button(cv, b, ic, hover == Some(h), false);
+            x -= TOOL + 6.0;
+            let b = R::new(x, y, TOOL, TOOL);
+            button(cv, b, ic, hover == Some(h));
             hits.push((b, h));
         }
     });

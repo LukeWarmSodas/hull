@@ -5,7 +5,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::focus::{self, Go};
 use super::{App, Options, commands, config, gdi, with_app};
 use crate::util;
@@ -15,6 +15,9 @@ const PAD: f32 = 24.0;
 const M: f32 = 28.0;
 const ROW: f32 = 44.0;
 const KEYS: f32 = 92.0;
+/// The card with the taskbar's apps, and how far what is on it is from its edge.
+const OFFER: f32 = 54.0;
+const IN: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
@@ -146,7 +149,7 @@ fn render(a: &mut App) {
     let rows = lines(&config::get());
     let offer = !w.pins.is_empty();
     let head = PAD + 60.0;
-    let h = head + rows.len() as f32 * ROW + 8.0 + if offer { 52.0 } else { 0.0 } + 16.0 + 34.0 + PAD;
+    let h = head + rows.len() as f32 * ROW + 8.0 + if offer { OFFER + 6.0 } else { 0.0 } + 16.0 + 34.0 + PAD;
     let (hover, pressed, key, pinned, n) = (w.hover, w.pressed, w.key, w.pinned, w.pins.len());
     let mut hits = Vec::new();
     w.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
@@ -161,13 +164,13 @@ fn render(a: &mut App) {
             let t = Text::new(11.0, theme::text()).mono();
             for k in keys {
                 let kw = draw::measure(k, &t).ceil() + 14.0;
-                c.rrect(kx, y + 10.0, kw, 24.0, 6.0, theme::fill_sel());
+                c.rrect(kx, y + 10.0, kw, 24.0, round::CHIP, theme::fill_hover());
                 c.text(k, kx, y + 10.0, kw, 24.0, &t.center());
                 kx += kw + 4.0;
             }
             let two = text.lines().count() as f32;
             for (i, l) in text.lines().enumerate() {
-                c.text(l, x + KEYS, y + ROW / 2.0 - two * 9.0 + i as f32 * 18.0, r - x - KEYS, 18.0, &Text::new(13.0, theme::text_2()));
+                c.text(l, x + KEYS, y + ROW / 2.0 - two * 9.0 + i as f32 * 18.0, r - x - KEYS, 18.0, &Text::new(13.0, theme::text()));
             }
             y += ROW;
         }
@@ -176,8 +179,11 @@ fn render(a: &mut App) {
             let k = if pressed == Some(hit) { 0.97 } else { 1.0 };
             c.with_transform(k, b.cx(), b.cy(), 0.0, 0.0, |c| {
                 let on = hover == Some(hit);
-                let ground = if strong { if on { theme::accent().alpha(0.88) } else { theme::accent() } } else if on { theme::fill_hover().alpha(1.6) } else { theme::fill().alpha(1.4) };
-                c.rrect(b.x, b.y, b.w, b.h, 10.0, ground);
+                if strong {
+                    c.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::accent().alpha(if on { 0.88 } else { 1.0 }));
+                } else {
+                    c.card(b, round::ROW, on, 0.0);
+                }
                 c.text(label, b.x, b.y, b.w, b.h, &Text::new(12.5, if strong { theme::on_accent() } else { theme::text() }).w(500).center());
             });
             if key == Some(hit) {
@@ -185,10 +191,11 @@ fn render(a: &mut App) {
             }
         };
         if offer {
-            c.rect(x, y, r - x, 1.0, theme::border());
+            y += 6.0;
+            c.card(R::new(x, y, r - x, OFFER), round::CARD, false, 0.0);
             let what = if n == 1 { "The app pinned to Windows' taskbar".to_string() } else { format!("The {n} apps pinned to Windows' taskbar") };
-            c.text(&what, x, y + 10.0, r - x - 120.0, 34.0, &Text::new(13.0, theme::text_2()));
-            let b = R::new(r - 110.0, y + 10.0, 110.0, 34.0);
+            c.text(&what, x + 14.0, y + IN, r - x - 24.0 - IN - 110.0, 34.0, &Text::new(13.0, theme::text()));
+            let b = R::new(r - IN - 110.0, y + IN, 110.0, 34.0);
             if pinned {
                 c.icon(icon::CHECK, b.x + 22.0, b.cy(), 14.0, theme::accent(), 2.0);
                 c.text("On the dock", b.x + 34.0, b.y, b.w - 34.0, b.h, &Text::new(12.5, theme::muted()));
@@ -196,7 +203,7 @@ fn render(a: &mut App) {
                 button(c, b, "Add to dock", Hit::Pin, false);
                 hits.push((b, Hit::Pin));
             }
-            y += 52.0;
+            y += OFFER;
         }
         y += 16.0;
         let done = R::new(r - 90.0, y, 90.0, 34.0);

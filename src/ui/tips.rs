@@ -160,9 +160,10 @@ fn render(a: &mut App) {
     let wide = all.iter().enumerate().map(|(i, l)| if i == 0 { draw::measure(l, &name) + kw } else { draw::measure(l, &more) }).fold(0.0, f32::max);
     let (w, h) = ((wide.ceil() + 1.0).min(MOST_W) + 20.0, all.len() as f32 * LINE + 11.0);
     p.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
-        c.shadow(M, M, w, h, 9.0, 0.6);
-        c.ground(M, M, w, h, 9.0);
-        c.rim(M, M, w, h, 9.0);
+        const CORNER: f32 = draw::round::ROW;
+        c.shadow(M, M, w, h, CORNER, 0.6);
+        c.ground(M, M, w, h, CORNER);
+        c.rim(M, M, w, h, CORNER);
         for (i, l) in all.iter().enumerate() {
             let y = M + 5.5 + i as f32 * LINE;
             c.text(l, M + 10.0, y, w - 20.0 - if i == 0 { kw } else { 0.0 }, LINE, if i == 0 { &name } else { &more });

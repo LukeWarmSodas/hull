@@ -104,7 +104,7 @@ pub fn clock() -> (String, String) {
 }
 
 pub fn date_t() -> Text {
-    Text::new(12.5, theme::text_2()).w(500).num()
+    Text::new(12.5, theme::muted()).num()
 }
 pub fn time_t() -> Text {
     Text::new(12.5, theme::text()).w(600).num()
@@ -178,7 +178,7 @@ fn part_t(p: &Part) -> Text {
 
 fn tone(t: Tone) -> draw::Color {
     match t {
-        Tone::Plain => theme::text_2(),
+        Tone::Plain => theme::text(),
         Tone::Accent => theme::accent(),
         Tone::Warn => theme::low(),
         Tone::Good => theme::good(),
@@ -392,13 +392,17 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                     Level::Volume => speaker(c, ix, cy, 16.0, *value, theme::text()),
                     Level::Brightness => c.icon(icon::SUN, ix, cy, 16.0, theme::text(), 1.8),
                 }
-                let (tx, tw) = (pill.x + 42.0, pill.w - 42.0 - 52.0);
-                c.rrect(tx, cy - 2.5, tw, 5.0, 2.5, theme::fill_sel().alpha(1.6));
+                // Every number has the same room, so the line keeps its length while it fills.
+                let t = Text::new(12.5, if value.is_some() { theme::text() } else { theme::muted() }).w(500).num().right();
+                let nw = draw::measure(if value.is_some() { "100" } else { "Muted" }, &t).ceil() + 1.0;
+                let (tx, nx) = (pill.x + 42.0, pill.right() - 16.0 - nw);
+                let tw = nx - 12.0 - tx;
+                c.rrect(tx, cy - 3.0, tw, 6.0, 3.0, theme::fill_sel().alpha(1.4));
                 if value.is_some() {
-                    c.rrect(tx, cy - 2.5, (tw * lv).max(5.0), 5.0, 2.5, theme::accent());
+                    c.rrect(tx, cy - 3.0, (tw * lv).max(6.0), 6.0, 3.0, theme::accent());
                 }
                 let label = value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_else(|| "Muted".into());
-                c.text(&label, pill.right() - 50.0, pill.y, 36.0, pill.h, &Text::new(12.0, theme::text_2()).mono().num().right());
+                c.text(&label, nx, pill.y, nw, pill.h, &t);
             }
             Show::Note(it) => {
                 // In the middle of the pill's full height (it grows from the top).
@@ -410,7 +414,7 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                 let head = if it.title.is_empty() { it.app.as_str() } else { it.title.as_str() };
                 c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::new(13.0, theme::text()).w(600));
                 let body = if it.body.is_empty() { it.app.as_str() } else { it.body.as_str() };
-                c.text(body, tx, pill.y + 32.0, tw, 18.0, &Text::new(12.0, theme::text_2()));
+                c.text(body, tx, pill.y + 30.0, tw, 22.0, &Text::new(12.0, theme::muted()));
             }
             Show::Hint(ic, text) => {
                 let t = Text::new(12.5, theme::text()).w(500);

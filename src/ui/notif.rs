@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Presence};
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
 use crate::sys::tray::Balloon;
@@ -22,10 +22,12 @@ pub static LAST_BANNER: std::sync::Mutex<String> = std::sync::Mutex::new(String:
 
 const W: f32 = 380.0;
 const M: f32 = 28.0;
-const PAD: f32 = 12.0;
-const HEAD: f32 = 44.0;
+const PAD: f32 = 14.0;
+const HEAD: f32 = 52.0;
 const CARD: f32 = 52.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 8.0;
+/// The buttons in the head.
+const BUTTON: f32 = 28.0;
 /// The picture on a card here.
 const PIC: f32 = 32.0;
 /// An app's icon on a notification, here and on the pop-up (DIPs).
@@ -361,23 +363,27 @@ fn render(a: &mut App) {
             c.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
             let inner = W - PAD * 2.0;
-            c.text("Notifications", x0 + 2.0, M, 200.0, HEAD, &Text::new(13.5, theme::text()).w(600));
+            let by = M + (HEAD - BUTTON) / 2.0;
+            c.text("Notifications", x0 + 4.0, M, 200.0, HEAD, &Text::new(13.5, theme::text()).w(600));
             if !items.is_empty() {
                 let t = Text::new(12.0, if hover { theme::text() } else { theme::muted() }).w(500).center();
                 let cw = draw::measure("Clear all", &t) + 20.0;
-                clear = R::new(M + W - PAD - cw, M + 10.0, cw, 24.0);
-                c.rrect(clear.x, clear.y, clear.w, clear.h, 12.0, if hover { theme::fill_hover() } else { theme::fill() });
+                clear = R::new(M + W - PAD - cw, by, cw, BUTTON);
+                c.card(clear, round::ROW, hover, 0.0);
                 c.text("Clear all", clear.x, clear.y, clear.w, clear.h, &t);
             }
             // Do not disturb, beside it: nothing pops up while it is on, and everything still lands here.
             {
-                let col = if quiet { theme::accent() } else if dnd_hover { theme::text() } else { theme::muted() };
+                let col = if quiet { theme::on_accent() } else if dnd_hover { theme::text() } else { theme::muted() };
                 let t = Text::new(12.0, col).w(500);
                 let tw = draw::measure("Do not disturb", &t);
                 let right = if items.is_empty() { M + W - PAD } else { clear.x - 6.0 };
-                dnd = R::new(right - tw - 36.0, M + 10.0, tw + 36.0, 24.0);
-                let fill = if quiet { theme::accent().alpha(if dnd_hover { 0.24 } else { 0.16 }) } else if dnd_hover { theme::fill_hover() } else { theme::fill() };
-                c.rrect(dnd.x, dnd.y, dnd.w, dnd.h, 12.0, fill);
+                dnd = R::new(right - tw - 36.0, by, tw + 36.0, BUTTON);
+                if quiet {
+                    c.rrect(dnd.x, dnd.y, dnd.w, dnd.h, round::ROW, theme::accent().alpha(if dnd_hover { 0.88 } else { 1.0 }));
+                } else {
+                    c.card(dnd, round::ROW, dnd_hover, 0.0);
+                }
                 c.icon(if quiet { icon::DND_F } else { icon::DND }, dnd.x + 15.0, dnd.cy(), 13.0, col, 1.8);
                 c.text("Do not disturb", dnd.x + 26.0, dnd.y, tw + 4.0, dnd.h, &t);
             }
@@ -385,13 +391,13 @@ fn render(a: &mut App) {
             if items.is_empty() {
                 let cy = top + 30.0;
                 c.knob(M + W / 2.0, cy, 22.0, theme::fill(), None);
-                c.icon(icon::BELL, M + W / 2.0, cy, 20.0, theme::faint(), 1.7);
-                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::new(13.0, theme::muted()).w(500).center());
+                c.icon(icon::BELL, M + W / 2.0, cy, 20.0, theme::muted(), 1.7);
+                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::new(13.0, theme::text()).w(500).center());
                 let sub = match access {
                     Some(Access::Allowed) | None => "You're all caught up.",
                     _ => "Hull can't read notifications: allow it under Settings › Privacy › Notifications.",
                 };
-                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::new(11.5, theme::faint()).center().wrap());
+                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::new(11.5, theme::muted()).center().wrap());
                 return;
             }
             c.scrolled(R::new(M, top, W, view), scroll, list_h - view - scroll, |c| {
@@ -399,13 +405,12 @@ fn render(a: &mut App) {
                 for it in &items {
                     if y + CARD >= top && y <= top + view {
                         let r = R::new(x0, y, inner, CARD);
-                        c.rrect(r.x, r.y, r.w, r.h, 12.0, theme::fill());
-                        c.rrect_line(r.x, r.y, r.w, r.h, 12.0, theme::border(), 1.0);
+                        let over = hover_card == Some(it.id);
+                        c.card(r, round::CARD, over, 0.0);
                         let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
                         tile(c, it, pic);
                         // Dismiss (on hover).
                         let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
-                        let over = hover_card == Some(it.id);
                         if over {
                             c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
                             c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
@@ -416,14 +421,14 @@ fn render(a: &mut App) {
                         // Its title with the app's name at the end of that line, and under them one line of the rest.
                         let tx = pic.right() + 11.0;
                         let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
-                        let at = Text::new(11.0, theme::faint()).w(500);
+                        let at = Text::new(11.0, theme::muted());
                         let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
-                        let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 8.0, 18.0) };
+                        let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
                         c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
                         if aw > 0.0 {
                             c.text(&it.app, end - aw, ty, aw, tall, &at.right());
                         }
-                        c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 27.0, end - tx, 17.0, &Text::new(11.5, theme::muted()));
+                        c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
                     }
                     y += CARD + GAP;
                 }

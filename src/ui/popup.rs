@@ -228,7 +228,7 @@ fn render(a: &mut App, kind: Kind) {
             return;
         }
         c.with_transform(1.0, 0.0, 0.0, 0.0, slide, |c| {
-            let r = if matches!(show, Show::Note(_)) { 18.0 } else { h / 2.0 };
+            let r = if matches!(show, Show::Note(_)) { draw::round::SMALL } else { h / 2.0 };
             c.shadow(pill.x, pill.y, pill.w, pill.h, r, 0.8);
             c.ground(pill.x, pill.y, pill.w, pill.h, r);
             c.rim(pill.x, pill.y, pill.w, pill.h, r);

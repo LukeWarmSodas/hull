@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
 use super::config::{self, Config};
-use super::draw::{self, Canvas, R, Surface, Text, icon, theme};
+use super::draw::{self, Canvas, R, Surface, Text, icon, round, theme};
 use super::menu::{self, Entry, Mark};
 use super::{App, gdi, with_app};
 use crate::sys::files::{self, Ended, Taken};
@@ -26,10 +26,12 @@ use crate::util;
 const COLS: usize = 4;
 const CELL: (f32, f32) = (92.0, 104.0);
 const THUMB: f32 = 60.0;
-const PAD: f32 = 12.0;
-const W: f32 = CELL.0 * COLS as f32 + PAD * 2.0;
-const HEAD: f32 = 52.0;
-const FOOT: f32 = 54.0;
+const PAD: f32 = 14.0;
+/// Half the space between two files.
+const BETWEEN: f32 = 2.0;
+const W: f32 = CELL.0 * COLS as f32 + (PAD - BETWEEN) * 2.0;
+const HEAD: f32 = 56.0;
+const FOOT: f32 = 8.0 + 34.0 + PAD;
 const EMPTY: f32 = 112.0;
 /// Rows that show before the panel scrolls (half of one more, to say so).
 const ROWS: f32 = 3.5;
@@ -346,7 +348,7 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
     }
     c.with_transform(grown, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if t.open || (hover && !t.offered) {
-            c.rrect(r.x, r.y, r.w, r.h, 10.0, if t.open { theme::fill_sel() } else { theme::fill_hover() });
+            c.rrect(r.x, r.y, r.w, r.h, round::ROW, if t.open { theme::fill_sel() } else { theme::fill_hover() });
         }
         if t.count == 0 {
             c.icon(icon::SHELF, r.cx(), r.cy(), r.w * 0.5, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);
@@ -357,11 +359,10 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
         if t.count > 1 {
             // One more behind it.
             c.with_rotation(9.0, b.cx(), b.cy(), |c| {
-                c.rrect(b.x, b.y, b.w, b.h, 6.0, theme::solid_sel());
-                c.rrect_line(b.x, b.y, b.w, b.h, 6.0, theme::border(), 1.0);
+                c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::solid_sel());
             });
         }
-        picture(c, b, t.pic.as_ref(), 6.0);
+        picture(c, b, t.pic.as_ref(), round::CHIP);
         // How many.
         let n = if t.count > 99 { "99+".to_string() } else { t.count.to_string() };
         let nt = Text::new(10.0, theme::on_accent()).w(700).num().center();
@@ -379,7 +380,6 @@ fn picture(c: &mut Canvas, b: R, pic: Option<&(Arc<Image>, bool)>, radius: f32) 
         Some((img, true)) => {
             c.rrect(b.x, b.y, b.w, b.h, radius, theme::solid());
             c.image(img, b, radius, 1.0);
-            c.rrect_line(b.x, b.y, b.w, b.h, radius, theme::border(), 1.0);
         }
         Some((img, false)) => c.image(img, b, 0.0, 1.0),
         None => {
@@ -681,20 +681,20 @@ fn render(a: &mut App) {
         let k = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
             c.panel(M, M, W, h, draw::round::PANEL);
-            c.text("Shelf", M + 18.0, M + 8.0, 160.0, 20.0, &Text::new(14.0, theme::text()).w(600));
+            c.text("Shelf", M + 18.0, M + 11.0, 160.0, 20.0, &Text::new(13.5, theme::text()).w(600));
             let line = if selected.is_empty() { holds(n) } else { format!("{} of {n} selected", selected.len()) };
-            c.text(&line, M + 18.0, M + 27.0, 200.0, 16.0, &Text::new(11.5, theme::muted()).num());
+            c.text(&line, M + 18.0, M + 27.0, 200.0, 22.0, &Text::new(11.5, theme::muted()).num());
             if n == 0 {
                 let y = M + HEAD;
-                c.icon(icon::SHELF, M + W / 2.0, y + 22.0, 26.0, theme::faint(), 1.6);
+                c.icon(icon::SHELF, M + W / 2.0, y + 22.0, 26.0, theme::muted(), 1.6);
                 for (i, l) in ["Drag files or pictures onto the dock and let go here.", "Later, drag them out again wherever you need them."].iter().enumerate() {
-                    let col = if i == 0 { theme::text_2() } else { theme::muted() };
-                    c.text(l, M + 12.0, y + 54.0 + i as f32 * 20.0, W - 24.0, 20.0, &Text::new(12.5, col).center());
+                    let col = if i == 0 { theme::text() } else { theme::muted() };
+                    c.text(l, M + 4.0, y + 53.0 + i as f32 * 20.0, W - 8.0, 22.0, &Text::new(12.5, col).center());
                 }
                 return;
             }
             for (i, (hit, ic)) in [(Hit::Copy, icon::CLIPBOARD), (Hit::Clear, icon::TRASH)].into_iter().enumerate() {
-                let r = R::new(M + W - PAD - 64.0 + i as f32 * 34.0, M + 11.0, 30.0, 30.0);
+                let r = R::new(M + W - PAD - 62.0 + i as f32 * 32.0, M + 14.0, 30.0, 28.0);
                 small_button(c, r, ic, hover == Some(hit), pressed == Some(hit));
                 hits.push((r, hit));
             }
@@ -703,7 +703,7 @@ fn render(a: &mut App) {
             let all = rows as f32 * CELL.1;
             c.scrolled(list, sc, all - room - sc, |c| {
                 for (i, it) in items.iter().enumerate() {
-                    let r = R::new(M + PAD + (i % COLS) as f32 * CELL.0, list.y + (i / COLS) as f32 * CELL.1 - sc, CELL.0, CELL.1);
+                    let r = R::new(M + PAD - BETWEEN + (i % COLS) as f32 * CELL.0, list.y + (i / COLS) as f32 * CELL.1 - sc, CELL.0, CELL.1);
                     if r.bottom() > list.y && r.y < list.bottom() {
                         let look = Look { selected: selected.contains(&it.id), hover, down: pressed == Some(Hit::Item(it.id)) };
                         cell(c, r, list, it, look, &mut hits);
@@ -717,13 +717,13 @@ fn render(a: &mut App) {
             // Everything in one go.
             let r = R::new(M + PAD, list.bottom() + 8.0, W - PAD * 2.0, 34.0);
             let hot = hover == Some(Hit::All);
-            c.rrect(r.x, r.y, r.w, r.h, 10.0, if hot { theme::fill_hover().alpha(1.6) } else { theme::fill().alpha(1.4) });
+            c.card(r, round::ROW, hot, 0.0);
             let label = match (selected.len(), n) {
                 (0, 1) => "Drag it out from here".to_string(),
                 (0, n) => format!("Drag all {n} out from here"),
                 (k, _) => format!("Drag the {k} selected out from here"),
             };
-            c.text(&label, r.x, r.y, r.w, r.h, &Text::new(12.5, if hot { theme::text() } else { theme::text_2() }).w(500).center());
+            c.text(&label, r.x, r.y, r.w, r.h, &Text::new(12.5, theme::text()).w(500).center());
             hits.push((r, Hit::All));
         });
     });
@@ -738,7 +738,7 @@ fn render(a: &mut App) {
 fn small_button(c: &mut Canvas, r: R, ic: &'static str, hot: bool, down: bool) {
     c.with_transform(if down { 0.92 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if hot {
-            c.rrect(r.x, r.y, r.w, r.h, 9.0, theme::fill_hover().alpha(1.4));
+            c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
         }
         c.icon(ic, r.cx(), r.cy(), 15.0, if hot { theme::text() } else { theme::muted() }, 1.7);
     });
@@ -753,20 +753,19 @@ struct Look {
 /// One file: its picture, its name, and a cross while the pointer is on it. `list` is what shows of the list.
 fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R, Hit)>) {
     let on = matches!(look.hover, Some(Hit::Item(i) | Hit::Remove(i)) if i == it.id);
-    let b = r.inset(2.0);
+    let b = r.inset(BETWEEN);
     if look.selected {
-        c.rrect(b.x, b.y, b.w, b.h, 12.0, theme::accent().alpha(0.16));
-        c.rrect_line(b.x + 0.5, b.y + 0.5, b.w - 1.0, b.h - 1.0, 12.0, theme::accent().alpha(0.8), 1.2);
+        // Picked to go along: that is switched on, not only pointed at.
+        c.card(b, round::CARD, on, 1.0);
     } else if on {
-        c.rrect(b.x, b.y, b.w, b.h, 12.0, theme::fill_hover());
+        c.rrect(b.x, b.y, b.w, b.h, round::CARD, theme::fill_hover());
     }
     let p = R::new(r.cx() - THUMB / 2.0, r.y + 10.0, THUMB, THUMB);
     c.with_transform(if look.down { 0.96 } else { 1.0 }, p.cx(), p.cy(), 0.0, 0.0, |c| {
         let whole = it.pic.as_ref().is_some_and(|p| p.1);
-        picture(c, if whole { p } else { p.inset(6.0) }, it.pic.as_ref(), 9.0);
+        picture(c, if whole { p } else { p.inset(6.0) }, it.pic.as_ref(), round::ROW);
     });
-    let col = if on || look.selected { theme::text() } else { theme::text_2() };
-    c.text(util::file_name(&it.path), r.x + 7.0, p.bottom() + 6.0, r.w - 14.0, 18.0, &Text::new(11.0, col).center());
+    c.text(util::file_name(&it.path), r.x + 7.0, p.bottom() + 4.0, r.w - 14.0, 22.0, &Text::new(11.0, theme::text()).center());
     let shown = |r: R| {
         let y = r.y.max(list.y);
         R::new(r.x, y, r.w, (r.bottom().min(list.bottom()) - y).max(0.0))
@@ -775,8 +774,7 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
     if on {
         let x = R::new(b.right() - 22.0, b.y + 3.0, 19.0, 19.0);
         let hot = look.hover == Some(Hit::Remove(it.id));
-        c.knob(x.cx(), x.cy(), 9.5, theme::solid(), None);
-        c.knob(x.cx(), x.cy(), 9.5, theme::border(), Some(1.0));
+        c.knob(x.cx(), x.cy(), 9.5, theme::solid_sel(), None);
         c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 2.2);
         hits.push((shown(x), Hit::Remove(it.id)));
     }

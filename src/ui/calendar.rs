@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::when;
 use crate::util;
@@ -18,8 +18,10 @@ const CELL: f32 = 38.0;
 /// How high a week is.
 const WEEK: f32 = 31.0;
 const PAD: f32 = 14.0;
+/// Text stands in this much from the padding, in line with the days' circles.
+const IN: f32 = 4.0;
 const W: f32 = CELL * 7.0 + PAD * 2.0;
-const HEAD: f32 = 42.0;
+const HEAD: f32 = 44.0;
 const NAV: f32 = 34.0;
 const DOW: f32 = 22.0;
 const M: f32 = 26.0;
@@ -133,9 +135,11 @@ fn first_day() -> u32 {
 /// Under the month: a line for the day, its appointments (this many at most), and what went wrong.
 const LINE: f32 = 26.0;
 const MOST: usize = 5;
+/// The space that parts them from the month.
+const APART: f32 = 8.0;
 
 fn height(events: usize, trouble: bool) -> f32 {
-    HEAD + NAV + DOW + WEEK * 6.0 + 6.0 + 32.0 + LINE * events.clamp(1, MOST) as f32 + if trouble { 34.0 } else { 0.0 } + 10.0
+    HEAD + NAV + DOW + WEEK * 6.0 + APART + 30.0 + LINE * events.clamp(1, MOST) as f32 + if trouble { 34.0 } else { 0.0 } + 10.0
 }
 
 /// The day since 1970 of a day of the grid, and back to what the grid knows. Pure.
@@ -286,25 +290,31 @@ fn render(a: &mut App) {
             cv.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
             // Today.
-            cv.text(&format!("{} {} {}", td, MONTHS[(tm - 1) as usize], ty), x0, M + 10.0, W - PAD * 2.0, 28.0, &Text::new(16.0, theme::text()).w(600));
-            cv.text(DAYS[weekday(ty, tm, td) as usize], x0, M + 11.0, W - PAD * 2.0, 28.0, &Text::new(12.5, theme::accent()).w(600).right());
-            // The month shown, and the arrows.
+            let (tx, tr) = (x0 + IN, M + W - PAD - IN);
+            let (date, date_t) = (format!("{} {} {}", td, MONTHS[(tm - 1) as usize], ty), Text::new(16.0, theme::text()).w(600));
+            let (name, name_t) = (DAYS[weekday(ty, tm, td) as usize], Text::new(12.5, theme::muted()));
+            // With large text there is not always room for the whole name.
+            let room = draw::measure(&date, &date_t) + draw::measure(name, &name_t) + 8.0 <= tr - tx;
+            cv.text(&date, tx, M + 12.0, tr - tx, 28.0, &date_t);
+            cv.text(if room { name } else { &name[..3] }, tx, M + 13.0, tr - tx, 28.0, &name_t.right());
+            // The month shown, and the arrows, over the last two columns. The other small buttons keep to the last one too.
+            let last = x0 + CELL * 6.5;
             let ny = M + HEAD;
             let title = format!("{} {}", MONTHS[(sm - 1) as usize], sy);
-            let tt = Text::new(13.5, if hover == Some(Hit::Today) { theme::text() } else { theme::text_2() }).w(600);
+            let tt = Text::new(13.0, theme::text()).w(600);
             let tw = draw::measure(&title, &tt) + 16.0;
-            let title_r = R::new(x0 - 8.0, ny + 3.0, tw, 28.0);
+            let title_r = R::new(tx - 8.0, ny + 3.0, tw, 28.0);
             if hover == Some(Hit::Today) && (sy, sm) != (ty, tm) {
-                cv.rrect(title_r.x, title_r.y, title_r.w, title_r.h, 14.0, theme::fill_hover().alpha(1.4));
+                cv.rrect(title_r.x, title_r.y, title_r.w, title_r.h, round::ROW, theme::fill_hover());
             }
             cv.text(&title, title_r.x + 8.0, title_r.y, tw, title_r.h, &tt);
             hits.push((title_r, Hit::Today));
             for (k, (hit, ic)) in [(Hit::Prev, icon::CHEVRON_LEFT), (Hit::Next, icon::CHEVRON_RIGHT)].into_iter().enumerate() {
-                let r = R::new(M + W - PAD - 58.0 + k as f32 * 32.0, ny + 3.0, 30.0, 28.0);
+                let r = R::new(last - 15.0 - (1 - k) as f32 * CELL, ny + 3.0, 30.0, 28.0);
                 let ps = if pressed == Some(hit) { 0.92 } else { 1.0 };
                 cv.with_transform(ps, r.cx(), r.cy(), 0.0, 0.0, |cv| {
                     if hover == Some(hit) {
-                        cv.rrect(r.x, r.y, r.w, r.h, 14.0, theme::fill_hover().alpha(1.4));
+                        cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
                     }
                     cv.icon(ic, r.cx(), r.cy(), 13.0, if hover == Some(hit) { theme::text() } else { theme::muted() }, 1.9);
                 });
@@ -314,7 +324,7 @@ fn render(a: &mut App) {
             let gy = ny + NAV;
             for i in 0..7u32 {
                 let name = &DAYS[((first + i) % 7) as usize][..2];
-                cv.text(name, x0 + i as f32 * CELL, gy, CELL, DOW, &Text::new(11.0, theme::faint()).w(600).center());
+                cv.text(name, x0 + i as f32 * CELL, gy, CELL, DOW, &Text::new(11.0, theme::muted()).center());
             }
             // The grid, sliding in from the side it came from.
             let dy0 = gy + DOW;
@@ -326,22 +336,22 @@ fn render(a: &mut App) {
                     let weekend = ((first + (i % 7) as u32) % 7) >= 5;
                     let key = Hit::Day(*off * 100 + *d as i32);
                     let (cx, cy) = (r.cx(), r.cy());
+                    let n = day_number((sy, sm), *d, *off);
                     if is_today {
                         cv.knob(cx, cy, 15.0, theme::accent(), None);
+                    } else if n == day {
+                        // The chosen one: clearly more than one the pointer is only passing over.
+                        cv.knob(cx, cy, 15.0, theme::fill_sel().alpha(1.6), None);
                     } else if hover == Some(key) {
-                        cv.knob(cx, cy, 15.0, theme::fill_hover().alpha(1.5), None);
-                    }
-                    let n = day_number((sy, sm), *d, *off);
-                    if n == day && !is_today {
-                        cv.knob(cx, cy, 14.7, theme::accent().alpha(0.8), Some(1.4));
+                        cv.knob(cx, cy, 15.0, theme::fill_hover(), None);
                     }
                     if on(n).next().is_some() {
-                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::accent() } else { theme::dim() });
+                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::muted() } else { theme::dim() });
                     }
                     let col = if is_today {
                         theme::on_accent()
                     } else if *off != 0 {
-                        theme::faint().alpha(0.7)
+                        theme::dim()
                     } else if weekend {
                         theme::muted()
                     } else {
@@ -352,46 +362,45 @@ fn render(a: &mut App) {
                 }
             });
             // The day that is chosen, and what is on.
-            let ay = dy0 + WEEK * 6.0 + 6.0;
-            cv.rect(x0, ay, W - PAD * 2.0, 1.0, theme::border());
-            cv.text(&day_title(day, today_n), x0, ay + 3.0, W - PAD * 2.0 - 34.0, 28.0, &Text::new(12.5, theme::text_2()).w(600));
-            let b = R::new(M + W - PAD - 26.0, ay + 4.0, 26.0, 26.0);
+            let ay = dy0 + WEEK * 6.0 + APART;
+            cv.text(&day_title(day, today_n), tx, ay, W - PAD * 2.0 - 34.0, 28.0, &Text::new(13.0, theme::text()).w(600));
+            let b = R::new(last - 15.0, ay, 30.0, 28.0);
             if hover == Some(Hit::Add) {
-                cv.rrect(b.x, b.y, b.w, b.h, 13.0, theme::fill_hover().alpha(1.4));
+                cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());
             }
             cv.icon(icon::PLUS, b.cx(), b.cy(), 13.0, if hover == Some(Hit::Add) { theme::text() } else { theme::muted() }, 1.9);
             hits.push((b, Hit::Add));
-            let mut y = ay + 32.0;
+            let mut y = ay + 30.0;
             if listed.is_empty() {
-                cv.text("Nothing on", x0, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::faint()));
+                cv.text("Nothing on", tx, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::muted()));
                 y += LINE;
             }
             let more = listed.len().saturating_sub(MOST);
             for (i, e) in listed.iter().take(if more > 0 { MOST - 1 } else { MOST }).enumerate() {
-                let r = R::new(x0, y, W - PAD * 2.0, LINE);
-                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::accent() } else { theme::faint() });
+                let r = R::new(tx, y, W - PAD * 2.0 - IN, LINE);
+                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::dim() });
                 let time = if e.all_day { "All day".to_string() } else { crate::sys::ics::time_said(e.start, h24) };
                 let wt = if h24 { 48.0 } else { 62.0 };
                 cv.text(&time, r.x + 12.0, y, wt, LINE, &Text::new(11.5, theme::muted()).num());
-                cv.text(&e.title, r.x + 12.0 + wt, y, r.w - wt - 12.0 - 28.0, LINE, &Text::new(12.5, theme::text()));
+                cv.text(&e.title, r.x + 12.0 + wt, y, last - 16.0 - r.x - wt - 12.0, LINE, &Text::new(12.5, theme::text()));
                 // Only Hull's own can be taken away here.
                 if e.from == 0 {
-                    let x = R::new(r.right() - 24.0, y + 1.0, 24.0, 24.0);
+                    let x = R::new(last - 12.0, y + 1.0, 24.0, 24.0);
                     let on = hover == Some(Hit::Drop(i));
                     if on {
-                        cv.rrect(x.x, x.y, x.w, x.h, 12.0, theme::fill_hover().alpha(1.4));
+                        cv.rrect(x.x, x.y, x.w, x.h, round::CHIP, theme::fill_hover());
                     }
-                    cv.icon(icon::CLOSE, x.cx(), x.cy(), 9.0, if on { theme::text() } else { theme::dim() }, 1.8);
+                    cv.icon(icon::CLOSE, x.cx(), x.cy(), 9.0, if on { theme::text() } else { theme::muted() }, 1.8);
                     hits.push((x, Hit::Drop(i)));
                 }
                 y += LINE;
             }
             if more > 0 {
-                cv.text(&format!("{} more", more + 1), x0 + 12.0, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::faint()));
+                cv.text(&format!("{} more", more + 1), tx + 12.0, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::muted()));
                 y += LINE;
             }
             if let Some(t) = &trouble {
-                cv.text(t, x0, y, W - PAD * 2.0, 32.0, &Text::new(11.0, theme::low()).wrap());
+                cv.text(t, tx, y, tr - tx, 32.0, &Text::new(11.0, theme::low()).wrap());
             }
         });
     });
