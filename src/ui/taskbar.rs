@@ -515,7 +515,7 @@ pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     with_app(|a| {
         let views = &a.taskbar.views;
         let v = views.iter().find(|v| same(&v.monitor, s)).or(views.first())?;
-        let r = if item == "start" || item == "shelf" {
+        let r = if item == "start" || item == "shelf" && cfg.zone_of("shelf").is_none() {
             let want = if item == "start" { Hit::Search } else { Hit::Shelf };
             v.hits.iter().find(|(_, h)| *h == want)?.0
         } else {
@@ -1457,7 +1457,7 @@ pub fn shot_drag_end() {
 
 /// What is at (`x`, `y`) in a dock's pixels that takes a drop: an app's tile (a window's or a pinned app's), or the shelf.
 pub fn drop_at(dock: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(dock, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_) | Hit::Shelf))
+    hit_at(dock, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_) | Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf)))
 }
 
 /// Files are being dragged over this tile of a dock (lit as if hovered), or off the tiles.
@@ -1930,6 +1930,15 @@ fn move_tile(h: Hit, before: Option<Hit>) {
     }
 }
 
+/// A tile that is dragged goes back to its place.
+pub fn drag_cancel() {
+    with_app(|a| {
+        for v in &mut a.taskbar.views {
+            (v.drag, v.pressed) = (None, None);
+        }
+    });
+}
+
 /// The pointer's place along the dock, in its pixels.
 fn along(x: i32, y: i32) -> i32 {
     if super::config::get().dock_edge.vertical() { y } else { x }
@@ -1968,7 +1977,8 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
                     };
                 }
             });
-            if hit == Some(Hit::Shelf) {
+            let shelf = matches!(hit, Some(Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf)));
+            if shelf {
                 super::shelf::press_tile();
             }
             // An item at the ends can be moved along the dock, to the bar, or away.
@@ -1976,7 +1986,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
                 Some(Hit::Item(h)) => Some(h),
                 _ => None,
             });
-            if let Some(Hit::Item(h)) = hit {
+            if let Some(Hit::Item(h)) = hit.filter(|_| !shelf) {
                 if let Some(name) = super::topbar::item_of(h) {
                     super::itemdrag::press(super::itemdrag::Source::Item(name.to_string()));
                 }
@@ -2009,6 +2019,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             .map(|(h, before)| move_tile(h, before))
             .is_some();
             if dropped {
+                super::ghost::unwatch();
                 return LRESULT(0);
             }
             // A left click counts where it started and ended on the same tile.
@@ -2049,6 +2060,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
         }
         WM_MOUSEMOVE => {
             let p = along(x, y);
+            let mut began = false;
             let redraw = with_app(|a| {
                 let Some(v) = a.taskbar.view(hwnd) else { return false };
                 let dx = v.surf.dip(p, 0).0;
@@ -2057,8 +2069,8 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
                     // Past a few pixels, a press on a tile becomes a drag.
                     if !d.3 && (p - d.1).abs() > v.surf.px(6.0) {
                         d.3 = true;
+                        began = true;
                         v.pressed = None;
-                        super::peek::close();
                     }
                     d.2 = dx;
                     redraw |= d.3;
@@ -2071,6 +2083,10 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
                 redraw
             })
             .unwrap_or(false);
+            if began {
+                super::peek::close();
+                super::ghost::watch();
+            }
             if redraw {
                 gdi::invalidate(hwnd);
                 // Told when the pointer leaves, even from the empty part of the dock.

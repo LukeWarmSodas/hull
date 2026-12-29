@@ -2,7 +2,8 @@
 //! come one by one from different places and leave together: the tile itself drags all of them out, its panel any of them.
 //!
 //! The tile is an island of its own, so it can come and go without moving the apps. It shows while something is dragged
-//! over the dock and while it holds anything; or always, or never, as the settings say (`[dock] shelf`).
+//! over the dock and while it holds anything; or always, or never, as the settings say (`[dock] shelf`). It can also be moved
+//! among the items of the bar or the dock's ends, as any of them (`Hit::Shelf` there): then it always shows.
 //!
 //! What waits here stays where it is on the disk; the shelf only remembers it. What has no place of its own (a picture out
 //! of a browser) is in Hull's folder (`sys::files`). The list is kept there too, for when Hull restarts.
@@ -250,6 +251,9 @@ fn remove(ids: &[u64]) {
             for v in &mut a.taskbar.views {
                 v.surf.forget_image(img);
             }
+            for v in &mut a.topbar.views {
+                v.surf.forget_image(img);
+            }
         }
         save(s);
     });
@@ -281,9 +285,19 @@ fn changed() {
     redraw();
 }
 
+/// Whichever has its tile is drawn again.
+fn redraw_tile(a: &App) {
+    gdi::invalidate(if on_bar() { a.topbar.hwnd } else { a.taskbar.hwnd });
+}
+
+/// Whether its tile is an item of the top bar.
+pub fn on_bar() -> bool {
+    config::get().zone_of("shelf").is_some_and(|z| z < 3)
+}
+
 fn redraw() {
     with_app(|a| {
-        gdi::invalidate(a.taskbar.hwnd);
+        redraw_tile(a);
         if a.shelf.open {
             gdi::invalidate(a.shelf.hwnd);
         }
@@ -297,7 +311,7 @@ fn all() -> Vec<u64> {
 // -------------------------------------------------------------------------------------------------- its tile on the dock
 
 fn is_off(c: &Config) -> bool {
-    c.dock_shelf == "off"
+    c.dock_shelf == "off" && c.zone_of("shelf").is_none()
 }
 
 /// Whether dropped files can wait here.
@@ -305,10 +319,10 @@ pub fn on() -> bool {
     !is_off(&config::get())
 }
 
-/// Whether it keeps the dock from being empty: it holds something, or is always there.
+/// Whether it keeps the dock from being empty: it holds something, or is always there. (As an item it counts as one.)
 pub fn stays(a: &App) -> bool {
     let c = config::get();
-    !is_off(&c) && (c.dock_shelf == "always" || !a.shelf.items.is_empty())
+    !is_off(&c) && c.zone_of("shelf").is_none() && (c.dock_shelf == "always" || !a.shelf.items.is_empty())
 }
 
 /// What the dock needs to draw the tile.
@@ -321,9 +335,48 @@ pub struct Tile {
     t: f32,
 }
 
-/// The tile, while it shows.
+/// The tile as an item of the bar or the dock.
+pub fn item(a: &App) -> Tile {
+    let s = &a.shelf;
+    Tile { pic: s.items.last().and_then(|i| i.pic.clone()), count: s.items.len(), offered: s.offered, open: s.open, t: 1.0 }
+}
+
+impl Tile {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+/// Draws that in `slot`, over the ground an item has; `round`: how round that is.
+pub fn draw_item(c: &mut Canvas, slot: R, t: &Tile, round_: f32, hover: bool) {
+    if t.offered {
+        // Here, let go.
+        c.rrect(slot.x, slot.y, slot.w, slot.h, round_, theme::accent().alpha(if hover { 0.32 } else { 0.16 }));
+    }
+    let side = slot.w.min(slot.h);
+    if t.count == 0 {
+        return c.icon(icon::SHELF, slot.cx(), slot.cy(), 16.0, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);
+    }
+    let s = (side * 0.62).round();
+    let b = R::new(slot.cx() - s / 2.0, slot.cy() - s / 2.0, s, s);
+    if t.count > 1 {
+        c.with_rotation(9.0, b.cx(), b.cy(), |c| c.rrect(b.x, b.y, b.w, b.h, 4.0, theme::solid_sel()));
+    }
+    picture(c, b, t.pic.as_ref(), 4.0);
+    if t.count > 1 {
+        let n = if t.count > 99 { "99+".to_string() } else { t.count.to_string() };
+        let nt = Text::new(8.5, theme::on_accent()).w(700).num().center();
+        let w = (draw::measure(&n, &nt) + 5.0).max(11.0);
+        let q = R::new(b.right() - w * 0.6, b.bottom() - 7.0, w, 11.0);
+        c.rrect(q.x - 1.0, q.y - 1.0, q.w + 2.0, q.h + 2.0, 6.5, theme::solid());
+        c.rrect(q.x, q.y, q.w, q.h, 5.5, theme::accent());
+        c.text(&n, q.x - 2.0, q.y, q.w + 4.0, q.h, &nt);
+    }
+}
+
+/// The tile beside the dock's apps, while it shows there.
 pub fn tile(a: &mut App) -> Option<Tile> {
-    let show = stays(a) || on() && (a.shelf.offered || a.shelf.open);
+    let show = stays(a) || on() && config::get().zone_of("shelf").is_none() && (a.shelf.offered || a.shelf.open);
     let s = &mut a.shelf;
     if !show {
         s.tile.set(0.0);
@@ -405,7 +458,7 @@ pub fn offer() {
     AWAY.with(|n| n.set(0));
     with_app(|a| {
         if !std::mem::replace(&mut a.shelf.offered, true) {
-            gdi::invalidate(a.taskbar.hwnd);
+            redraw_tile(a);
         }
         unsafe {
             let _ = SetTimer(Some(a.shelf.hwnd), TIMER_OFFER, 100, None);
@@ -419,7 +472,7 @@ pub fn offer_ends() {
             let _ = KillTimer(Some(a.shelf.hwnd), TIMER_OFFER);
         }
         if std::mem::replace(&mut a.shelf.offered, false) {
-            gdi::invalidate(a.taskbar.hwnd);
+            redraw_tile(a);
         }
     });
 }
@@ -430,7 +483,7 @@ fn offer_tick() {
     let pt = cursor();
     let near = with_app(|a| {
         let m = a.shelf.surf.px(24.0);
-        a.taskbar.views.iter().any(|v| super::topbar::over(&v.rest, pt, m))
+        a.taskbar.views.iter().any(|v| super::topbar::over(&v.rest, pt, m)) || on_bar() && a.topbar.views.iter().any(|v| super::topbar::over(&v.rest, pt, m))
     })
     .unwrap_or(true);
     let away = if near { 0 } else { AWAY.with(|n| n.get()) + 1 };
@@ -455,9 +508,13 @@ pub fn dragging_out() -> bool {
     OUT.with(|o| o.get())
 }
 
-/// A press on the dock's tile: moved, it takes everything along.
+/// A press on its tile: moved, it takes everything along. An empty one is moved itself.
 pub fn press_tile() {
-    press(all());
+    let all = all();
+    if all.is_empty() {
+        super::itemdrag::press(super::itemdrag::Source::Item("shelf".into()));
+    }
+    press(all);
 }
 
 fn press(ids: Vec<u64>) {
@@ -528,7 +585,7 @@ fn open_file(id: u64) {
     super::opening::uri(p);
 }
 
-/// A right click on the dock's tile.
+/// A right click on its tile.
 pub fn tile_menu(at: super::screens::Anchor) {
     let n = all().len();
     let mut e = vec![Entry::item(1, icon::SHELF, "Open")];
@@ -537,8 +594,21 @@ pub fn tile_menu(at: super::screens::Anchor) {
         e.push(Entry::item(3, icon::TRASH, "Empty the shelf"));
     }
     e.push(Entry::Sep);
+    // With files on it a drag takes them out, so it is moved from here.
+    let zone = config::get().zone_of("shelf");
+    let on_bar = zone.is_some_and(|z| z < 3);
+    e.push(Entry::item(5, if on_bar { icon::DOCK } else { icon::BAR }, if on_bar { "Move to the dock" } else { "Move to the top bar" }));
+    if zone.is_some() {
+        e.push(Entry::item(6, icon::GRID, "Put beside the apps"));
+        e.push(Entry::item(7, icon::PENCIL, "Arrange items"));
+    }
     e.push(Entry::item(4, icon::SLIDERS, "Hull settings"));
-    let pick = |id| match id {
+    let pick = move |id| match id {
+        5 | 6 => {
+            config::update(|c| c.set_zone("shelf", (id == 5).then(|| super::item_menu::across(zone))));
+            super::apply_layout_change();
+        }
+        7 => super::settings::open_item("shelf"),
         1 => open(),
         2 => copy(&all()),
         3 => remove(&all()),
@@ -604,7 +674,10 @@ pub fn open() {
     let Some(hwnd) = with_app(|a| a.shelf.hwnd) else { return };
     super::close_popups_except(hwnd);
     // Its tile is there before the panel looks for it.
-    with_app(|a| a.shelf.open = true);
+    with_app(|a| {
+        a.shelf.open = true;
+        redraw_tile(a);
+    });
     super::taskbar::draw_now();
     let at = super::screens::panel_anchor(&["shelf"]);
     look();
@@ -644,7 +717,7 @@ pub fn close() {
         s.open = false;
         s.t.to(0.0, 110, Curve::Out);
         gdi::invalidate(s.hwnd);
-        gdi::invalidate(a.taskbar.hwnd);
+        redraw_tile(a);
     });
 }
 

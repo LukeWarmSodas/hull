@@ -59,7 +59,7 @@ pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
     ("This PC", &["cpu", "memory", "network", "disk", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
-    ("Parts of Hull", &["search", "status", "bell", "tray", "desktops", "app", "island"]),
+    ("Parts of Hull", &["search", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];
 
 /// A page by its id, or by the one it had.
@@ -602,8 +602,13 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     v.push(toggle("dock_previews", "Window previews", "Rest on an app's tile to see its window live beside the dock. Drag one to move its window, to another screen too.", "hover thumbnail peek"));
     v.push(toggle("dock_preview_minimized", "Preview minimized windows", "Minimized windows show their last picture too, in the dock's previews and in Alt+Tab.", "minimised minimize thumbnail peek switcher alt+tab"));
     v.push(Row::Head("Shelf"));
-    v.push(seg("dock_shelf", "Hold dragged files", "A place beside the apps to drop files, pictures and folders on, and to drag them out of again, together or one by one. When needed: it shows while something is dragged to the dock and while it holds anything.", "shelf drop zone drag and drop stash tray temporary files images videos"));
-    if c.dock_shelf != "off" {
+    // Placed as an item, it is always there.
+    let placed = c.zone_of("shelf").is_some();
+    if !placed {
+        v.push(seg("dock_shelf", "Hold dragged files", "A place beside the apps to drop files, pictures and folders on, and to drag them out of again, together or one by one. When needed: it shows while something is dragged to the dock and while it holds anything.", "shelf drop zone drag and drop stash tray temporary files images videos"));
+    }
+    v.push(set(Kind::Place, "shelf", "Move the shelf to", "Among the other items, on the top bar or at an end of the dock, where it always shows. Off: it stays beside the apps.", "shelf item add button place move"));
+    if placed || c.dock_shelf != "off" {
         v.push(toggle("dock_shelf_keep", "Keep what I drag out", "What you drag out of the shelf stays on it too, to drop in more places. Off: it leaves the shelf.", "shelf drop zone files copy stay"));
     }
     v.push(Row::Head("Pinned apps"));
@@ -726,7 +731,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 set(Kind::Place, "weather", "Show it on", "It can be in the control centre too: Control centre › Arrange.", "weather item add button place"),
                 Row::Head("Calendar"),
                 seg("remind", "Remind me before", "A notification this long before an appointment begins.", "calendar event appointment notification alert"),
-                set(Kind::Place, "event", "Show the next event on", "What is next this week. The island shows it by itself half an hour before.", "calendar event appointment item add button place"),
+                set(Kind::Place, "event", "Show the next event on", "What is next this week. The island shows today's and tomorrow's by itself.", "calendar event appointment item add button place"),
                 set(Kind::Text(".ics address or file"), "calendar_add", "Add a calendar", "The secret address in iCal format that Google Calendar, Outlook or iCloud gives you, or a file. Hull only reads it, every half hour.", "calendar google outlook icloud ical ics subscribe"),
             ];
             for (i, p) in c.calendars.iter().enumerate() {
@@ -866,7 +871,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {

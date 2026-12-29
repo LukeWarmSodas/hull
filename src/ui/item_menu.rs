@@ -6,6 +6,18 @@ use super::draw::icon;
 use super::menu::{self, At, Entry, Mark};
 use super::screens::Anchor;
 
+/// The same side of the other one: from the dock to the bar, from the bar to the dock.
+pub fn across(zone: Option<usize>) -> usize {
+    match zone {
+        Some(0) => 5,
+        Some(1) => 3,
+        Some(2) => 4,
+        Some(5) => 0,
+        Some(3) => 1,
+        _ => 2,
+    }
+}
+
 pub fn for_item(item: &str, at: Anchor) {
     let Some((id, label)) = config::BAR_ITEMS.iter().find(|b| b.0 == item).copied() else { return };
     let c = config::get();
@@ -63,15 +75,7 @@ pub fn for_item(item: &str, at: Anchor) {
         3 => super::settings::open(),
         4 => {
             config::update(|c| {
-                // The same side of the other one.
-                let to = match c.zone_of(id) {
-                    Some(0) => 5,
-                    Some(1) => 3,
-                    Some(2) => 4,
-                    Some(5) => 0,
-                    Some(3) => 1,
-                    _ => 2,
-                };
+                let to = across(c.zone_of(id));
                 c.set_zone(id, Some(to));
             });
             super::apply_layout_change();

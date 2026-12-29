@@ -148,12 +148,42 @@ pub struct Said {
 
 /// Takes the day and time out of what was typed. None: it says neither, so it is only something to do. `now`: minutes.
 pub fn said(text: &str, now: i64) -> Option<Said> {
+    let (title, day, time) = taken(text, now, None);
+    if day.is_none() && time.is_none() {
+        return None;
+    }
+    // A time that is over is tomorrow's.
+    let day = day.unwrap_or_else(|| now.div_euclid(DAY) + (time.is_some_and(|t| t <= now.rem_euclid(DAY))) as i64);
+    (!title.is_empty()).then_some(Said { title, day, time })
+}
+
+/// "29 dec": a day as it is written to be changed.
+pub fn day_typed(day: i64) -> String {
+    let (_, m, d) = civil(day);
+    format!("{d} {}", &MONTHS[m as usize - 1][..3])
+}
+
+/// An appointment of `day` that was changed as text, which began with its day: the day stays unless another is written, and
+/// without a time it is all day. Its title is empty when only a day or a time is left. Pure.
+pub fn again(text: &str, day: i64, now: i64) -> Said {
+    let text = text.trim();
+    let begins = day_typed(day);
+    // Its own day is taken as it is: read again, one that is over would be next year's.
+    let own = text.get(..begins.len()).filter(|t| t.eq_ignore_ascii_case(&begins)).map(|_| &text[begins.len()..]).filter(|r| r.is_empty() || r.starts_with(' '));
+    let (title, d, time) = taken(own.unwrap_or(text), now, own.map(|_| day));
+    Said { title, day: d.unwrap_or(day), time }
+}
+
+/// The words that say neither a day nor a time, and the day and time the others say. `day`: it is known already.
+fn taken(text: &str, now: i64, mut day: Option<i64>) -> (String, Option<i64>, Option<i64>) {
     let words: Vec<&str> = text.split_whitespace().collect();
     let low: Vec<String> = words.iter().map(|w| w.to_lowercase().trim_matches([',', ';']).to_string()).collect();
     let today = now.div_euclid(DAY);
     let get = |i: usize| low.get(i).map(String::as_str);
     let mut used = vec![false; words.len()];
-    let (mut day, mut time) = (None, None);
+    let (known, mut time) = (day.is_some(), None);
+    // Tonight is at eight, until another time is said.
+    let mut guess = false;
     let mut i = 0;
     while i < words.len() {
         let w = low[i].as_str();
@@ -162,7 +192,7 @@ pub fn said(text: &str, now: i64) -> Option<Said> {
         let Some(v) = get(i + lead) else { break };
         let after = get(i + lead + 1);
         let mut took = 0;
-        if w == "in" {
+        if w == "in" && !known {
             if let Some((n, k)) = length(v, after) {
                 let t = now + n;
                 day = Some(t.div_euclid(DAY));
@@ -206,14 +236,14 @@ pub fn said(text: &str, now: i64) -> Option<Said> {
             if let Some((d, k)) = found {
                 day = Some(d);
                 if v == "tonight" && time.is_none() {
-                    time = Some(20 * 60);
+                    (time, guess) = (Some(20 * 60), true);
                 }
                 took = lead + k;
             }
         }
-        if took == 0 && w != "in" && (time.is_none() || day == Some(today)) {
+        if took == 0 && w != "in" && (time.is_none() || guess) {
             if let Some((t, k)) = clock(v, after, w == "at" || w == "by") {
-                time = Some(t);
+                (time, guess) = (Some(t), false);
                 took = lead + k;
             }
         }
@@ -224,14 +254,8 @@ pub fn said(text: &str, now: i64) -> Option<Said> {
         used[i..(i + took).min(words.len())].fill(true);
         i += took;
     }
-    if day.is_none() && time.is_none() {
-        return None;
-    }
     let title = words.iter().zip(&used).filter(|(_, u)| !**u).map(|(w, _)| *w).collect::<Vec<_>>().join(" ");
-    let title = title.trim_matches([',', '-', ' ']).to_string();
-    // A time that is over is tomorrow's.
-    let day = day.unwrap_or_else(|| today + (time.is_some_and(|t| t <= now.rem_euclid(DAY))) as i64);
-    (!title.is_empty()).then_some(Said { title, day, time })
+    (title.trim_matches([',', '-', ' ']).to_string(), day, time)
 }
 
 /// "timer 10", "timer 1h30 tea", "timer 90s": seconds, and what for. None: not a timer.
@@ -283,6 +307,23 @@ mod tests {
 
     /// Saturday, 26 December 2026, 10:00.
     const NOW: i64 = 20813 * DAY + 600;
+
+    #[test]
+    fn an_appointment_is_changed_as_text() {
+        let day = 20813 - 3;
+        let of = |t: &str| {
+            let s = again(t, day, NOW);
+            (s.title, s.day - 20813, s.time)
+        };
+        assert_eq!(day_typed(day), "23 dec");
+        assert_eq!(of("23 dec 15:00 Dentist"), ("Dentist".into(), -3, Some(900)), "a day that is over stays");
+        assert_eq!(of("23 Dec 3:30 PM Call about friday at 5pm"), ("Call about friday at 5pm".into(), -3, Some(930)));
+        assert_eq!(of("tomorrow 16:00 Dentist"), ("Dentist".into(), 1, Some(960)));
+        assert_eq!(of("23 dec Dentist"), ("Dentist".into(), -3, None), "all day");
+        assert_eq!(of("9:00 Dentist"), ("Dentist".into(), -3, Some(540)));
+        assert_eq!(of("23 dec 00:00"), ("".into(), -3, Some(0)));
+        assert_eq!(of("24 dec Dentist").1, 20813 + 363 - 20813);
+    }
 
     #[test]
     fn dates_go_round() {

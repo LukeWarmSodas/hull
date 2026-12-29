@@ -264,7 +264,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 38] = [
+pub const BAR_ITEMS: [(&str, &str); 39] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -275,6 +275,7 @@ pub const BAR_ITEMS: [(&str, &str); 38] = [
     ("awake", "Keep-awake cup"),
     ("status", "Control centre"),
     ("bell", "Notifications"),
+    ("shelf", "Shelf"),
     ("wifi", "Wi-Fi"),
     ("bluetooth", "Bluetooth"),
     ("airplane", "Airplane mode"),
@@ -359,7 +360,7 @@ pub fn sizes_of(item: &str) -> &'static [Size] {
 /// What the island can show beside the date and time: id, name, and what it is.
 pub const ISLAND_SHOWS: [(&str, &str, &str); 7] = [
     ("timer", "A running timer", "What is left of it, beside the time. A click opens it."),
-    ("event", "The next event", "From half an hour before it begins."),
+    ("event", "The next event", "Today's or tomorrow's: when it begins, by the minute in the last hour."),
     ("in-use", "Microphone and camera", "A dot while a program uses one of them. Rest on it to see which."),
     ("media", "What is playing", "The title of it, beside the time."),
     ("codes", "Sign-in codes", "A code that arrives in a notification waits in the island: a click copies it. It is found on this PC and written nowhere."),

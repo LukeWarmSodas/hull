@@ -26,6 +26,17 @@ pub struct Own {
     pub length: i64,
 }
 
+impl Own {
+    fn event(&self) -> Event {
+        Event { title: self.title.clone(), start: self.start, end: self.start + if self.length == 0 { DAY } else { self.length }, all_day: self.length == 0, from: 0 }
+    }
+}
+
+/// What comes first: by day (one that began on an earlier day is today's), then those with a time, by it. Pure.
+pub fn order(e: &Event, now: i64) -> (i64, bool, i64, &str) {
+    (e.start.div_euclid(DAY).max(now.div_euclid(DAY)), e.all_day, e.start, &e.title)
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Plans {
     pub todos: Vec<Todo>,
@@ -53,17 +64,19 @@ impl Plans {
         }
     }
 
-    /// The first of its own appointments with a time that begins then or later.
-    pub fn next(&self, from: i64) -> Option<Event> {
-        let e = self.own.iter().filter(|e| e.length > 0 && e.start >= from).min_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)))?;
-        Some(Event { title: e.title.clone(), start: e.start, end: e.start + e.length, all_day: false, from: 0 })
+    /// The first of its own appointments that `counts`.
+    pub fn next(&self, now: i64, counts: impl Fn(&Event) -> bool) -> Option<Event> {
+        // Their titles come last: asked every second, only the one that is found is copied.
+        let bare = |e: &Own| Own { title: String::new(), ..*e }.event();
+        let e = self.own.iter().filter(|e| counts(&bare(e))).min_by(|a, b| (order(&bare(a), now), &a.title).cmp(&(order(&bare(b), now), &b.title)))?;
+        Some(e.event())
     }
 
     /// Those of its own appointments that are on between two times.
     pub fn events(&self, from: i64, to: i64) -> Vec<Event> {
         self.own
             .iter()
-            .map(|e| Event { title: e.title.clone(), start: e.start, end: e.start + if e.length == 0 { DAY } else { e.length }, all_day: e.length == 0, from: 0 })
+            .map(Own::event)
             .filter(|e| e.start < to && e.end > from)
             .collect()
     }

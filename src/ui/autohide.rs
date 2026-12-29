@@ -85,8 +85,6 @@ thread_local! {
     static STILL: std::cell::Cell<((i32, i32), u32)> = const { std::cell::Cell::new(((0, 0), 0)) };
     /// It is looked at seldom now: it rests on a bar that is out.
     static SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// For how many looks in a row no mouse button was down while something was being dragged.
-    static LOST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The screen a full-screen app covers: no strips there.
     static FULL: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
 }
@@ -120,7 +118,8 @@ unsafe extern "system" fn edge_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 pub fn dragged_to(x: i32, y: i32) {
     let c = super::config::get();
     let s = if c.dock_all_monitors { gdi::monitor_at(x, y) } else { gdi::screen() };
-    if c.dock_auto_hide && at_edge(&s, c.dock_edge, &POINT { x, y }, 2) {
+    let b = if c.bar_all_monitors { gdi::monitor_at(x, y) } else { gdi::screen() };
+    if c.dock_auto_hide && at_edge(&s, c.dock_edge, &POINT { x, y }, 2) || c.bar_auto_hide && super::shelf::on_bar() && at_edge(&b, c.bar_edge, &POINT { x, y }, 2) {
         wake();
         poll();
     }
@@ -262,21 +261,7 @@ fn foreign_menu() -> bool {
     unsafe { FindWindowW(windows::core::w!("#32768"), None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
 
-/// Something is being dragged and no button has been down for a few looks: the release went unheard (another desktop had the
-/// pointer: the lock screen, a password prompt). A few, as a release on its way is no lost one.
-fn lost_grip() -> bool {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, VK_LBUTTON, VK_RBUTTON};
-    // A finger or a pen may count as no button, but the window it is on has the pointer as long as it is down.
-    let held = !unsafe { GetCapture() }.is_invalid() || [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
-    let n = if held || super::shots::active() || super::film::on() { 0 } else { LOST.with(|l| l.get()) + 1 };
-    LOST.with(|l| l.set(n));
-    n > 5
-}
-
 pub fn poll() {
-    if super::itemdrag::anything() && lost_grip() {
-        super::itemdrag::let_go();
-    }
     let mut pt = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut pt);

@@ -1,5 +1,10 @@
 //! What is being dragged from one Hull window to another (a tray icon to the tray's overflow, a control out of the
 //! control centre onto the bar): a small tile under the pointer, in a window of its own that clicks go through.
+//!
+//! As long as anything is dragged, it also looks whether it still is. A program that opens and comes to the front takes the
+//! pointer from Hull without a word: the button's release goes there, and what was dragged would hang where it was.
+
+use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -28,6 +33,53 @@ pub struct Ghost {
     at: (i32, i32),
 }
 
+const TIMER_HELD: usize = 1;
+/// How often it is looked at (ms), and how many looks without a button mean that its release went unheard.
+const LOOK: u32 = 50;
+const LOOKS: u32 = 6;
+
+thread_local! {
+    /// The window in front when the drag began, and for how many looks no button has been down.
+    static HELD: Cell<(isize, u32)> = const { Cell::new((0, 0)) };
+}
+
+/// A drag began: it is watched until `unwatch`, and let go of when it is lost (`itemdrag::let_go`).
+pub fn watch() {
+    if super::shots::active() || super::film::on() {
+        return;
+    }
+    HELD.with(|h| h.set((unsafe { GetForegroundWindow() }.0 as isize, 0)));
+    if let Some(h) = with_app(|a| a.ghost.hwnd) {
+        unsafe {
+            let _ = SetTimer(Some(h), TIMER_HELD, LOOK, None);
+        }
+    }
+}
+
+pub fn unwatch() {
+    if let Some(h) = with_app(|a| a.ghost.hwnd) {
+        unsafe {
+            let _ = KillTimer(Some(h), TIMER_HELD);
+        }
+    }
+}
+
+/// Whether what is dragged is lost: another program came to the front, or no button has been down for a few looks (another
+/// desktop had the pointer: the lock screen, a password prompt). A few, as a release on its way is no lost one.
+fn lost() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, VK_LBUTTON, VK_RBUTTON};
+    let (began, looks) = HELD.with(|h| h.get());
+    let front = unsafe { GetForegroundWindow() };
+    if !front.is_invalid() && front.0 as isize != began && crate::util::window_pid(front) != std::process::id() {
+        return true;
+    }
+    // A finger or a pen may count as no button, but the window it is on has the pointer as long as it is down.
+    let held = !unsafe { GetCapture() }.is_invalid() || [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+    let looks = if held { 0 } else { looks + 1 };
+    HELD.with(|h| h.set((began, looks)));
+    looks >= LOOKS
+}
+
 impl Ghost {
     pub fn create() -> Ghost {
         let class = gdi::register_class("HullGhost", Some(proc_));
@@ -47,6 +99,7 @@ pub fn show(look: Look, x: i32, y: i32) {
     if let Some(h) = with_app(|a| a.ghost.hwnd) {
         draw::show(h, true, false);
     }
+    watch();
 }
 
 /// The pointer moved; `ok`: what is under it would take the drop.
@@ -69,6 +122,7 @@ pub fn move_to(x: i32, y: i32, ok: bool) {
 }
 
 pub fn hide() {
+    unwatch();
     with_app(|a| {
         a.ghost.look = None;
         gdi::hide(a.ghost.hwnd);
@@ -117,6 +171,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         super::WM_HULL_REDRAW => {
             gdi::redraw_taken(hwnd);
             with_app(render);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_HELD => {
+            if lost() {
+                crate::log!("drag: let go of, another window has the pointer");
+                super::itemdrag::let_go();
+            }
             LRESULT(0)
         }
         WM_NCHITTEST => LRESULT(-1), // HTTRANSPARENT

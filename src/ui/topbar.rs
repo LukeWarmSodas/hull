@@ -136,6 +136,8 @@ pub enum Hit {
     Live(&'static str),
     /// One of the items that tell something (see `extras`).
     Extra(&'static str),
+    /// Where dragged files wait (see `shelf`).
+    Shelf,
 }
 
 /// The control centre's controls that can sit on the bar (or the dock), and their icons.
@@ -160,6 +162,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
         Hit::Awake => "awake",
         Hit::Net | Hit::Sound | Hit::Battery => "status",
         Hit::Bell => "bell",
+        Hit::Shelf => "shelf",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
         Hit::Skip(_) => "media",
@@ -180,6 +183,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "awake" => icon::CUP,
         "status" => icon::CONTROLS,
         "bell" => icon::BELL,
+        "shelf" => icon::SHELF,
         "wifi" => icon::WIFI,
         "bluetooth" => icon::BLUETOOTH,
         "airplane" => icon::PLANE,
@@ -368,6 +372,7 @@ pub fn sync_screens() {
     for m in want.iter().filter(|m| !keep.iter().any(|k| same(k, m))) {
         let h = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE);
         with_app(|a| a.topbar.views.push(BarView::new(h, *m)));
+        super::drop::register_bar(h);
     }
     let shell = with_app(|a| a.mode == sys::mode::Mode::Shell).unwrap_or(false);
     let extra: Vec<HWND> = with_app(|a| a.topbar.views.iter().skip(1).map(|v| v.hwnd).collect()).unwrap_or_default();
@@ -640,6 +645,8 @@ pub struct Ctx {
     cfg: std::rc::Rc<config::Config>,
     tells: Vec<(&'static str, Tell)>,
     bright: Option<u8>,
+    /// The shelf, when it is an item here.
+    shelf: Option<super::shelf::Tile>,
 }
 
 impl Ctx {
@@ -989,7 +996,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
             let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + draw::measure(&format!("{p}%"), &bat_text())).unwrap_or(0.0);
             8.0 + 26.0 + 26.0 + b + 8.0
         }
-        "bell" => cx.one(),
+        "bell" | "shelf" => cx.one(),
         "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + draw::measure("100%", &word_t()) + 8.0,
         name if ctl_id(name).is_some() => worded(name),
         name if extras::is_mine(name) => extra_width(name, cx),
@@ -1265,6 +1272,14 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             });
             hits.push((slot, Hit::Bell));
         }
+        "shelf" => {
+            let Some(t) = &cx.shelf else { return };
+            let (hv, pr) = is(Hit::Shelf);
+            let rad = if cx.on_dock { cx.dock_round() } else { (cx.half - if IN_PILL.with(|p| p.get()) { 3.0 } else { 0.0 }).min(13.0) };
+            let at = if IN_PILL.with(|p| p.get()) { R::new(slot.x + if v { 3.0 } else { 1.0 }, slot.y + if v { 1.0 } else { 3.0 }, slot.w - if v { 6.0 } else { 2.0 }, slot.h - if v { 2.0 } else { 6.0 }) } else { slot };
+            button(c, cx, slot, hv, pr, t.is_open(), |c| super::shelf::draw_item(c, at, t, rad, hv));
+            hits.push((slot, Hit::Shelf));
+        }
         name => {
             let Some(id) = extras::ITEMS.iter().find(|i| **i == name).copied() else { return };
             let h = Hit::Extra(id);
@@ -1360,6 +1375,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         limits: a.extras.limits.iter().map(|l| (l.name.clone(), l.worst())).collect(),
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
         bright: a.taskbar.brightness,
+        shelf: cfg.zone_of("shelf").filter(|z| (*z > 2) == on_dock).map(|_| super::shelf::item(a)),
         cfg,
     }
 }
@@ -1779,6 +1795,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         }
         Hit::Bell => ("Notifications".into(), "notifications"),
         Hit::Search => ("Search".into(), "search"),
+        Hit::Shelf => ("Shelf".into(), "shelf"),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
@@ -1850,6 +1867,8 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
                 open_flyout(super::screens::panel_anchor(&["tray"]), true);
             }
         }
+        Hit::Shelf if right => super::shelf::tile_menu(super::screens::panel_anchor(&[])),
+        Hit::Shelf => super::shelf::toggle(),
         _ if right => super::item_menu::for_item(item_of(hit).unwrap_or("tray"), super::screens::panel_anchor(&[])),
         Hit::Awake if !right => super::quick::run("awake"),
         Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle_animated(),
@@ -1884,6 +1903,21 @@ fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
         v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(r, h)| (*h, *r))
     })
     .flatten()
+}
+
+/// Whether (`x`, `y`) in a bar's pixels is the shelf, which takes a drop.
+pub fn drop_at(bar: HWND, x: i32, y: i32) -> Option<Hit> {
+    hit_at(bar, x, y).map(|h| h.0).filter(|h| *h == Hit::Shelf)
+}
+
+/// Something is being dragged over it, or not any more: lit as if hovered.
+pub fn drop_hover(bar: HWND, at: Option<Hit>) {
+    with_app(|a| {
+        if let Some(v) = a.topbar.view(bar).filter(|v| v.hover != at) {
+            v.hover = at;
+            gdi::invalidate(bar);
+        }
+    });
 }
 
 /// A rectangle of a bar in screen pixels, where it is while the bar shows.
@@ -2458,7 +2492,9 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             }
             tray_press(h.filter(|_| msg == WM_LBUTTONDOWN));
             // Any other item can be dragged along the bar, to the dock, into the control centre, or off the bar.
-            if let Some(item) = h.filter(|_| msg == WM_LBUTTONDOWN).and_then(item_of) {
+            if (h, msg) == (Some(Hit::Shelf), WM_LBUTTONDOWN) {
+                super::shelf::press_tile();
+            } else if let Some(item) = h.filter(|_| msg == WM_LBUTTONDOWN).and_then(item_of) {
                 super::itemdrag::press(super::itemdrag::Source::Item(item.to_string()));
             }
             unsafe {
@@ -2470,6 +2506,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             unsafe {
                 let _ = ReleaseCapture();
             }
+            super::shelf::release();
             if msg == WM_LBUTTONUP && (slide_end() || drag_end() || super::itemdrag::release()) {
                 with_app(|a| {
                     if let Some(v) = a.topbar.view(hwnd) {
@@ -2494,6 +2531,15 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             }
         }
         WM_MOUSEMOVE if with_app(|a| a.topbar.view(hwnd).map(|v| v.surf.dip(x, y).0)).flatten().is_some_and(slide_move) => {}
+        // All that is on the shelf, dragged out by its tile: it is over by the time this returns.
+        WM_MOUSEMOVE if super::shelf::on_move(hwnd) => {
+            with_app(|a| {
+                if let Some(v) = a.topbar.view(hwnd) {
+                    (v.pressed, v.hover) = (None, None);
+                }
+            });
+            gdi::invalidate(hwnd);
+        }
         WM_MOUSEMOVE if tray_pressed() => {
             drag_move();
         }

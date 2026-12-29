@@ -160,6 +160,20 @@ pub fn day_said(day: i64, today: i64) -> String {
     }
 }
 
+/// When an appointment is, as the island says it: today's and tomorrow's only, by the minute in the last hour. Pure.
+pub fn nears(e: &Event, now: i64, h24: bool) -> Option<String> {
+    let today = now.div_euclid(DAY);
+    let day = e.start.div_euclid(DAY).max(today);
+    Some(match e.start - now {
+        _ if day > today + 1 => return None,
+        _ if e.all_day => day_said(day, today),
+        ..=0 => "now".into(),
+        m @ 1..=60 => format!("{m} min"),
+        _ if day == today => time_said(e.start, h24),
+        _ => format!("Tomorrow {}", time_said(e.start, h24)),
+    })
+}
+
 /// How long until a limit starts over: "2 h", "3 d". Pure.
 pub fn until(seconds: i64) -> String {
     let m = seconds.max(0) / 60;
@@ -175,14 +189,14 @@ impl Extras {
         v
     }
 
-    /// The next thing with a time, within a week; one that has just begun still counts. Asked every second: nothing is copied
-    /// but the one it finds.
+    /// The next thing, within a week; one that has just begun still counts, and one without a time counts all its day, after
+    /// those of that day with one. Asked every second: nothing is copied but the one it finds.
     pub fn next(&self, now: i64) -> Option<Event> {
-        let soon = |e: &Event| !e.all_day && e.start >= now - 5 && e.start < now + 7 * DAY;
-        let own = self.plans.next(now - 5).filter(soon);
-        let other = self.others.iter().filter(|e| soon(e)).min_by(|a, b| (a.start, &a.title).cmp(&(b.start, &b.title)));
+        let soon = |e: &Event| if e.all_day { e.end > now } else { e.start >= now - 5 } && e.start < now + 7 * DAY;
+        let own = self.plans.next(now, soon);
+        let other = self.others.iter().filter(|e| soon(e)).min_by(|a, b| plans::order(a, now).cmp(&plans::order(b, now)));
         match (own, other) {
-            (Some(a), Some(b)) if (b.start, &b.title) < (a.start, &a.title) => Some(b.clone()),
+            (Some(a), Some(b)) if plans::order(b, now) < plans::order(&a, now) => Some(b.clone()),
             (Some(a), _) => Some(a),
             (None, b) => b.cloned(),
         }
@@ -230,8 +244,9 @@ impl Extras {
                 Some(e) => {
                     let (day, today) = (e.start.div_euclid(DAY), now.div_euclid(DAY));
                     let time = time_said(e.start, h24);
-                    let at = if day == today { time.clone() } else { format!("{} {time}", day_said(day, today)) };
-                    Tell { full: e.title.clone(), sub: format!("{}, {at}", e.title), warn: e.start - now <= 10, ..say(icon::CALENDAR, at) }
+                    // One that goes on for days began on an earlier one.
+                    let at = if e.all_day { day_said(day.max(today), today) } else if day == today { time } else { format!("{} {time}", day_said(day, today)) };
+                    Tell { full: e.title.clone(), sub: format!("{}, {at}", e.title), warn: !e.all_day && e.start - now <= 10, ..say(icon::CALENDAR, at) }
                 }
                 // Its icon stays, as a to-do list's does: an item that was just put on the bar and is not seen looks lost.
                 None => Tell { sub: "Nothing this week".into(), ..say(icon::CALENDAR, "") },
@@ -359,27 +374,35 @@ pub fn start(real: bool) {
             island::refit();
         });
     });
-    look_in_use();
 }
 
-/// Windows wrote down that a program began or stopped using the microphone or the camera.
-pub fn look_in_use() {
+/// Follows which programs use the microphone and the camera, and whether the microphone is muted, for as long as Hull runs.
+pub fn follow_in_use() {
     spawn("hull-in-use", || {
-        let u = in_use::read();
-        ui_call(move || {
-            let new = with_app(|a| {
-                let new = a.extras.in_use != u;
-                a.extras.in_use = u;
-                if new {
-                    // The bar's microphone and camera marks, too.
-                    super::quick::redraw(a);
-                }
-                new
-            });
-            if new == Some(true) {
-                island::refit();
+        in_use::follow(|n| {
+            match n {
+                in_use::News::InUse(u) => set_in_use(u),
+                in_use::News::Mic { muted, pressed } => ui_call(move || super::quick::mic_told(muted, pressed)),
             }
+            true
         });
+    });
+}
+
+fn set_in_use(u: InUse) {
+    ui_call(move || {
+        let new = with_app(|a| {
+            let new = a.extras.in_use != u;
+            a.extras.in_use = u;
+            if new {
+                // The bar's microphone and camera marks, too.
+                super::quick::redraw(a);
+            }
+            new
+        });
+        if new == Some(true) {
+            island::refit();
+        }
     });
 }
 
@@ -837,6 +860,24 @@ pub fn todo_tick(i: usize) {
     });
 }
 
+/// Which one of them is `text`: the nth, unless the list has changed since.
+pub fn todo_at(p: &Plans, i: usize, text: &str) -> Option<usize> {
+    if p.todos.get(i).is_some_and(|t| t.text == text) { Some(i) } else { p.todos.iter().position(|t| t.text == text) }
+}
+
+/// Another text for one, which was the nth when it said `old`.
+pub fn todo_edit(i: usize, old: &str, new: &str) {
+    let new = new.trim();
+    if new.is_empty() || new == old {
+        return;
+    }
+    change_plans(|p| {
+        if let Some(i) = todo_at(p, i, old) {
+            p.todos[i].text = new.to_string();
+        }
+    });
+}
+
 pub fn todo_drop(i: usize) {
     change_plans(|p| {
         if i < p.todos.len() {
@@ -856,6 +897,23 @@ pub fn event_add(s: &when::Said) {
         let old = e.start.min(now()) - 400 * DAY;
         p.own.retain(|x| x.start > old);
         p.own.push(e);
+    });
+}
+
+/// Another title, day or time for one of Hull's own; it stays as long as it was.
+pub fn event_edit(e: &Event, s: &when::Said) {
+    change_plans(|p| {
+        if let Some(o) = p.own.iter_mut().find(|o| o.title == e.title && o.start == e.start) {
+            if !s.title.is_empty() {
+                o.title = s.title.clone();
+            }
+            o.start = s.day * DAY + s.time.unwrap_or(0);
+            o.length = match s.time {
+                None => 0,
+                Some(_) if o.length == 0 => 60,
+                Some(_) => o.length,
+            };
+        }
     });
 }
 
@@ -1021,7 +1079,11 @@ mod tests {
         x.others = vec![Event { title: "theirs".into(), start: 1005, end: 1035, all_day: false, from: 1 }];
         assert_eq!(x.next(1000).unwrap().title, "theirs");
         assert_eq!(x.next(1011).unwrap().title, "soon", "it began a minute ago");
-        assert_eq!(x.next(1100).unwrap().title, "later");
+        assert_eq!(x.next(1100).unwrap().title, "all day", "nothing with a time is left today");
+        assert_eq!(x.next(1500).unwrap().title, "later");
+        let near = |start, all_day| nears(&Event { title: String::new(), start, end: start + 1, all_day, from: 0 }, 600, true);
+        assert_eq!([near(600, false), near(625, false), near(900, false), near(0, true)].map(Option::unwrap), ["now", "25 min", "15:00", "Today"]);
+        assert_eq!((near(DAY + 540, false).as_deref(), near(DAY, true).as_deref(), near(2 * DAY, false)), (Some("Tomorrow 09:00"), Some("Tomorrow"), None));
         assert_eq!(x.events(0, DAY).len(), 4);
         assert_eq!((day_said(20813, 20813), day_said(20815, 20813), day_said(20830, 20813)), ("Today".into(), "Mon".into(), "12 Jan".into()));
         assert_eq!((until(7100), until(40), until(400_000)), ("2 h".into(), "1 min".into(), "4 d".into()));

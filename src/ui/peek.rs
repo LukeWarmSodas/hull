@@ -456,9 +456,8 @@ fn render(a: &mut App) {
             for (i, cell) in cells.iter().enumerate() {
                 let on = hover.is_some_and(|h| h.0 == i);
                 let on_close = hover == Some((i, true));
-                // With one window there is nothing to choose.
-                if on && !one {
-                    c.rrect(cell.x, cell.y, cell.w, cell.h, round::SMALL - GAP, theme::fill_hover());
+                if on {
+                    c.rrect(cell.x, cell.y, cell.w, cell.h, round::SMALL - GAP, theme::fill_sel().alpha(1.6));
                 }
                 let mut tx = cell.x + if one { 12.0 } else { 10.0 };
                 if let Some(ic) = &icon_ {

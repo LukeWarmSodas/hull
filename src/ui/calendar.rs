@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::anim::{self, Curve, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, gdi, with_app};
+use super::line::Line;
+use crate::sys::ics::{Event, time_said};
 use crate::sys::when;
 use crate::util;
 
@@ -35,7 +37,10 @@ enum Hit {
     Next,
     Today,
     Day(i32),
-    /// An appointment of the day that is shown, to take away; and to write a new one.
+    /// An appointment of the day that is shown, to change (or that is done), the field it is changed in, and to take it away;
+    /// and to write a new one.
+    Edit(usize),
+    Type,
     Drop(usize),
     Add,
 }
@@ -52,7 +57,9 @@ pub struct Calendar {
     /// Sliding between months: -1 / 1 for the way it went, 0 when still.
     slide: Tween,
     hits: Vec<(R, Hit)>,
-    listed: Vec<crate::sys::ics::Event>,
+    listed: Vec<Event>,
+    /// The one that is being changed, and its text by now.
+    edit: Option<(Event, Line)>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
     origin: (i32, i32),
@@ -63,7 +70,7 @@ impl Calendar {
     pub fn create() -> Calendar {
         let class = gdi::register_class("HullCalendar", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        Calendar { hwnd, open: false, surf: Surface::new(hwnd), t: Tween::new(0.0), shown: (2026, 1), day: 0, slide: Tween::new(0.0), hits: Vec::new(), listed: Vec::new(), hover: None, pressed: None, origin: (0, 0), anchor: Default::default() }
+        Calendar { hwnd, open: false, surf: Surface::new(hwnd), t: Tween::new(0.0), shown: (2026, 1), day: 0, slide: Tween::new(0.0), hits: Vec::new(), listed: Vec::new(), edit: None, hover: None, pressed: None, origin: (0, 0), anchor: Default::default() }
     }
 }
 
@@ -213,7 +220,64 @@ pub fn warm(a: &mut App) {
     render(a);
 }
 
+/// One of Hull's own is changed as it would be typed: its day, its time, its title.
+fn edit(i: usize) {
+    with_app(|a| {
+        let c = &mut a.calendar;
+        let Some(e) = c.listed.get(i).filter(|e| e.from == 0) else { return };
+        let time = if e.all_day { String::new() } else { format!("{} ", time_said(e.start, super::config::get().clock_24h)) };
+        let l = Line::new(&format!("{} {time}{}", when::day_typed(e.start.div_euclid(when::DAY)), e.title));
+        c.edit = Some((e.clone(), l));
+        gdi::invalidate(c.hwnd);
+    });
+}
+
+/// Screenshot mode: the day's first is under a pretend pointer, or being changed.
+pub fn shot(changing: bool) {
+    if changing {
+        edit(0);
+    }
+    with_app(|a| {
+        a.calendar.hover = (!changing).then_some(Hit::Edit(0));
+        gdi::invalidate(a.calendar.hwnd);
+    });
+}
+
+/// What was being changed is what its text says now; the calendar goes with it to another day. Returns which it was.
+fn edit_over() -> Option<Event> {
+    let (e, l) = with_app(|a| a.calendar.edit.take()).flatten()?;
+    if !l.text.trim().is_empty() {
+        let day = e.start.div_euclid(when::DAY);
+        let s = when::again(&l.text, day, super::extras::now());
+        super::extras::event_edit(&e, &s);
+        if s.day != day {
+            let (y, m, _) = when::civil(s.day);
+            with_app(|a| (a.calendar.day, a.calendar.shown) = (s.day, (y as i32, m as u32)));
+        }
+    }
+    with_app(|a| gdi::invalidate(a.calendar.hwnd));
+    Some(e)
+}
+
+/// Has `f` change the text, outside `with_app`. False: nothing is being changed.
+fn edit_with(f: impl FnOnce(HWND, &mut Line)) -> bool {
+    let Some((hwnd, (e, mut l))) = with_app(|a| Some((a.calendar.hwnd, a.calendar.edit.take()?))).flatten() else { return false };
+    f(hwnd, &mut l);
+    with_app(|a| a.calendar.edit = Some((e, l)));
+    gdi::invalidate(hwnd);
+    true
+}
+
+fn title_t() -> Text {
+    Text::new(12.5, theme::text())
+}
+/// Where the words are in the field one is changed in.
+fn words(f: R) -> R {
+    R::new(f.x + 8.0, f.y, f.w - 16.0, f.h)
+}
+
 pub fn close() {
+    edit_over();
     with_app(|a| {
         let c = &mut a.calendar;
         if !c.open {
@@ -282,6 +346,7 @@ fn render(a: &mut App) {
     let days = grid(sy, sm, first);
     let slide = c.slide.value();
     let (hover, pressed) = (c.hover, c.pressed);
+    let editing = c.edit.clone();
     let reduced = anim::reduced();
     let mut hits = Vec::new();
     c.surf.draw(W + M * 2.0, h + M * 2.0, |cv| {
@@ -378,20 +443,42 @@ fn render(a: &mut App) {
             let more = listed.len().saturating_sub(MOST);
             for (i, e) in listed.iter().take(if more > 0 { MOST - 1 } else { MOST }).enumerate() {
                 let r = R::new(tx, y, W - PAD * 2.0 - IN, LINE);
+                // Only Hull's own can be changed or taken away here.
+                let mut small = |cv: &mut draw::Canvas, x: f32, ic: &'static str, size: f32, hit: Hit| {
+                    let x = R::new(x, y + 1.0, 24.0, 24.0);
+                    let on = hover == Some(hit);
+                    if on {
+                        cv.rrect(x.x, x.y, x.w, x.h, round::CHIP, theme::fill_sel());
+                    }
+                    cv.icon(ic, x.cx(), x.cy(), size, if on { theme::text() } else { theme::muted() }, 1.8);
+                    hits.push((x, hit));
+                };
+                if let Some((_, l)) = editing.as_ref().filter(|x| x.0 == *e) {
+                    small(cv, last - 12.0, icon::CHECK, 13.0, Hit::Edit(i));
+                    let f = R::new(tx - 8.0, y, last - 16.0 - tx + 8.0, LINE);
+                    cv.field(f, false, true);
+                    l.draw(cv, words(f), &title_t());
+                    hits.push((f, Hit::Type));
+                    y += LINE;
+                    continue;
+                }
+                let hot = e.from == 0 && matches!(hover, Some(Hit::Edit(k) | Hit::Drop(k)) if k == i);
+                // As far as the arrows over it reach.
+                let ground = R::new(tx - 8.0, y, last + 15.0 - tx + 8.0, LINE);
+                if hot {
+                    cv.rrect(ground.x, ground.y, ground.w, ground.h, round::ROW, theme::fill_hover());
+                }
                 cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::dim() });
-                let time = if e.all_day { "All day".to_string() } else { crate::sys::ics::time_said(e.start, h24) };
+                let time = if e.all_day { "All day".to_string() } else { time_said(e.start, h24) };
                 let wt = if h24 { 48.0 } else { 62.0 };
                 cv.text(&time, r.x + 12.0, y, wt, LINE, &Text::new(11.5, theme::muted()).num());
-                cv.text(&e.title, r.x + 12.0 + wt, y, last - 16.0 - r.x - wt - 12.0, LINE, &Text::new(12.5, theme::text()));
-                // Only Hull's own can be taken away here.
+                cv.text(&e.title, r.x + 12.0 + wt, y, last - if hot { 40.0 } else { 16.0 } - r.x - wt - 12.0, LINE, &title_t());
                 if e.from == 0 {
-                    let x = R::new(last - 12.0, y + 1.0, 24.0, 24.0);
-                    let on = hover == Some(Hit::Drop(i));
-                    if on {
-                        cv.rrect(x.x, x.y, x.w, x.h, round::CHIP, theme::fill_hover());
+                    small(cv, last - 12.0, icon::CLOSE, 9.0, Hit::Drop(i));
+                    if hot {
+                        cv.icon(icon::PENCIL, last - 25.0, r.cy(), 13.0, if hover == Some(Hit::Edit(i)) { theme::text() } else { theme::muted() }, 1.7);
                     }
-                    cv.icon(icon::CLOSE, x.cx(), x.cy(), 9.0, if on { theme::text() } else { theme::muted() }, 1.8);
-                    hits.push((x, Hit::Drop(i)));
+                    hits.push((ground, Hit::Edit(i)));
                 }
                 y += LINE;
             }
@@ -440,6 +527,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_LBUTTONDOWN => {
             let (x, y) = util::lparam_point(lparam);
             let h = hit_at(x, y);
+            if h == Some(Hit::Type) {
+                let f = with_app(|a| (a.calendar.surf.dip(x, y).0, a.calendar.hits.iter().find(|h| h.1 == Hit::Type).map(|h| words(h.0))));
+                if let Some((x, Some(w))) = f {
+                    edit_with(|_, l| l.click(x - w.x, w.w, &title_t()));
+                }
+            }
             with_app(|a| a.calendar.pressed = h);
             gdi::invalidate(hwnd);
             LRESULT(0)
@@ -448,7 +541,21 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             let (x, y) = util::lparam_point(lparam);
             let pressed = with_app(|a| a.calendar.pressed.take()).flatten();
             gdi::invalidate(hwnd);
-            match hit_at(x, y).filter(|h| Some(*h) == pressed) {
+            let hit = hit_at(x, y).filter(|h| Some(*h) == pressed);
+            // Its row, which may be another once it is changed.
+            let on = match hit {
+                Some(Hit::Edit(i) | Hit::Drop(i)) => with_app(|a| a.calendar.listed.get(i).cloned()).flatten(),
+                _ => None,
+            };
+            // Whatever else is clicked, what was typed is kept.
+            let edited = if hit == Some(Hit::Type) { None } else { edit_over() };
+            match hit {
+                Some(Hit::Type) => {}
+                Some(Hit::Edit(i)) => {
+                    if on != edited {
+                        edit(i);
+                    }
+                }
                 Some(Hit::Prev) => go(-1),
                 Some(Hit::Next) => go(1),
                 Some(Hit::Today) => back_to_today(),
@@ -468,8 +575,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         add_to(d);
                     }
                 }
-                Some(Hit::Drop(i)) => {
-                    if let Some(e) = with_app(|a| a.calendar.listed.get(i).cloned()).flatten() {
+                Some(Hit::Drop(_)) => {
+                    if let Some(e) = on {
                         super::extras::event_drop(&e);
                     }
                     gdi::invalidate(hwnd);
@@ -483,7 +590,26 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             go(if delta > 0 { -1 } else { 1 });
             LRESULT(0)
         }
+        WM_CHAR => {
+            edit_with(|_, l| l.typed(wparam.0 as u32));
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
+            if with_app(|a| a.calendar.edit.is_some()).unwrap_or(false) {
+                match wparam.0 {
+                    0x1B => {
+                        with_app(|a| a.calendar.edit = None);
+                        gdi::invalidate(hwnd);
+                    }
+                    0x0D => {
+                        edit_over();
+                    }
+                    k => {
+                        edit_with(|h, l| l.key(h, k as u32));
+                    }
+                }
+                return LRESULT(0);
+            }
             match wparam.0 {
                 0x1B => close(),
                 0x25 | 0x21 => go(-1),

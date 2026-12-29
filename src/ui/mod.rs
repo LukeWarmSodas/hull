@@ -38,6 +38,7 @@ pub mod focus;
 pub mod gdi;
 pub mod island;
 pub mod launcher;
+pub mod line;
 pub mod notif;
 pub mod drop;
 pub mod icons;
@@ -379,11 +380,18 @@ pub fn run(opts: Options) {
     let clip_on = hears_copies(&config::get());
     sys::clip::listen(tb_hwnd, clip_on);
     drop::register(tb_hwnd);
+    if let Some(bar) = with_app(|a| a.topbar.hwnd) {
+        drop::register_bar(bar);
+    }
 
     // The search index and the notification watcher, off the UI thread.
     spawn("hull-index", || sys::index::follow(|n| post_mail(Mail::Index(n))));
     notif::start_watcher();
     follow_kept();
+    // Pictures and films have made-up ones.
+    if !film::on() && !std::env::args().any(|a| a == "--shots") {
+        extras::follow_in_use();
+    }
 
     if let Some(secs) = opts.quit_after {
         unsafe {
@@ -1175,7 +1183,7 @@ fn follow_kept() {
                     break;
                 }
             }
-            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, extras::look_in_use), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, see_through)] {
+            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, see_through)] {
                 if ids.contains(&(k as usize)) {
                     ui_call(f);
                 }

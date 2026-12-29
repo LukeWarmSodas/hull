@@ -251,7 +251,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 | Processor, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
-| To-do list | `+ send the invoice` in the search. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
+| To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
 | AI limits | How much of a plan is used (see below) |
@@ -261,7 +261,7 @@ in iCal format"; Outlook and iCloud have the same). Repeating events and time zo
 
 ## The island
 
-Beside the date and time it shows what matters now: a code to copy, a running timer, an appointment within half an hour, what
+Beside the date and time it shows what matters now: a code to copy, a running timer, today's or tomorrow's next appointment, what
 uses the microphone or the camera, and what plays if you like. Two at most, the most pressing first; each can be clicked, and
 each can be switched off (Settings > Island). It can sit on the dock too: drag it there, or choose the dock in Settings.
 
@@ -601,6 +601,8 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   drag out leaves the shelf, unless Settings > Layout > *Keep what I drag out* is on.
 - Files still wait there after Hull restarts. Only what had no file of its own is kept by Hull, in
   `%LOCALAPPDATA%\Hull\shelf`, and cleared away at a later start, once it has left the shelf.
+- **To move it** among the items of the top bar or the dock's ends: right-click it, or Settings > Layout > *Move the shelf to*. There it
+  always shows and can be dragged like any item (with files on it, a drag takes those out). "Put beside the apps" brings it back.
 - **To turn it off**: Settings > Layout > *Hold dragged files* > Off (`[dock] shelf = "off"`). "Always" keeps the tile there.
 
 ## The colour picker
@@ -661,7 +663,8 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   by its scroll bar, and with PgUp/PgDn/Home/End.
 - **The clock** (or the island, when it shows nothing) opens a month calendar under it. ‹ › or the wheel change the
   month, the month's name goes back to today, and Esc closes it. Days with something on have a dot; click one to see it
-  below, and the + to add something. The week starts on the day Windows' region settings
+  below, and the + to add something. Click one of Hull's own to change it: its day, time and title are one line of text
+  (`29 dec 15:00 Dentist`; `tomorrow 16:00 Dentist` moves it), Enter keeps it, Esc does not. The week starts on the day Windows' region settings
   say.
 - **Tray icons** take a click, a double click and a right click as on Windows' taskbar. While a menu or panel an icon
   opened is showing, the dock or the bar (and the arrow's panel) stays out. Explorer's own old battery, sound and network

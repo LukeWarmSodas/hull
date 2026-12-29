@@ -1,4 +1,4 @@
-//! Files dragged onto the dock. Held over a window's tile for a moment, that window comes forward (so they can be dropped into
+//! Files dragged onto the dock, or the bar when the shelf is there. Held over a window's tile for a moment, that window comes forward (so they can be dropped into
 //! it); let go on a tile, the files open in that app; let go on the shelf (`shelf`), they wait there.
 
 use std::cell::{Cell, RefCell};
@@ -24,6 +24,8 @@ const RAISE_MS: u128 = 600;
 struct Target {
     /// The dock's `HWND`, as a number: the object may hold nothing that belongs to one thread.
     dock: isize,
+    /// It is a bar, not a dock: only the shelf takes anything there.
+    bar: bool,
 }
 
 // What is dragged over the dock. There is one drag at a time, and OLE calls a target on the thread that registered it.
@@ -42,12 +44,28 @@ thread_local! {
 pub fn register(dock: HWND) {
     unsafe {
         let _ = OleInitialize(None);
-        let t: IDropTarget = Target { dock: dock.0 as isize }.into();
+        let t: IDropTarget = Target { dock: dock.0 as isize, bar: false }.into();
         match RegisterDragDrop(dock, &t) {
             Ok(()) => crate::log!("dock: files can be dropped on its tiles"),
             Err(e) => crate::log!("dock: file drops not available: {e}"),
         }
     }
+}
+
+/// The same for a bar.
+pub fn register_bar(bar: HWND) {
+    unsafe {
+        let _ = OleInitialize(None);
+        let t: IDropTarget = Target { dock: bar.0 as isize, bar: true }.into();
+        if let Err(e) = RegisterDragDrop(bar, &t) {
+            crate::log!("bar: file drops not available: {e}");
+        }
+    }
+}
+
+/// The shelf, wherever its tile is.
+fn is_shelf(t: Hit) -> bool {
+    matches!(t, Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf))
 }
 
 impl Target {
@@ -61,13 +79,14 @@ impl Target {
         unsafe {
             let _ = ScreenToClient(self.dock(), &mut p);
         }
-        super::taskbar::drop_at(self.dock(), p.x, p.y).filter(|t| *t != Hit::Shelf || SHELF.get())
+        let at = if self.bar { super::topbar::drop_at(self.dock(), p.x, p.y).map(Hit::Item) } else { super::taskbar::drop_at(self.dock(), p.x, p.y) };
+        at.filter(|t| !is_shelf(*t) || SHELF.get())
     }
 
     /// What a drop on a tile would do, from what the program allows.
     fn effect(&self, tile: Option<Hit>, allowed: DROPEFFECT) -> DROPEFFECT {
         match tile {
-            Some(Hit::Shelf) => files::answer(allowed),
+            Some(t) if is_shelf(t) => files::answer(allowed),
             Some(_) if FILES.get() => DROPEFFECT_COPY,
             // A picture or a text is for the window, not for its tile: that comes forward to take it.
             _ => DROPEFFECT_NONE,
@@ -89,13 +108,21 @@ impl Target {
             _ => None,
         };
         OVER.set(next);
-        super::taskbar::drop_hover(self.dock(), tile);
+        self.light(tile);
         tile
+    }
+
+    fn light(&self, tile: Option<Hit>) {
+        if self.bar {
+            super::topbar::drop_hover(self.dock(), tile.map(|_| super::topbar::Hit::Shelf));
+        } else {
+            super::taskbar::drop_hover(self.dock(), tile);
+        }
     }
 
     fn gone(&self) {
         OVER.set(None);
-        super::taskbar::drop_hover(self.dock(), None);
+        self.light(None);
     }
 }
 
@@ -107,7 +134,8 @@ impl IDropTarget_Impl for Target_Impl {
         SHELF.set(super::shelf::on() && !super::shelf::dragging_out() && d.is_some_and(files::can_take));
         OVER.set(None);
         super::autohide::wake();
-        if SHELF.get() {
+        // Over a bar without it nothing can be let go, so it does not come out on the dock.
+        if SHELF.get() && (!self.bar || super::shelf::on_bar()) {
             super::shelf::offer();
         }
         let tile = self.over(pt);
@@ -162,7 +190,7 @@ impl IDropTarget_Impl for Target_Impl {
             return Ok(());
         }
         let done = match tile {
-            Some(Hit::Shelf) => super::shelf::take(files::take(d)),
+            Some(t) if is_shelf(t) => super::shelf::take(files::take(d)),
             Some(t) => open_in(t, &files::files_of(d)),
             None => false,
         };

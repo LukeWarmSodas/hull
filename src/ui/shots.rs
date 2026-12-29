@@ -907,11 +907,19 @@ fn extra_steps() -> Vec<Step> {
     for (d, n) in [(Detail::Screens, "screens"), (Detail::Load, "load"), (Detail::Weather, "weather"), (Detail::Timer, "timer"), (Detail::Todo, "todo"), (Detail::Limits, "limits")] {
         v.push(step_(&[(Win::Quick, &format!("extras-page-{n}"))], move || quick::shot(Some(d), "", 0)));
     }
+    v.push(step_(&[], || quick::shot(Some(Detail::Todo), "", 0)));
+    v.push(step_(&[(Win::Quick, "extras-todo-hover")], || quick::shot_todo("hover")));
+    v.push(step_(&[(Win::Quick, "extras-todo-edit")], || quick::shot_todo("edit")));
+    v.push(step_(&[], || quick::shot_todo("menu")));
+    v.push(step_(&[(Win::Menu, "extras-todo-menu")], || {}));
     v.push(step_(&[], || {
+        super::menu::close();
         quick::close(false);
         super::calendar::open();
     }));
     v.push(step_(&[(Win::Calendar, "extras-calendar")], || {}));
+    v.push(step_(&[(Win::Calendar, "extras-calendar-hover")], || super::calendar::shot(false)));
+    v.push(step_(&[(Win::Calendar, "extras-calendar-edit")], || super::calendar::shot(true)));
     v.push(step_(&[], || {
         super::calendar::close();
         super::capture::shot(false);
@@ -1202,7 +1210,28 @@ fn shelf_steps() -> Vec<Step> {
     }));
     v.push(step_(&[(Win::Dock, "shelf-bar-end")], || {}));
     v.push(step_(&[(Win::Dock, "shelf-off")], look(|c| c.dock_shelf = "off".into())));
-    v.push(step_(&[], super::settings::open));
+    // Among the items of the bar and the dock's ends.
+    for (name, offered) in [("empty", false), ("offered", true), ("one", false), ("some", false)] {
+        v.push(step_(&[], move || {
+            look(|c| {
+                c.right = list(&["shelf", "bell", "clock"]);
+                c.dock_right = vec![];
+            })();
+            shot(match name { "one" => &ONE, "some" => &SOME, _ => &[] }, offered);
+        }));
+        v.push(step_(&[(Win::Top, &format!("shelf-item-{name}"))], || {}));
+        v.push(step_(&[], look(|c| {
+            c.right = vec![];
+            c.dock_right = list(&["shelf", "bell", "clock"]);
+        })));
+        v.push(step_(&[(Win::Dock, &format!("shelf-item-dock-{name}"))], || {}));
+    }
+    v.push(step_(&[], shelf::open));
+    v.push(step_(&[(Win::SceneBottom, "shelf-item-panel")], || {}));
+    v.push(step_(&[], || {
+        shelf::close();
+        super::settings::open();
+    }));
     v.push(step_(&[], || super::settings::shot("find:shelf", 0.0)));
     v.push(step_(&[(Win::Settings, "shelf-settings")], || {}));
     v

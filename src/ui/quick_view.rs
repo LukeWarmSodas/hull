@@ -5,6 +5,7 @@
 use super::anim;
 use super::config::{self, PAGE, Size};
 use super::draw::{self, R, Text, icon, round, theme};
+use super::line::Line;
 use super::extras::{self, Tell};
 use super::quick::{Act, Detail, Snapshot};
 use crate::sys::{self, bt, extra, media::Now, mixer, status::RadioOn, wifi};
@@ -114,6 +115,8 @@ pub struct View {
     /// A timer is there (running or held).
     pub timer: bool,
     pub todos: Vec<sys::plans::Todo>,
+    /// The one whose text is being changed.
+    pub edit: Option<(usize, Line)>,
     pub events: Vec<sys::ics::Event>,
     pub limits: Vec<sys::limits::Account>,
     /// Whole addresses show; and Claude Code is connected, whether it has said anything yet or not.
@@ -617,8 +620,9 @@ fn day_column(c: &mut draw::Canvas, d: &sys::weather::Day, today: i64, r: R) {
 
 fn todo_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Act)>) {
     let Some(t) = v.todos.get(i) else { return };
-    let (act, drop) = (Act::Todo(i), Act::TodoDrop(i));
-    let hot = v.hot(act) || v.hot(drop);
+    let (act, drop, edit) = (Act::Todo(i), Act::TodoDrop(i), Act::TodoEdit(i));
+    let line = v.edit.as_ref().filter(|e| e.0 == i).map(|e| &e.1);
+    let hot = line.is_none() && (v.hot(act) || v.hot(drop) || v.hot(edit));
     row_bg(c, r, hot, false);
     let b = R::new(r.x + 10.0, r.cy() - 8.0, 16.0, 16.0);
     if t.done {
@@ -627,22 +631,48 @@ fn todo_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, A
     } else {
         c.rrect(b.x, b.y, b.w, b.h, 5.0, theme::fill_sel().alpha(if hot { 2.6 } else { 1.8 }));
     }
-    let text = Text::new(12.5, if t.done { theme::faint() } else { theme::text() });
-    let w = r.w - 36.0 - 30.0;
+    let mut small = |c: &mut draw::Canvas, at: f32, ic: &'static str, size: f32, act: Act| {
+        let x = R::new(r.right() - at, r.cy() - 12.0, 24.0, 24.0);
+        if v.hot(act) {
+            c.rrect(x.x, x.y, x.w, x.h, round::CHIP, theme::fill_sel());
+        }
+        c.icon(ic, x.cx(), x.cy(), size, if v.hot(act) { theme::text() } else { theme::muted() }, 1.8);
+        hits.push((x, act));
+    };
+    if let Some(l) = line {
+        // Changed where it stands: its words stay where they were.
+        small(c, 30.0, icon::CHECK, 13.0, edit);
+        let f = R::new(r.x + 30.0, r.y + 1.0, r.w - 30.0 - 34.0, r.h - 2.0);
+        c.field(f, false, true);
+        l.draw(c, todo_words(f), &todo_t());
+        hits.extend([(f, Act::TodoType(i)), (R::new(r.x, r.y, 30.0, r.h), act)]);
+        return;
+    }
+    let text = if t.done { todo_t().color(theme::faint()) } else { todo_t() };
+    let w = r.w - 36.0 - if hot { 58.0 } else { 12.0 };
     c.text(&t.text, r.x + 36.0, r.y, w, r.h, &text);
     if t.done {
         let tw = draw::measure(&t.text, &text).min(w);
         c.rect(r.x + 36.0, r.cy(), tw, 1.0, theme::faint());
     }
     if hot {
-        let x = R::new(r.right() - 30.0, r.cy() - 12.0, 24.0, 24.0);
-        if v.hot(drop) {
-            c.rrect(x.x, x.y, x.w, x.h, round::CHIP, theme::fill_sel());
-        }
-        c.icon(icon::CLOSE, x.cx(), x.cy(), 10.0, theme::muted(), 1.8);
-        hits.push((x, drop));
+        small(c, 30.0, icon::CLOSE, 10.0, drop);
+        small(c, 55.0, icon::PENCIL, 13.0, edit);
     }
     hits.push((r, act));
+}
+
+fn todo_t() -> Text {
+    Text::new(12.5, theme::text())
+}
+/// Where the words are in the field one is changed in.
+fn todo_words(f: R) -> R {
+    R::new(f.x + 6.0, f.y, f.w - 12.0, f.h)
+}
+/// The caret goes where the field `f` was clicked.
+pub fn todo_click(l: &mut Line, f: R, x: f32) {
+    let w = todo_words(f);
+    l.click(x - w.x, w.w, &todo_t());
 }
 
 fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
@@ -1437,7 +1467,8 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     }
     // The list, scrolled and clipped.
     let (_, list_h, shown) = detail_height(v, d);
-    let clip = R::new(x0 - 6.0, M + PAD + HEAD_H - 4.0, INNER + 12.0, shown);
+    // As wide as the row under it.
+    let clip = R::new(M + FOOT_GAP, M + PAD + HEAD_H - 4.0, W - FOOT_GAP * 2.0, shown);
     let mut own: Vec<(R, Act)> = Vec::new();
     c.scrolled(clip, v.scroll, list_h - shown - v.scroll, |c| {
         let mut y = clip.y - v.scroll;
@@ -1572,9 +1603,9 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
                 b(Act::Pin(false), "No", p.right() - 70.0, 56.0, p.y + 38.0, false, false, c, hits);
             }
         }
-        Row::Button(act, label, ic) => row_button(c, v, *act, label, ic, R::new(r.x + 6.0, r.y + 4.0, r.w - 12.0, r.h - 4.0), hits),
+        Row::Button(act, label, ic) => row_button(c, v, *act, label, ic, R::new(r.x, r.y + 4.0, r.w, r.h - 4.0), hits),
         Row::TodoDo => {
-            let p = R::new(r.x + 6.0, r.y + 4.0, r.w - 12.0, r.h - 4.0);
+            let p = R::new(r.x, r.y + 4.0, r.w, r.h - 4.0);
             let done = v.todos.iter().any(|t| t.done);
             let w = if done { (p.w - 6.0) / 2.0 } else { p.w };
             row_button(c, v, Act::TodoAdd, "Add something", icon::PLUS, R::new(p.x, p.y, w, p.h), hits);
@@ -1582,7 +1613,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
                 row_button(c, v, Act::TodoClear, "Clear what is done", icon::TRASH, R::new(p.right() - w, p.y, w, p.h), hits);
             }
         }
-        Row::Volume => slider(c, v, "volume", R::new(r.x + 6.0, r.y + 2.0, r.w - 12.0, 40.0), hits),
+        Row::Volume => slider(c, v, "volume", R::new(r.x, r.y + 2.0, r.w, 40.0), hits),
         Row::Output(i) => {
             if let Some(o) = v.sound.outputs.get(*i) {
                 output_row(c, v, *i, o, r, hits);
@@ -1610,7 +1641,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let Some(s) = v.lights.get(*i) else { return };
             let name = if s.way == sys::monitors::Way::Hdr { format!("{} (HDR)", s.name) } else { s.name.clone() };
             c.text(&name, r.x + 8.0, r.y, r.w - 16.0, 22.0, &Text::new(12.0, theme::text()).w(500));
-            let b = R::new(r.x + 6.0, r.y + 22.0, r.w - 12.0, 34.0);
+            let b = R::new(r.x, r.y + 22.0, r.w, 34.0);
             bar(c, b, Some(s.percent as f32 / 100.0), false, true, |c, x, y, col| c.icon(icon::SUN, x, y, 17.0, col, 1.8));
             hits.push((b, Act::Screen(*i)));
         }
@@ -1671,7 +1702,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.text(&full, r.x, r.y + 46.0, r.w, 18.0, &Text::new(12.0, theme::muted()).center());
             meter(c, R::new(r.x + 30.0, r.y + 71.0, r.w - 60.0, 5.0), level, theme::accent());
         }
-        Row::Buttons => timer_buttons(c, v, R::new(r.x + 6.0, r.y + 5.0, r.w - 12.0, 30.0), hits),
+        Row::Buttons => timer_buttons(c, v, R::new(r.x, r.y + 5.0, r.w, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
         Row::Plan(a) => {
             let Some(p) = v.limits.get(*a) else { return };

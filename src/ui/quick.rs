@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::anim::{self, Curve, Presence, Tween};
 use super::draw::{self, R, Surface, icon};
 use super::focus::{self, Go};
+use super::line::Line;
 use super::menu::{self, Entry, Mark};
 use super::quick_view::{self as view, M, Placed, View, W, radio_on};
 use super::{App, Mail, config, gdi, post_mail, spawn, ui_call, with_app};
@@ -101,6 +102,9 @@ pub enum Act {
     /// The to-do list: tick one off, take one away, take away what is done, write a new one.
     Todo(usize),
     TodoDrop(usize),
+    /// Changes its text, or is done with that; and the field it is changed in.
+    TodoEdit(usize),
+    TodoType(usize),
     TodoClear,
     TodoAdd,
     /// The place whose weather is shown.
@@ -297,6 +301,8 @@ pub struct Quick {
     settle: Settle,
     error: Option<(String, String)>,
     password: String,
+    /// Something to do whose text is being changed: which, what it was, and what it is by now.
+    edit: Option<(usize, String, Line)>,
     reveal: bool,
     devices: Option<Vec<bt::Device>>,
     found: Vec<bt::Device>,
@@ -373,6 +379,7 @@ impl Quick {
             settle: Settle::default(),
             error: None,
             password: String::new(),
+            edit: None,
             reveal: false,
             devices: None,
             found: Vec::new(),
@@ -426,6 +433,20 @@ fn set_mic(mic: Option<bool>) {
             redraw(a);
         }
     });
+}
+
+/// Windows says whether the microphone is muted (None: there is none). `pressed`: somebody changed it just now, with a key of
+/// the keyboard or in another program, and that is said as when it is changed here.
+pub fn mic_told(muted: Option<bool>, pressed: bool) {
+    let was = with_app(|a| a.quick.mic_muted).flatten();
+    set_mic(muted);
+    if let (true, Some(was), Some(m)) = (pressed, was, muted) && was != m {
+        mic_hint(m);
+    }
+}
+
+fn mic_hint(muted: bool) {
+    super::island::hint(if muted { icon::MIC_OFF } else { icon::MIC }, if muted { "Microphone muted" } else { "Microphone on" });
 }
 
 /// The panel and everything that may show a control.
@@ -774,8 +795,8 @@ fn media_heard() {
     });
 }
 
-/// Once a second: while open, follow what is playing and the programs with sound; and on the bar, the microphone and the
-/// keyboard layout, which change without telling anyone.
+/// Once a second: while open, follow what is playing and the programs with sound; and on the bar, the keyboard layout, which
+/// changes without telling anyone.
 pub fn tick() {
     let Some((open, detail)) = with_app(|a| (a.quick.pres.open, a.quick.detail)) else { return };
     let c = config::get();
@@ -791,9 +812,6 @@ pub fn tick() {
         }
     }
     let shown = |id: &str| c.zone_of(id).is_some();
-    if shown("mic") {
-        set_mic(mixer::mic_muted());
-    }
     if shown("keyboard") && !open {
         let l = extra::layout_of(unsafe { GetForegroundWindow() }).short;
         with_app(|a| {
@@ -923,6 +941,7 @@ fn ask_for(d: Option<Detail>) {
 }
 
 pub fn close(animate: bool) {
+    edit_over();
     if with_app(|a| a.quick.pres.open).unwrap_or(false) {
         super::tips::close();
     }
@@ -1099,7 +1118,26 @@ fn set_snapshot_radio(a: &mut App, kind: RadioKind, on: bool) {
     }
 }
 
+/// The text that was being changed is what it is now. Returns which it was.
+fn edit_over() -> Option<usize> {
+    let (i, old, line) = with_app(|a| a.quick.edit.take()).flatten()?;
+    super::extras::todo_edit(i, &old, &line.text);
+    with_app(|a| gdi::invalidate(a.quick.hwnd));
+    Some(i)
+}
+
+/// Has `f` change the text that is being changed, outside `with_app`. False: none is.
+fn edit_with(f: impl FnOnce(HWND, &mut Line)) -> bool {
+    let Some((hwnd, (i, old, mut line))) = with_app(|a| Some((a.quick.hwnd, a.quick.edit.take()?))).flatten() else { return false };
+    f(hwnd, &mut line);
+    with_app(|a| a.quick.edit = Some((i, old, line)));
+    gdi::invalidate(hwnd);
+    true
+}
+
 pub fn act(which: Act) {
+    // Whatever else is clicked, what was typed is kept.
+    let edited = if matches!(which, Act::TodoType(_)) { None } else { edit_over() };
     let hwnd = with_app(|x| x.quick.hwnd).unwrap_or_default();
     match which {
         Act::Toggle("wifi" | "bluetooth") => {
@@ -1206,7 +1244,7 @@ pub fn act(which: Act) {
             let m = !with_app(|x| x.quick.mic_muted).flatten().unwrap_or(false);
             if mixer::set_mic_muted(m) {
                 set_mic(Some(m));
-                super::island::hint(if m { icon::MIC_OFF } else { icon::MIC }, if m { "Microphone muted" } else { "Microphone on" });
+                mic_hint(m);
             } else {
                 super::island::hint(icon::MIC_OFF, "No microphone");
             }
@@ -1285,6 +1323,15 @@ pub fn act(which: Act) {
         Act::TimerStop => super::extras::timer_stop(),
         Act::Todo(i) => super::extras::todo_tick(i),
         Act::TodoDrop(i) => super::extras::todo_drop(i),
+        Act::TodoEdit(i) if edited == Some(i) => {}
+        Act::TodoEdit(i) => {
+            with_app(|a| {
+                let Some(text) = a.extras.plans.todos.get(i).map(|t| t.text.clone()) else { return };
+                a.quick.edit = Some((i, text.clone(), Line::new(&text)));
+                gdi::invalidate(a.quick.hwnd);
+            });
+        }
+        Act::TodoType(_) => {}
         Act::TodoClear => super::extras::todo_clear_done(),
         Act::TodoAdd => {
             close(false);
@@ -2331,6 +2378,7 @@ fn view_of(a: &App) -> View {
         weather: a.extras.weather.clone(),
         timer: a.extras.timer.is_some(),
         todos: a.extras.plans.todos.clone(),
+        edit: q.edit.as_ref().and_then(|(i, old, l)| Some((super::extras::todo_at(&a.extras.plans, *i, old)?, l.clone()))),
         events: {
             let now = super::extras::now();
             a.extras.events(now - 5, now + 7 * sys::when::DAY).into_iter().take(4).collect()
@@ -2623,6 +2671,11 @@ fn context_menu(x: i32, y: i32) {
                 _ => act(Act::WindowsSettings(Detail::Bluetooth)),
             }, back);
         }
+        Some(Act::Todo(i) | Act::TodoEdit(i) | Act::TodoDrop(i)) => {
+            let e = vec![Entry::item(1, icon::PENCIL, "Edit"), Entry::item(2, icon::TRASH, "Remove")];
+            let text = with_app(|a| a.extras.plans.todos.get(i).map(|t| t.text.clone())).flatten().unwrap_or_default();
+            menu::open((text, String::new(), Some(Mark::Icon(icon::TODO))), e, at, move |id| act(if id == 1 { Act::TodoEdit(i) } else { Act::TodoDrop(i) }), back);
+        }
         _ => {
             let here = control_at(x, y);
             // A control of the grid; elsewhere on the panel (or on a page), the control centre's own menu.
@@ -2787,6 +2840,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         super::itemdrag::press(super::itemdrag::Source::Control(k.id.to_string()));
                     }
                 }
+                Some((Act::TodoType(i), dx)) => {
+                    let f = rect_of(Act::TodoType(i)).unwrap_or(R::new(0.0, 0.0, 0.0, 0.0));
+                    edit_with(|_, l| view::todo_click(l, f, dx));
+                }
                 Some((which, dx)) if slides(which) => {
                     with_app(|a| a.quick.drag = Some(which));
                     drag_to(which, dx);
@@ -2916,6 +2973,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_CHAR => {
+            if edit_with(|_, l| l.typed(wparam.0 as u32)) {
+                return LRESULT(0);
+            }
             // The Wi-Fi password, while its field shows.
             let ch = char::from_u32(wparam.0 as u32).filter(|c| !c.is_control());
             let typed = with_app(|a| {
@@ -2945,7 +3005,29 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_KEYDOWN => {
             let (field, detail, sel, key) = with_app(|a| (field_of(&a.quick), a.quick.detail, a.quick.sel.is_some(), key_of(&a.quick))).unwrap_or((None, None, false, None));
             let down = |vk: i32| unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(vk) } < 0;
+            // Changing a text: Enter keeps it, Esc leaves it as it was.
+            if with_app(|a| a.quick.edit.is_some()).unwrap_or(false) {
+                match wparam.0 as u32 {
+                    0x1B => {
+                        with_app(|a| a.quick.edit = None);
+                        gdi::invalidate(hwnd);
+                    }
+                    0x0D => {
+                        edit_over();
+                    }
+                    k => {
+                        edit_with(|h, l| l.key(h, k));
+                    }
+                }
+                return LRESULT(0);
+            }
             match wparam.0 as u32 {
+                // F2 and Del, as for a file.
+                k @ (0x71 | 0x2E) if matches!(key, Some(Act::Todo(_))) => {
+                    if let Some(Act::Todo(i)) = key {
+                        act(if k == 0x71 { Act::TodoEdit(i) } else { Act::TodoDrop(i) });
+                    }
+                }
                 // Esc: out of the field, then the page, then the panel.
                 0x1B if detail.is_some() && sel => {
                     with_app(|a| open_row(&mut a.quick, None));
@@ -2967,6 +3049,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 k @ (0x0D | 0x20) if k == 0x0D || field.is_none() => {
                     if let Some(key) = key {
                         press_key(key);
+                        // The space that began it is not a letter of the text.
+                        if matches!(key, Act::TodoEdit(_)) {
+                            let mut m = MSG::default();
+                            unsafe {
+                                let _ = PeekMessageW(&mut m, Some(hwnd), WM_CHAR, WM_CHAR, PM_REMOVE);
+                            }
+                        }
                     }
                 }
                 // The menu key: what a right click offers.
@@ -2995,6 +3084,25 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+/// Screenshot mode: something to do under a pretend pointer ("hover"), being changed ("edit"), or its menu ("menu").
+pub fn shot_todo(what: &str) {
+    match what {
+        "hover" => {
+            with_app(|a| a.quick.hover = Some(Act::Todo(0)));
+        }
+        "edit" => act(Act::TodoEdit(0)),
+        "menu" => {
+            edit_over();
+            if let Some(r) = rect_of(Act::Todo(0)) {
+                let s = with_app(|a| a.quick.surf.scale).unwrap_or(1.0);
+                context_menu((r.cx() * s) as i32, (r.cy() * s) as i32);
+            }
+        }
+        _ => {}
+    }
+    with_app(|a| gdi::invalidate(a.quick.hwnd));
 }
 
 /// Screenshot mode: networks and devices being looked for.

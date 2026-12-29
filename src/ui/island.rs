@@ -128,8 +128,9 @@ enum Tone {
     Good,
 }
 
-/// The longest a title gets in there (DIPs).
+/// The longest a title gets in there (DIPs); an appointment has its time before it.
 const PART_W: f32 = 130.0;
+const EVENT_W: f32 = 200.0;
 const PART_GAP: f32 = 12.0;
 
 /// What the idle island shows, from left to right: at most one thing before the clock and one after it, the most pressing
@@ -147,9 +148,10 @@ pub fn parts(a: &App) -> Vec<Part> {
     }
     if c.island_shows("event") {
         let now = super::extras::now();
-        if let Some(e) = x.next(now).filter(|e| e.start - now <= 30) {
-            let said = if e.start <= now { "now".to_string() } else { format!("{} min", e.start - now) };
-            v.push(part("event", icon::CALENDAR, format!("{said}  {}", e.title), if e.start - now <= 5 { Tone::Warn } else { Tone::Plain }));
+        if let Some(e) = x.next(now)
+            && let Some(when) = super::extras::nears(&e, now, c.clock_24h)
+        {
+            v.push(part("event", icon::CALENDAR, format!("{when}  {}", e.title), if !e.all_day && e.start - now <= 5 { Tone::Warn } else { Tone::Plain }));
         }
     }
     if let Some(m) = a.quick.media.as_ref().filter(|m| c.island_shows("media") && m.playing) {
@@ -189,7 +191,7 @@ fn part_width(p: &Part) -> f32 {
     match p.id {
         "clock" => clock_width(),
         _ if p.text.is_empty() => 14.0,
-        _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(PART_W),
+        _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
     }
 }
 

@@ -11,13 +11,18 @@ use super::{App, gdi, with_app};
 use crate::sys::tasks::Picture;
 use crate::util;
 
-const W: f32 = 236.0;
-const ROW: f32 = 32.0;
+/// It is as wide as what it says, between these.
+const W: (f32, f32) = (148.0, 260.0);
+const ROW: f32 = 30.0;
 /// The space between two groups.
-const SEP: f32 = 10.0;
+const SEP: f32 = 8.0;
 const PAD: f32 = 6.0;
-/// The header, with the space under it.
-const HEAD: f32 = 52.0;
+/// The header, with the space under it: with a line under the name, and without.
+const HEAD: (f32, f32) = (46.0, 36.0);
+/// Where a row's words begin, and the room after them (a tick needs more).
+const WORDS: f32 = 34.0;
+const AFTER: f32 = 12.0;
+const TICK: f32 = 20.0;
 /// Room around the panel for its shadow.
 const M: f32 = 26.0;
 
@@ -70,6 +75,7 @@ pub struct Menu {
     keyed: bool,
     pressed: Option<usize>,
     rows: Vec<(R, usize)>,
+    w: f32,
     origin: (i32, i32),
     /// Where it grows from, in its own DIPs (the middle of the tile's edge).
     from: (f32, f32),
@@ -95,6 +101,7 @@ impl Menu {
             keyed: false,
             pressed: None,
             rows: Vec::new(),
+            w: W.1,
             origin: (0, 0),
             from: (0.0, 0.0),
             slide: (0.0, 0.0),
@@ -104,13 +111,37 @@ impl Menu {
     }
 }
 
-/// How far down the menu what comes after these entries begins. Pure.
+/// How far below its header the menu what comes after these entries begins. Pure.
 fn below(entries: &[Entry]) -> f32 {
-    HEAD + entries.iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>()
+    entries.iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>()
 }
 
-fn height(entries: &[Entry]) -> f32 {
-    below(entries) + PAD
+/// How high the header is over a line like this. Pure.
+fn head(line: &str) -> f32 {
+    if line.is_empty() { HEAD.1 } else { HEAD.0 }
+}
+
+fn name_t() -> Text {
+    Text::new(13.0, theme::text()).w(600)
+}
+fn line_t() -> Text {
+    Text::new(11.5, theme::muted())
+}
+
+/// Where the header's words begin: over the rows', or beside the larger logo two lines have room for.
+fn head_words(line: &str) -> f32 {
+    PAD + WORDS + if line.is_empty() { 0.0 } else { 4.0 }
+}
+
+/// How wide it is with these: every row is read whole when there is room.
+fn width((name, line, _): &(String, String, Option<Mark>), entries: &[Entry]) -> f32 {
+    let rows = entries.iter().map(|e| match e {
+        Entry::Sep => 0.0,
+        // Measured as it is when chosen, which is a little wider.
+        Entry::Item { label, on, .. } => PAD * 2.0 + WORDS + AFTER + draw::measure(label, &Text::new(13.0, theme::text()).w(500)) + if *on { TICK } else { 0.0 },
+    });
+    let top = head_words(line) + PAD + AFTER + draw::measure(name, &name_t()).max(draw::measure(line, &line_t()));
+    rows.fold(top, f32::max).ceil().clamp(W.0, W.1)
 }
 
 /// Where a menu `w`×`h` goes when opened at a point: its corner there, kept on the screen `s`. Pure.
@@ -131,23 +162,24 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
     }
     with_app(|a| {
         let m = &mut a.menu;
-        let h = height(&entries);
-        let (pw, ph) = (m.surf.px(W), m.surf.px(h));
+        let (w, h) = (width(&header, &entries), head(&header.1) + below(&entries) + PAD);
+        let (pw, ph) = (m.surf.px(w), m.surf.px(h));
         let gap = m.surf.px(super::screens::GAP);
         let (x, y) = match at {
             At::Bar(a) => {
-                m.from = a.origin(W, h, M);
+                m.from = a.origin(w, h, M);
                 m.slide = a.toward(4.0);
                 a.place(pw, ph, gap)
             }
             At::Point(px, py) => {
                 let p = at_point((px, py), gdi::monitor_at(px, py), pw, ph, gap);
-                m.from = (M + if p.0 < px - 4 { W } else { 0.0 }, M + if p.1 < py - 4 { h } else { 0.0 });
+                m.from = (M + if p.0 < px - 4 { w } else { 0.0 }, M + if p.1 < py - 4 { h } else { 0.0 });
                 m.slide = (0.0, 0.0);
                 p
             }
         };
         m.origin = (x - m.surf.px(M), y - m.surf.px(M));
+        m.w = w;
         m.header = header;
         m.entries = entries;
         m.sel = None;
@@ -206,51 +238,57 @@ fn render(a: &mut App) {
         }
         return;
     }
-    let h = height(&m.entries);
     let (sel, pressed) = (m.sel, m.pressed);
     let (name, line, logo) = m.header.clone();
     let entries = m.entries.clone();
+    let (w, top) = (m.w, head(&line));
+    let h = top + below(&entries) + PAD;
     let reduced = anim::reduced();
     let (fx, fy) = m.from;
     let slide = m.slide;
     let mut rows = Vec::new();
-    m.glow.to(sel.map(|i| M + below(&m.entries[..i])), m.keyed);
+    m.glow.to(sel.map(|i| M + top + below(&m.entries[..i])), m.keyed);
     let (gy, lit) = m.glow.seen();
-    m.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
+    m.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         // Grows out of the tile: from 96 % at the edge nearest it.
         let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
-            c.panel(M, M, W, h, round::SMALL);
-            // Header: the app's logo and name, and a quieter line under it, over the rows' icons and names.
-            let hx = M + 13.0;
-            let icon_sz = 26.0;
-            let iy = M + 13.0;
+            c.panel(M, M, w, h, round::SMALL);
+            // Header: the app's logo and name over the rows' icons and names, with a quieter line under it when there is one.
+            let small = line.is_empty();
+            let icon_sz = if small { 20.0 } else { 26.0 };
+            let hx = M + PAD + 17.0 - icon_sz / 2.0;
+            let iy = M + if small { PAD + 4.0 } else { PAD + 5.0 };
             match logo {
                 Some(Mark::Picture(p)) => c.picture(&p, hx, iy, icon_sz, 1.0),
                 Some(Mark::Icon(i)) => {
                     c.rrect(hx, iy, icon_sz, icon_sz, round::CHIP, theme::fill());
-                    c.icon(i, hx + icon_sz / 2.0, iy + icon_sz / 2.0, 15.0, theme::text(), 1.8);
+                    c.icon(i, hx + icon_sz / 2.0, iy + icon_sz / 2.0, if small { 13.0 } else { 15.0 }, theme::text(), 1.8);
                 }
                 None => c.letter_tile(&name, R::new(hx, iy, icon_sz, icon_sz), round::CHIP),
             }
-            let tx = hx + icon_sz + 9.0;
-            let tw = W - (tx - M) - 14.0;
-            c.text(&name, tx, M + 5.0, tw, 25.0, &Text::new(13.5, theme::text()).w(600));
-            c.text(&line, tx, M + 25.0, tw, 21.0, &Text::new(11.5, theme::muted()));
-            let g = R::new(M + PAD, gy, W - PAD * 2.0, ROW);
+            let tx = M + head_words(&line);
+            let tw = w - head_words(&line) - PAD - 4.0;
+            if small {
+                c.text(&name, tx, iy, tw, icon_sz, &name_t());
+            } else {
+                c.text(&name, tx, M + 6.0, tw, 20.0, &name_t());
+                c.text(&line, tx, M + 23.0, tw, 18.0, &line_t());
+            }
+            let g = R::new(M + PAD, gy, w - PAD * 2.0, ROW);
             let gs = if pressed.is_some() && pressed == sel { 0.98 } else { 1.0 };
             c.with_transform(gs, g.cx(), g.cy(), 0.0, 0.0, |c| c.rrect(g.x, g.y, g.w, g.h, round::ROW, theme::fill_sel().alpha(lit)));
-            let mut y = M + HEAD;
+            let mut y = M + top;
             for (i, e) in entries.iter().enumerate() {
                 match e {
                     Entry::Sep => y += SEP,
                     Entry::Item { icon, label, on: ticked, .. } => {
-                        let r = R::new(M + PAD, y, W - PAD * 2.0, ROW);
+                        let r = R::new(M + PAD, y, w - PAD * 2.0, ROW);
                         let on = sel == Some(i);
                         let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
                         c.with_transform(ps, r.cx(), r.cy(), 0.0, 0.0, |c| {
-                            c.icon(icon, r.x + 20.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
-                            c.text(label, r.x + 42.0, r.y + 0.5, r.w - 50.0 - if *ticked { 18.0 } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
+                            c.icon(icon, r.x + 17.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
+                            c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
                             if *ticked {
                                 c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
                             }

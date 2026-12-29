@@ -111,16 +111,18 @@ pub fn cancel() {
     }
 }
 
-/// Whether an item, a control or a tray icon is being dragged.
-pub fn anything() -> bool {
-    moving().is_some() || with_app(|a| a.topbar.dragging()).unwrap_or(false)
-}
-
-/// Everything held is let go of and stays where it was: the screen went off or was locked, and nobody will hear the button.
+/// Everything held is let go of and stays where it was: the screen went off or was locked, or another program has the
+/// pointer, and nobody will hear the button.
 pub fn let_go() {
+    super::ghost::unwatch();
+    // Before its release: that is told at once.
     cancel();
+    super::taskbar::drag_cancel();
     super::topbar::drag_cancel();
     super::topbar::slide_end();
+    unsafe {
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+    }
     redraw_all();
 }
 

@@ -209,7 +209,7 @@ mod tests {
                 c.place_item(i.0, Some((z, usize::MAX)));
             }
             let p = picture(&c, F);
-            assert_eq!(p.dock.tiles.len(), 40, "38 items, the start button and the apps");
+            assert_eq!(p.dock.tiles.len(), crate::ui::config::BAR_ITEMS.len() + 2, "every item, the start button and the apps");
             if e.vertical() {
                 continue; // Smallest tiles: it may run over, along its edge only.
             }
