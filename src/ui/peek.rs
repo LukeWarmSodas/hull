@@ -18,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::{self, tasks, thumbs::{self, Thumbs}};
 use crate::util;
@@ -452,14 +452,13 @@ fn render(a: &mut App) {
     let pic = |cell: R| R::new(cell.x + PAD, cell.y + HEAD, pw, ph);
     p.surf.draw(cw + M * 2.0, ch + M * 2.0, |c| {
         c.with_transform(1.0, 0.0, 0.0, slide, lift, |c| {
-            c.shadow(card.x, card.y, card.w, card.h, 14.0, 0.9);
-            c.ground(card.x, card.y, card.w, card.h, 14.0);
-            c.rrect_line(card.x, card.y, card.w, card.h, 14.0, theme::border(), 1.0);
+            c.panel(card.x, card.y, card.w, card.h, round::SMALL);
             for (i, cell) in cells.iter().enumerate() {
                 let on = hover.is_some_and(|h| h.0 == i);
                 let on_close = hover == Some((i, true));
-                if on {
-                    c.rrect(cell.x, cell.y, cell.w, cell.h, 10.0, theme::fill_sel().alpha(1.6));
+                // With one window there is nothing to choose.
+                if on && !one {
+                    c.rrect(cell.x, cell.y, cell.w, cell.h, round::SMALL - GAP, theme::fill_hover());
                 }
                 let mut tx = cell.x + if one { 12.0 } else { 10.0 };
                 if let Some(ic) = &icon_ {
@@ -473,13 +472,13 @@ fn render(a: &mut App) {
                 if close {
                     let x = close_at(*cell);
                     if on_close {
-                        c.rrect(x.x, x.y, x.w, x.h, 7.0, draw::hex(0xe81123, 1.0));
+                        c.rrect(x.x, x.y, x.w, x.h, round::CHIP, draw::hex(0xe81123, 1.0));
                     }
                     c.icon(icon::CLOSE, x.cx(), x.cy(), 12.0, if on_close { draw::hex(0xffffff, 1.0) } else { theme::muted() }, 1.8);
                 }
                 // Under the live picture: the panel's well (it shows while DWM fills in, and for a minimized window without one).
                 let pic = pic(*cell);
-                c.rrect(pic.x, pic.y, pic.w, pic.h, 8.0, theme::fill());
+                c.rrect(pic.x, pic.y, pic.w, pic.h, round::CHIP, theme::fill());
                 if bare[i] {
                     c.text("Minimized", pic.x, pic.y, pic.w, pic.h, &Text::new(12.0, theme::muted()).center());
                 }

@@ -5,7 +5,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::{self, Task};
 use crate::sys::thumbs::{self, Thumbs};
@@ -14,6 +14,8 @@ use crate::util;
 const HEAD: f32 = 34.0;
 const GAP: f32 = 24.0;
 const TIMER_REFRESH: usize = 1;
+/// Words right on the dimmed screen, which is dark in a light theme too.
+const ON_DARK: draw::Color = draw::hex(0xffffff, 0.62);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -149,21 +151,22 @@ fn render(a: &mut App) {
         // The desktops, along the top.
         let top = super::topbar::height() + 18.0;
         let (n_d, cur_d) = desktops;
-        let dw = 132.0;
-        let dx0 = sw / 2.0 - (n_d as f32 * (dw + 10.0) - 10.0) / 2.0;
+        let dw = 116.0;
+        // One piece, the desktop there is now lit in it.
+        let all = R::new((sw - n_d as f32 * dw) / 2.0 - 3.0, top, n_d as f32 * dw + 6.0, 36.0);
+        c.rrect(all.x, all.y, all.w, all.h, round::CARD, theme::solid());
         for i in 0..n_d {
-            let r = R::new(dx0 + i as f32 * (dw + 10.0), top, dw, 36.0);
+            let r = R::new(all.x + 3.0 + i as f32 * dw, top, dw, all.h);
             let on = i == cur_d;
             let hov = hover == Some(Hit::Desktop(i));
-            c.rrect(r.x, r.y, r.w, r.h, 18.0, if on || hov { theme::solid_sel() } else { theme::solid() });
-            if on {
-                c.rrect_line(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 18.0, theme::accent().alpha(0.9), 1.5);
+            if on || hov {
+                c.rrect(r.x, r.y + 3.0, r.w, r.h - 6.0, round::CARD - 3.0, if on { theme::fill_sel().alpha(1.4) } else { theme::fill() });
             }
-            c.text(&format!("Desktop {}", i + 1), r.x, r.y + 9.0, r.w, 20.0, &Text::new(13.0, if on { theme::text() } else { theme::text_2() }).w(if on { 600 } else { 500 }).center());
+            c.text(&format!("Desktop {}", i + 1), r.x, r.y + 8.0, r.w, 20.0, &Text::new(13.0, if on { theme::text() } else { theme::muted() }).w(if on { 600 } else { 500 }).center());
             hits.push((r, Hit::Desktop(i)));
         }
         if items.is_empty() {
-            c.text("No windows open", 0.0, sh / 2.0 - 12.0, sw, 24.0, &Text::new(16.0, theme::text_2()).center());
+            c.text("No windows open", 0.0, sh / 2.0 - 12.0, sw, 24.0, &Text::new(16.0, ON_DARK).center());
             return;
         }
         // The previews.
@@ -182,9 +185,9 @@ fn render(a: &mut App) {
             let (w, h) = sizes.get(i).copied().unwrap_or((16.0, 10.0));
             let (px_, py_, pw, ph) = thumbs::fit(w, h, cell.x, cell.y + HEAD, cell.w, cell.h - HEAD);
             let card = R::new(px_ - 8.0, py_ - HEAD, pw + 16.0, ph + HEAD + 8.0);
-            c.rrect(card.x, card.y, card.w, card.h, 14.0, if on || hov { theme::solid_sel() } else { theme::solid() });
+            c.rrect(card.x, card.y, card.w, card.h, round::CARD, if on || hov { theme::solid_sel() } else { theme::solid() });
             if on {
-                c.rrect_line(card.x, card.y, card.w, card.h, 14.0, theme::accent().alpha(0.95), 2.0);
+                c.rrect_line(card.x, card.y, card.w, card.h, round::CARD, theme::accent(), 1.5);
             }
             // Header: icon, title, and a close button on hover.
             let ir = R::new(card.x + 10.0, card.y + 8.0, 18.0, 18.0);
@@ -199,7 +202,7 @@ fn render(a: &mut App) {
             if hov {
                 let xr = R::new(card.right() - 32.0, card.y + 5.0, 24.0, 24.0);
                 if hover == Some(Hit::Close(i)) {
-                    c.rrect(xr.x, xr.y, xr.w, xr.h, 6.0, theme::DANGER.alpha(0.9));
+                    c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::DANGER.alpha(0.9));
                 }
                 c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, theme::text(), 1.8);
                 hits.push((xr, Hit::Close(i)));
@@ -207,7 +210,7 @@ fn render(a: &mut App) {
             let pr = R::new(px_, py_, pw, ph);
             if t.minimized {
                 // A minimized window has no picture to show: its icon, larger.
-                c.rrect(pr.x, pr.y, pr.w, pr.h, 8.0, theme::fill());
+                c.rrect(pr.x, pr.y, pr.w, pr.h, round::CHIP, theme::fill());
                 let isz = (pr.h * 0.4).min(64.0);
                 match pics.get(&(t.hwnd.0 as isize)).cloned().flatten() {
                     Some(p) => c.picture(&p, pr.cx() - isz / 2.0, pr.cy() - isz / 2.0 - 8.0, isz, 0.8),
@@ -215,12 +218,12 @@ fn render(a: &mut App) {
                 }
                 c.text("Minimized", pr.x, pr.cy() + isz / 2.0, pr.w, 18.0, &Text::new(11.5, theme::muted()).center());
             } else {
-                c.rrect(pr.x, pr.y, pr.w, pr.h, 6.0, theme::BLACK.alpha(0.35));
+                c.rrect(pr.x, pr.y, pr.w, pr.h, round::CHIP, theme::fill());
                 thumbs.push((i, pr));
             }
             hits.push((card, Hit::Card(i)));
         }
-        c.text("Click a window to switch   ·   Esc to close", 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, theme::muted()).center());
+        c.text("Click a window to switch   ·   Esc to close", 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, ON_DARK).center());
     });
     // Close buttons first: they sit on top of their card.
     hits.sort_by_key(|(_, h)| !matches!(h, Hit::Close(_)));

@@ -199,7 +199,7 @@ fn render(a: &mut App) {
         let ch = (H - pad * 3.0) / 2.0;
         for (li, l) in LAYOUTS.iter().enumerate() {
             let cell = R::new(M + pad + (li % cols) as f32 * (cw + pad), M + pad + (li / cols) as f32 * (ch + pad), cw, ch);
-            c.rrect(cell.x, cell.y, cell.w, cell.h, 10.0, theme::fill());
+            c.rrect(cell.x, cell.y, cell.w, cell.h, draw::round::ROW, theme::fill());
             let cr = gdi::rect(0, 0, 10_000, 10_000);
             for (zi, z) in l.zones.iter().enumerate() {
                 let zr = snap::zone_rect(cr, *z);
@@ -211,7 +211,7 @@ fn render(a: &mut App) {
                     (cell.h - g * 2.0) * (zr.bottom - zr.top) as f32 / 10_000.0 - g,
                 );
                 let on = hover == Some((li, zi));
-                c.rrect(r.x, r.y, r.w, r.h, 6.0, if on { theme::accent() } else { theme::fill_hover().alpha(1.4) });
+                c.rrect(r.x, r.y, r.w, r.h, 6.0, if on { theme::accent() } else { theme::fill_hover() });
                 zones.push((r, li, zi));
             }
         }

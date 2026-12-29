@@ -97,7 +97,7 @@ fn render(a: &mut App) {
         c.with_transform(s, w / 2.0, h / 2.0, 0.0, 0.0, |c| {
             c.panel(M, M, w - M * 2.0, TILE, 12.0);
             if ok {
-                c.rrect_line(M, M, w - M * 2.0, TILE, 12.0, theme::accent(), 1.5);
+                c.rrect(M, M, w - M * 2.0, TILE, 12.0, theme::tint());
             }
             match &look {
                 Look::Icon(hi) => c.picture(hi, M + TILE / 2.0 - 10.0, M + TILE / 2.0 - 10.0, 20.0, 1.0),

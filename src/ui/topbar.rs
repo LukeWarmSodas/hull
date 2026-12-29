@@ -679,6 +679,11 @@ impl Ctx {
     fn one(&self) -> f32 {
         if self.on_dock { self.half * 2.0 } else { 30.0 }
     }
+
+    /// How round what is lit on the dock is: as its tiles.
+    fn dock_round(&self) -> f32 {
+        self.half * 2.0 * draw::LOGO_CORNER
+    }
 }
 
 const GAP: f32 = 4.0;
@@ -1002,7 +1007,7 @@ fn button(c: &mut draw::Canvas, cx: &Ctx, r: R, hover: bool, pressed: bool, acti
     } else {
         R::new(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0)
     };
-    let rad = if cx.on_dock { 10.0 } else { (b.h.min(b.w) / 2.0).min(13.0) };
+    let rad = if cx.on_dock { cx.dock_round() } else { (b.h.min(b.w) / 2.0).min(13.0) };
     c.with_transform(s, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if pressed || active {
             c.rrect(b.x, b.y, b.w, b.h, rad, theme::fill_sel().alpha(1.5));
@@ -1041,7 +1046,6 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let t = if IN_PILL.with(|p| p.get()) { cx.half * 2.0 - 4.0 } else { (cx.half * 2.0).min(24.0) };
             let dr = if v { R::new(cc - t / 2.0, x, t, w) } else { R::new(x, cc - t / 2.0, w, t) };
             c.rrect(dr.x, dr.y, dr.w, dr.h, t / 2.0, theme::fill());
-            c.rrect_line(dr.x, dr.y, dr.w, dr.h, t / 2.0, theme::border(), 1.0);
             let cell = |i: f32| if v { R::new(dr.x, dr.y + 2.0 + i * CELL, dr.w, CELL) } else { R::new(dr.x + 2.0 + i * CELL, dr.y, CELL, dr.h) };
             let here = cell(cx.dx);
             let here = if v { R::new(here.x + 2.0, here.y, t - 4.0, CELL) } else { R::new(here.x, here.y + 2.0, CELL, t - 4.0) };
@@ -1049,8 +1053,8 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             for i in 0..n {
                 let r = cell(i as f32);
                 let on = i == cx.desks.1;
-                let col = if on { theme::text() } else if cx.hover == Some(Hit::Desk(i)) { theme::text_2() } else { theme::faint() };
-                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::new(11.5, col).w(if on { 600 } else { 500 }).mono().center());
+                let col = if on { theme::text() } else if cx.hover == Some(Hit::Desk(i)) { theme::text_2() } else { theme::muted() };
+                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::new(12.0, col).w(if on { 600 } else { 500 }).num().center());
                 hits.push((r, Hit::Desk(i)));
             }
         }
@@ -1132,7 +1136,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
         "tray" => {
             if cx.tray_drop.is_some() {
                 // An icon being dragged would land here.
-                let rad = if cx.on_dock { 10.0 } else { 12.0 };
+                let rad = if cx.on_dock { cx.dock_round() } else { 12.0 };
                 c.rrect(slot.x, slot.y, slot.w, slot.h, rad, theme::accent().alpha(0.14));
                 c.rrect_line(slot.x, slot.y, slot.w, slot.h, rad, theme::accent(), 1.2);
             }
@@ -1236,7 +1240,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let t = R::new(slot.x + 30.0, slot.cy() - 2.0, SLIDER, 4.0);
                 c.rrect(t.x, t.y, t.w, t.h, 2.0, theme::fill_sel().alpha(1.8));
                 c.rrect(t.x, t.y, t.w * level, t.h, 2.0, theme::accent());
-                c.handle(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::text(), None);
+                c.handle(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::accent(), None);
                 c.text(&ctl_word(id, cx), t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h, &word_t());
                 hits.push((R::new(t.x - 6.0, slot.y, t.w + 12.0, slot.h), Hit::Slide(id)));
             });
@@ -2232,16 +2236,16 @@ fn render_flyout(a: &mut App) {
         c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
             c.panel(FM, FM, w, h, draw::round::SMALL);
             if hot {
-                c.rrect(FM, FM, w, h, 12.0, theme::accent().alpha(0.10));
-                c.rrect_line(FM + 0.5, FM + 0.5, w - 1.0, h - 1.0, 12.0, theme::accent(), 1.2);
+                c.rrect(FM, FM, w, h, draw::round::SMALL, theme::accent().alpha(0.10));
+                c.rrect_line(FM, FM, w, h, draw::round::SMALL, theme::accent(), 1.2);
             }
             if icons.is_empty() {
-                c.text("Drop here to hide", FM, FM, w, h, &Text::new(12.0, if hot { theme::accent() } else { theme::faint() }).w(500).center());
+                c.text("Drop here to hide", FM, FM, w, h, &Text::new(12.0, if hot { theme::accent() } else { theme::muted() }).w(500).center());
             }
             for (j, &idx) in icons.iter().enumerate() {
                 let r = R::new(FM + FPAD + (j % FCOLS) as f32 * FCELL, FM + FPAD + (j / FCOLS) as f32 * FCELL, FCELL, FCELL);
                 if hover == Some(idx) {
-                    c.rrect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, 8.0, theme::fill_hover().alpha(1.4));
+                    c.rrect(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, draw::round::CHIP, theme::fill_hover());
                 }
                 match tray_icon(idx) {
                     Some(p) => c.picture(&p, r.cx() - 8.0, r.cy() - 8.0, 16.0, 1.0),

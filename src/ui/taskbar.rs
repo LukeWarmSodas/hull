@@ -41,10 +41,13 @@ pub fn visible_thickness() -> f32 {
     c.tile() + 12.0 + outer_gap(&c)
 }
 
+/// How round the dock's islands are. Its tiles lie 6 further in and are as round as a logo is ([`draw::LOGO_CORNER`]).
+const ROUND: f32 = 18.0;
+
 /// One of the dock's islands. Along the bottom its shadow falls off the screen; elsewhere it would be cut where the dock's
 /// window ends, so it stays close.
 fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
-    if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, 18.0) } else { c.panel_close(r.x, r.y, r.w, r.h, 18.0) }
+    if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, ROUND) } else { c.panel_close(r.x, r.y, r.w, r.h, ROUND) }
 }
 
 /// Between the dock and the screen's edge.
@@ -63,8 +66,11 @@ fn map(edge: Edge, total: f32, u: f32, v: f32, lu: f32, lv: f32) -> R {
     }
 }
 
-/// Lays parts of the given lengths in a row, 17 DIPs (room for a line) between those that show: each one's start, and the
-/// whole length. Pure.
+/// Between two parts of the dock: enough more than between tiles that they read as two, with no line.
+const PART_GAP: f32 = 16.0;
+
+/// Lays parts of the given lengths in a row, [`PART_GAP`] between those that show: each one's start, and the whole length.
+/// Pure.
 fn parts<const N: usize>(ws: [f32; N]) -> ([f32; N], f32) {
     let mut at = [0.0; N];
     let mut u = 0.0;
@@ -74,7 +80,7 @@ fn parts<const N: usize>(ws: [f32; N]) -> ([f32; N], f32) {
             continue;
         }
         if u > 0.0 {
-            u += 17.0;
+            u += PART_GAP;
         }
         at[i] = u;
         u += w;
@@ -82,6 +88,8 @@ fn parts<const N: usize>(ws: [f32; N]) -> ([f32; N], f32) {
     (at, u)
 }
 const GAP: f32 = 6.0;
+/// How much brighter than what is only chosen a tile is whose menu or panel is open.
+const OPEN: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
@@ -1013,11 +1021,6 @@ fn render_view(a: &mut App, vi: usize) {
         } else if has_pill {
             dock_panel(c, pill, edge);
         }
-        // A line between two parts.
-        let line = |c: &mut Canvas, u: f32| {
-            let l = mapr(u, outer + 6.0 + 8.0, 1.0, tile_max - 16.0);
-            c.rect(l.x, l.y, l.w, l.h, theme::border());
-        };
         let mut ihits = Vec::new();
         // The far ends, each an island of its own (or at the ends of the bar).
         for (z, items, w, u) in [(5, &cfg.dock_far_left, flw, side), (6, &cfg.dock_far_right, frw, len - side - frw - 12.0)] {
@@ -1032,18 +1035,13 @@ fn render_view(a: &mut App, vi: usize) {
                 item_slots.push((z, k, r));
             }
         }
-        // Items beside the apps, each side set off by a line.
+        // Items beside the apps.
         for (z, items, w, u) in [(3, &cfg.dock_left, lw, iu + at[0] + glide.off(LEFT)), (4, &cfg.dock_right, rw, iu + at[3] + glide.off(RIGHT))] {
             if w <= 0.0 {
                 continue;
             }
             for (k, r) in super::topbar::draw_row(c, items, u, cross, &ictx, &mut ihits) {
                 item_slots.push((z, k, r));
-            }
-            if z == 3 && inner > lw {
-                line(c, u + lw + 8.0);
-            } else if z == 4 && inner > rw {
-                line(c, u - 9.0);
             }
         }
         hits.extend(ihits.into_iter().map(|(r, h)| (r, Hit::Item(h))));
@@ -1060,7 +1058,7 @@ fn render_view(a: &mut App, vi: usize) {
             };
             for (z, (u, w)) in super::topbar::drop_parts(len, if bar_style { None } else { Some(if vert { 160.0 } else { 240.0 }) }, 6.0).into_iter().enumerate() {
                 let p = mapr(u, outer, w, thick);
-                let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { 18.0 });
+                let (lit, r) = (over == Some(z), if bar_style { 0.0 } else { ROUND });
                 if bar_style {
                     c.ground(p.x, p.y, p.w, p.h, 0.0);
                 } else {
@@ -1092,8 +1090,8 @@ fn render_view(a: &mut App, vi: usize) {
                 } else if z >= 5 {
                     let w = tile_max + 12.0;
                     let p = mapr(if z == 5 { side } else { len - side - w }, outer, w, thick);
-                    c.rrect(p.x, p.y, p.w, p.h, 18.0, theme::accent().alpha(0.14));
-                    c.rrect_line(p.x, p.y, p.w, p.h, 18.0, theme::accent(), 1.2);
+                    c.rrect(p.x, p.y, p.w, p.h, ROUND, theme::accent().alpha(0.14));
+                    c.rrect_line(p.x, p.y, p.w, p.h, ROUND, theme::accent(), 1.2);
                     if z == 5 { side + w / 2.0 } else { len - side - w / 2.0 }
                 } else if z == 3 {
                     pu + 4.0
@@ -1122,13 +1120,10 @@ fn render_view(a: &mut App, vi: usize) {
             c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| {
                 let col = if s_on { theme::text() } else { theme::text_2() };
                 let g = (tile_max * 0.5).round();
-                // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash and a ring.
+                // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
                 let full = |c: &mut Canvas| {
                     if s_on {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if launcher_open { 0.14 } else { 0.08 }));
-                    }
-                    if launcher_open {
-                        c.rrect_line(sr.x + 0.75, sr.y + 0.75, sr.w - 1.5, sr.h - 1.5, sr.w * draw::LOGO_CORNER, theme::accent().alpha(0.9), 1.5);
+                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if launcher_open { 0.18 } else { 0.09 }));
                     }
                 };
                 match (cfg.start_button.as_str(), &start_img) {
@@ -1141,11 +1136,11 @@ fn render_view(a: &mut App, vi: usize) {
                         full(c);
                     }
                     (b, _) => {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, if launcher_open { theme::fill_sel() } else if s_on { theme::fill_hover() } else { theme::fill() });
+                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, if launcher_open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
                         if b == "search" {
                             c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
                         } else {
-                            c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if s_on { theme::accent() } else { col }, 1.8);
+                            c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if launcher_open { theme::accent() } else { col }, 1.8);
                         }
                     }
                 }
@@ -1154,9 +1149,6 @@ fn render_view(a: &mut App, vi: usize) {
         }
         if tasks.is_empty() {
             return;
-        }
-        if at[2] > 0.0 && (start_w > 0.0 || lw <= 0.0) {
-            line(c, iu + at[2] - 9.0 + glide.off(START));
         }
         let mut dragged: Option<usize> = None;
         let mut places: Vec<(usize, R)> = Vec::new();
@@ -1187,16 +1179,19 @@ fn render_view(a: &mut App, vi: usize) {
             let come = glide.come(keys[i]);
             let s = if pressed == Some(hit) { 0.97 } else { 0.8 + 0.2 * come };
             c.with_transform(s, r.cx(), r.cy(), up.0 * 2.0 * lift, up.1 * 2.0 * lift, |c| {
-                if menu_on {
-                    // Its menu is open: lit, with the accent ring the open start button has.
-                    c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_sel());
-                    c.rrect_line(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, 10.0, theme::accent().alpha(0.9), 1.5);
+                let ground = if menu_on {
+                    // Its menu is open.
+                    Some(theme::fill_sel().alpha(OPEN))
                 } else if asks {
                     // It wants to be looked at: lit in amber, still, until it is.
-                    c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::low().alpha(0.22 + 0.1 * lift));
-                    c.rrect_line(r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, 10.0, theme::low().alpha(0.8), 1.5);
-                } else if lift > 0.01 || active {
-                    c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_hover().alpha(if active { 1.0 } else { lift }));
+                    Some(theme::low().alpha(0.3 + 0.1 * lift))
+                } else if active {
+                    Some(theme::fill_hover().lerp(theme::fill_sel().alpha(1.3), lift))
+                } else {
+                    (lift > 0.01).then(|| theme::fill_hover().alpha(lift))
+                };
+                if let Some(col) = ground {
+                    c.rrect(r.x, r.y, r.w, r.h, r.w * draw::LOGO_CORNER, col);
                 }
                 let isz = (tile * 0.72).round();
                 let op = if minimized { 0.55 } else { 1.0 } * come;
@@ -1233,14 +1228,14 @@ fn render_view(a: &mut App, vi: usize) {
             let mark = |u: f32, w: f32| mapr(u - w / 2.0, outer + 3.5 - if bar_style { 1.5 } else { 0.0 }, w, 3.0);
             let dot = |c: &mut Canvas, u: f32| {
                 let m = mark(u, 3.2);
-                c.circle(m.cx(), m.cy(), 1.6, if minimized { theme::dim() } else { theme::faint() });
+                c.circle(m.cx(), m.cy(), 1.6, if minimized { theme::dim() } else { theme::muted() });
             };
             if asks {
                 let m = mark(u, 12.0);
                 c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::low());
             } else if active {
                 let m = mark(u - if several { 3.0 } else { 0.0 }, 12.0);
-                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::text());
+                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::accent());
                 if several {
                     dot(c, u + 7.5);
                 }
@@ -2382,7 +2377,7 @@ mod gesture_tests {
         assert_eq!(r(Edge::Left), (5.0, 10.0, 30.0, 40.0));
         assert_eq!(r(Edge::Right), (25.0, 10.0, 30.0, 40.0));
         // Parts that show nothing take no room and no line.
-        assert_eq!(parts([0.0, 40.0, 0.0, 30.0]), ([0.0, 0.0, 40.0, 57.0], 87.0));
+        assert_eq!(parts([0.0, 40.0, 0.0, 30.0]), ([0.0, 0.0, 40.0, 40.0 + PART_GAP], 70.0 + PART_GAP));
         assert_eq!(parts([0.0, 0.0]).1, 0.0);
     }
 
