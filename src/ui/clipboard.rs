@@ -15,7 +15,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState,
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, Block, Canvas, Color, R, Surface, Text, hex, icon, theme};
+use super::draw::{self, Block, Canvas, Color, R, Surface, Text, hex, icon, round, theme};
 use super::{App, config, gdi, with_app};
 use crate::sys::clip;
 use crate::sys::clip_store::{self as store, Body, Entry, Rich};
@@ -26,14 +26,17 @@ use look::Kind;
 /// As big as it gets; smaller on a small screen.
 const W: f32 = 820.0;
 const H: f32 = 580.0;
-/// The left pane, as a part of the width.
+/// The left pane, as a part of the width. The right one is a card on the panel, which parts the two.
 const LIST: f32 = 0.39;
 const HEAD: f32 = 52.0;
-const FOOT: f32 = 38.0;
+/// The keys (see `launcher::keys_row`).
+const FOOT: f32 = 40.0;
 const ROW: f32 = 40.0;
 /// A heading in the list.
 const TITLE: f32 = 26.0;
 const PAD: f32 = 8.0;
+/// From the panel's sides to the rows and to the right pane.
+const EDGE: f32 = 12.0;
 /// Below the right pane: what the entry is.
 const ABOUT: f32 = 40.0;
 const M: f32 = 28.0;
@@ -607,7 +610,10 @@ fn lay_out(c: &mut Clip, w: f32) {
 /// A picture of an entry for a list, in `b`: the picture itself, the colour, or a sign of what it is.
 pub fn tile(c: &mut Canvas, b: R, e: &Entry) {
     let k = look::kind(&e.body);
-    c.rrect(b.x, b.y, b.w, b.h, 7.0, if let Kind::Colour(v) = k { hex(v, 1.0) } else { theme::fill() });
+    if let Kind::Colour(v) = k {
+        return super::picker::swatch(c, b, round::CHIP, v);
+    }
+    c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::fill());
     let sign = match k {
         Kind::Link => Some(icon::LINK),
         Kind::Code => Some(icon::CODE),
@@ -615,11 +621,10 @@ pub fn tile(c: &mut Canvas, b: R, e: &Entry) {
         Kind::Colour(_) | Kind::Picture => None,
     };
     if let Body::Picture { thumb, .. } = &e.body {
-        c.image(thumb, b, 7.0, 1.0);
+        c.image(thumb, b, round::CHIP, 1.0);
     } else if let Some(s) = sign {
         c.icon(s, b.cx(), b.cy(), 15.0, theme::text_2(), 1.7);
     }
-    c.rrect_line(b.x, b.y, b.w, b.h, 7.0, theme::border(), 1.0);
 }
 
 /// A thin bar for something taller than its room, where in it one is.
@@ -631,13 +636,17 @@ fn scroll_bar(c: &mut Canvas, x: f32, y: f32, room: f32, all: f32, at: f32) {
 }
 
 fn button(c: &mut Canvas, label: &str, r: R, hot: bool, danger: bool) {
-    let (ground, ink) = match (danger, hot) {
-        (true, true) => (theme::DANGER, hex(0x1a0606, 1.0)),
-        (true, false) => (theme::DANGER.alpha(0.18), if theme::light() { hex(0xb91c1c, 1.0) } else { theme::DANGER }),
-        (false, true) => (theme::fill_hover().alpha(1.6), theme::text()),
-        (false, false) => (theme::fill().alpha(1.4), theme::text_2()),
+    let ink = match (danger, hot) {
+        (true, true) => hex(0x1a0606, 1.0),
+        (true, false) if theme::light() => hex(0xb91c1c, 1.0),
+        (true, false) => theme::DANGER,
+        (false, _) => theme::text(),
     };
-    c.rrect(r.x, r.y, r.w, r.h, 9.0, ground);
+    if danger {
+        c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::DANGER.alpha(if hot { 1.0 } else { 0.18 }));
+    } else {
+        c.card(r, round::ROW, hot, 0.0);
+    }
     c.text(label, r.x, r.y, r.w, r.h, &Text::new(12.5, ink).w(500).center());
 }
 
@@ -659,7 +668,7 @@ fn render(a: &mut App) {
     let (w, h) = c.size;
     let lw = (w * LIST).round();
     let list = R::new(M, M + HEAD, lw, c.list_h());
-    let side = R::new(M + lw + 1.0, M + HEAD, w - lw - 1.0, c.text_h());
+    let side = R::new(M + lw, M + HEAD, w - lw - EDGE, c.text_h());
     if c.open {
         lay_out(c, side.w - 44.0);
         read_picture(c);
@@ -676,28 +685,37 @@ fn render(a: &mut App) {
     surf.draw(w + M * 2.0, h + M * 2.0, |cv| {
         let s = if reduced { 1.0 } else { 0.97 + 0.03 * t };
         cv.with_transform(s, M + w / 2.0, M, 0.0, 0.0, |cv| {
-            cv.panel(M, M, w, h, draw::round::PANEL);
+            cv.panel(M, M, w, h, round::PANEL);
             // The list, scrolled by pixels.
             cv.scrolled(list, sc, rows_height(view.len(), pins) - list.h - sc, |cv| {
                 for (k, i) in view.iter().enumerate().filter(|_| on) {
                     let y = list.y + row_y(k, pins) - sc;
                     if pins > 0 && (k == 0 || k == pins) {
-                        cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + 18.0, y - TITLE, 120.0, TITLE, &Text::new(11.5, theme::muted()).w(600));
+                        cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + EDGE + 8.0, y - TITLE, 120.0, TITLE, &Text::new(11.5, theme::muted()).w(600));
                     }
                     if y + ROW > list.y && y < list.bottom() {
                         let e = &items[*i];
-                        let r = R::new(list.x + PAD, y, list.w - PAD * 2.0, ROW);
+                        let r = R::new(list.x + EDGE, y, list.w - EDGE - 10.0, ROW);
                         row(cv, r, e, &q, sel == Some(e.id), hover, pressed == Some(Hit::Row(e.id)), &mut hits);
                     }
                 }
             });
-            scroll_bar(cv, list.right() - 5.0, list.y, list.h, rows_height(view.len(), pins), sc);
+            scroll_bar(cv, list.right() - 6.5, list.y, list.h, rows_height(view.len(), pins), sc);
             head(cv, w, query, caret, items.iter().any(|e| !e.pinned), hover, &mut hits);
-            cv.rect(M, M + HEAD, w, 1.0, theme::border());
-            cv.rect(M + lw, M + HEAD, 1.0, list.h, theme::border());
+            let pane = R::new(side.x, side.y, side.w, list.h);
+            // Text that is scrolled fades into the panel's own colour, so what makes it a card goes over it. Nothing else can
+            // have a veil on it: a colour has to be the one it is.
+            let over = chosen.as_ref().is_some_and(|e| matches!(e.body, Body::Text { .. }) && !matches!(look::kind(&e.body), Kind::Colour(_)));
+            let ground = |cv: &mut Canvas| cv.rrect(pane.x, pane.y, pane.w, pane.h, round::CARD, theme::fill().alpha(0.6));
+            if !over {
+                ground(cv);
+            }
             match &chosen {
                 Some(e) => {
                     preview(cv, side, e, shown.as_ref(), pictures, tsc);
+                    if over {
+                        ground(cv);
+                    }
                     about(cv, R::new(side.x, side.bottom(), side.w, ABOUT), e, hover, &mut hits);
                 }
                 None => {
@@ -713,7 +731,7 @@ fn render(a: &mut App) {
                     cv.text(more, side.x + 20.0, side.cy() + 16.0, side.w - 40.0, 20.0, &Text::new(12.5, theme::muted()).center());
                 }
             }
-            foot(cv, w, h, chosen.as_ref());
+            foot(cv, h, chosen.as_ref());
             if let Some(ask) = ask {
                 question(cv, w, h, ask, items, hover, &mut hits);
             }
@@ -731,9 +749,9 @@ fn render(a: &mut App) {
 /// The search, and Clear.
 fn head(cv: &mut Canvas, w: f32, query: &str, caret: bool, can_clear: bool, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
     let cy = M + HEAD / 2.0;
-    cv.icon(icon::CLIPBOARD, M + 25.0, cy, 18.0, theme::accent(), 1.7);
+    cv.icon(icon::CLIPBOARD, M + EDGE + 21.0, cy, 18.0, theme::muted(), 1.7);
     let t = Text::new(15.0, theme::text());
-    let (tx, tw) = (M + 46.0, w - 150.0);
+    let (tx, tw) = (M + EDGE + 44.0, w - 150.0);
     if query.is_empty() {
         cv.text("Search what you copied", tx + 5.0, M, tw, HEAD, &t.color(theme::dim()));
     } else {
@@ -744,10 +762,10 @@ fn head(cv: &mut Canvas, w: f32, query: &str, caret: bool, can_clear: bool, hove
         cv.rrect(cx, cy - 10.0, 2.0, 20.0, 1.0, theme::accent());
     }
     if can_clear {
-        let r = R::new(M + w - 74.0, cy - 14.0, 62.0, 28.0);
+        let r = R::new(M + w - EDGE - 62.0, cy - 14.0, 62.0, 28.0);
         let on = hover == Some(Hit::Clear);
         if on {
-            cv.rrect(r.x, r.y, r.w, r.h, 9.0, theme::fill_hover());
+            cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
         }
         cv.text("Clear", r.x, r.y, r.w, r.h, &Text::new(12.5, if on { theme::text() } else { theme::muted() }).center().w(500));
         hits.push((r, Hit::Clear));
@@ -758,14 +776,14 @@ fn head(cv: &mut Canvas, w: f32, query: &str, caret: bool, can_clear: bool, hove
 fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, pressed: bool, hits: &mut Vec<(R, Hit)>) {
     cv.with_transform(if pressed { 0.985 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |cv| {
         if on {
-            cv.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_sel());
+            cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel());
         }
         let b = R::new(r.x + 8.0, r.cy() - 13.0, 26.0, 26.0);
         tile(cv, b, e);
         let x = b.right() + 10.0;
         let line = look::line(e, q);
         let marks = if e.body.text().is_some() { look::found(&line, q) } else { Vec::new() };
-        cv.text_marked(&line, x, r.y, r.right() - x - if on { 70.0 } else { 10.0 }, r.h, &Text::new(13.0, if on { theme::text() } else { theme::text_2() }), &marks);
+        cv.text_marked(&line, x, r.y, r.right() - x - if on { 70.0 } else { 10.0 }, r.h, &Text::new(13.0, theme::text()), &marks);
     });
     hits.push((r, Hit::Row(e.id)));
     if !on {
@@ -775,7 +793,7 @@ fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, 
         let b = R::new(x, r.cy() - 14.0, 28.0, 28.0);
         let hot = hover == Some(hit);
         if hot {
-            cv.rrect(b.x, b.y, b.w, b.h, 8.0, ink.under);
+            cv.rrect(b.x, b.y, b.w, b.h, round::CHIP, ink.under);
         }
         cv.icon(ic, b.cx(), b.cy(), 15.0, if hot { ink.hot } else { ink.rest }, 1.7);
         hits.push((b, hit));
@@ -787,7 +805,6 @@ fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, 
 
 /// All of the chosen entry.
 fn preview(cv: &mut Canvas, side: R, e: &Entry, shown: Option<&Shown>, pictures: &[(u64, Arc<Image>)], sc: f32) {
-    cv.push_clip(R::new(side.x, side.y + 1.0, side.w, side.h - 1.0));
     match &e.body {
         Body::Picture { w, h, thumb, .. } => {
             let img = pictures.iter().find(|p| p.0 == e.id).map(|p| &p.1).unwrap_or(thumb);
@@ -796,39 +813,38 @@ fn preview(cv: &mut Canvas, side: R, e: &Entry, shown: Option<&Shown>, pictures:
             let k = (room.w / *w as f32).min(room.h / *h as f32).min(1.0 / cv.scale());
             let (pw, ph) = ((*w as f32 * k).max(1.0), (*h as f32 * k).max(1.0));
             let r = R::new(room.cx() - pw / 2.0, room.cy() - ph / 2.0, pw, ph);
-            cv.rrect(r.x, r.y, r.w, r.h, 6.0, theme::fill());
-            cv.image(img, r, 6.0, 1.0);
-            cv.rrect_line(r.x, r.y, r.w, r.h, 6.0, theme::border(), 1.0);
+            cv.rrect(r.x, r.y, r.w, r.h, round::CHIP, theme::fill());
+            cv.image(img, r, round::CHIP, 1.0);
         }
         Body::Text { .. } => {
             let mut y = side.y + PAD * 2.0 - sc;
             if let Kind::Colour(v) = look::kind(&e.body) {
                 let r = R::new(side.x + 20.0, y + 4.0, side.w - 40.0, 180.0);
-                cv.rrect(r.x, r.y, r.w, r.h, 12.0, hex(v, 1.0));
-                cv.rrect_line(r.x, r.y, r.w, r.h, 12.0, theme::border(), 1.0);
+                super::picker::swatch(cv, r, round::ROW, v);
                 y = r.bottom() + 16.0;
             }
             if let Some(s) = shown.filter(|s| s.id == e.id) {
-                for b in &s.blocks {
-                    if y + b.h > side.y && y < side.bottom() {
-                        cv.block(b, side.x + 20.0, y, theme::text());
+                cv.scrolled(side, sc, s.h + PAD * 4.0 - side.h - sc, |cv| {
+                    for b in &s.blocks {
+                        if y + b.h > side.y && y < side.bottom() {
+                            cv.block(b, side.x + 20.0, y, theme::text());
+                        }
+                        y += b.h;
                     }
-                    y += b.h;
-                }
-                scroll_bar(cv, side.right() - 6.0, side.y, side.h, s.h + PAD * 4.0, sc);
+                });
+                // It begins below the card's round corner.
+                scroll_bar(cv, side.right() - 7.5, side.y + 12.0, side.h - 12.0, s.h + PAD * 4.0 - 12.0, sc);
             }
         }
     }
-    cv.pop_clip();
 }
 
 /// Under the right pane: what the entry is, and for a link a way to open it.
 fn about(cv: &mut Canvas, r: R, e: &Entry, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
     let k = look::kind(&e.body);
-    cv.rect(r.x, r.y, r.w, 1.0, theme::border());
     let mut right = r.right() - 16.0;
     if k == Kind::Link {
-        let b = R::new(r.right() - 92.0, r.cy() - 14.0, 80.0, 28.0);
+        let b = R::new(r.right() - 88.0, r.bottom() - 36.0, 80.0, 28.0);
         button(cv, "Open link", b, hover == Some(Hit::Link), false);
         hits.push((b, Hit::Link));
         right = b.x - 10.0;
@@ -837,9 +853,8 @@ fn about(cv: &mut Canvas, r: R, e: &Entry, hover: Option<Hit>, hits: &mut Vec<(R
 }
 
 /// The keys, for what is chosen.
-fn foot(cv: &mut Canvas, w: f32, h: f32, e: Option<&Entry>) {
+fn foot(cv: &mut Canvas, h: f32, e: Option<&Entry>) {
     let y = M + h - FOOT;
-    cv.rect(M, y, w, 1.0, theme::border());
     let mut keys = Vec::new();
     if let Some(e) = e {
         keys.push(("↵", "Paste"));
@@ -849,14 +864,7 @@ fn foot(cv: &mut Canvas, w: f32, h: f32, e: Option<&Entry>) {
         keys.extend([("Ctrl C", "Copy"), ("Ctrl P", if e.pinned { "Unpin" } else { "Pin" }), ("Del", "Delete")]);
     }
     keys.push(("Esc", "Close"));
-    let mut x = M + 16.0;
-    for (k, label) in keys {
-        x += cv.kbd(k, x, y + FOOT / 2.0) + 6.0;
-        let t = Text::new(11.5, theme::faint());
-        let tw = draw::measure(label, &t);
-        cv.text(label, x, y, tw + 2.0, FOOT, &t);
-        x += tw + 16.0;
-    }
+    super::launcher::keys_row(cv, M + EDGE + 8.0, y, &keys);
 }
 
 /// What is asked, and what it means. Pure.
@@ -878,14 +886,14 @@ fn words(ask: Ask, items: &[Entry]) -> (String, &'static str, &'static str) {
 /// Asks before anything is deleted, over the panel.
 fn question(cv: &mut Canvas, w: f32, h: f32, ask: Ask, items: &[Entry], hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
     let (title, say, yes) = words(ask, items);
-    cv.rrect(M, M, w, h, 16.0, theme::solid().alpha(0.7));
+    cv.rrect(M, M, w, h, round::PANEL, theme::solid().alpha(0.7));
     hits.push((R::new(M, M, w, h), Hit::Veil));
     let r = R::new(M + w / 2.0 - 170.0, M + h / 2.0 - 72.0, 340.0, 144.0);
-    cv.panel(r.x, r.y, r.w, r.h, draw::round::SMALL);
+    cv.panel(r.x, r.y, r.w, r.h, round::SMALL);
     cv.text(&title, r.x + 20.0, r.y + 18.0, r.w - 40.0, 24.0, &Text::new(15.0, theme::text()).w(600));
     cv.text(say, r.x + 20.0, r.y + 44.0, r.w - 40.0, 22.0, &Text::new(12.5, theme::muted()));
     let bw = (r.w - 48.0) / 2.0;
-    let (no, go) = (R::new(r.x + 20.0, r.bottom() - 52.0, bw, 34.0), R::new(r.x + 28.0 + bw, r.bottom() - 52.0, bw, 34.0));
+    let (no, go) = (R::new(r.x + 20.0, r.bottom() - 54.0, bw, 34.0), R::new(r.x + 28.0 + bw, r.bottom() - 54.0, bw, 34.0));
     button(cv, "Cancel", no, hover == Some(Hit::No), false);
     button(cv, yes, go, hover == Some(Hit::Yes), true);
     hits.push((no, Hit::No));

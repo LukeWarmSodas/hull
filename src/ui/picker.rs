@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, Canvas, R, Surface, Text, icon, theme};
+use super::draw::{self, Canvas, R, Surface, Text, icon, round, theme};
 use super::settings::colour::{contrast, to_hsv};
 use super::{App, gdi, menu, with_app};
 use crate::util;
@@ -41,8 +41,8 @@ const ROOM: f32 = 26.0;
 const POINTER: f32 = 64.0;
 
 // The panel.
-const W: f32 = 360.0;
-const PAD: f32 = 12.0;
+const W: f32 = 364.0;
+const PAD: f32 = 14.0;
 const SWATCH: f32 = 76.0;
 const ROW: f32 = 38.0;
 const BUTTON: f32 = 34.0;
@@ -487,6 +487,29 @@ fn draw_dropper(c: &mut Canvas, x: f32, y: f32) {
     }
 }
 
+/// Whether a colour is so near the panel's that it would not be seen there. Only such a one gets a line around it.
+fn lost(c: u32) -> bool {
+    let g = theme::solid();
+    let part = |v: f32| (v * 255.0).round() as u32;
+    contrast(c, part(g.0) << 16 | part(g.1) << 8 | part(g.2)) < 1.3
+}
+
+/// A colour, in `r` (here, in the clipboard history and for the themes in the search).
+pub(super) fn swatch(c: &mut Canvas, r: R, radius: f32, colour: u32) {
+    c.rrect(r.x, r.y, r.w, r.h, radius, draw::hex(colour, 1.0));
+    if lost(colour) {
+        c.rrect_line(r.x, r.y, r.w, r.h, radius, theme::text().alpha(0.16), 1.0);
+    }
+}
+
+/// The same as small as a dot.
+fn dot(c: &mut Canvas, x: f32, y: f32, r: f32, colour: u32) {
+    c.knob(x, y, r, draw::hex(colour, 1.0), None);
+    if lost(colour) {
+        c.knob(x, y, r, theme::text().alpha(0.25), Some(1.0));
+    }
+}
+
 fn render_lens(p: &mut Picker, at: (i32, i32)) {
     let Some(shot) = &p.shot else { return };
     let s = &mut p.glass;
@@ -522,9 +545,9 @@ fn render_lens(p: &mut Picker, at: (i32, i32)) {
     let (fx, fy) = (gx + (side_px - cell * cells) / 2, edge + (side_px - cell * cells) / 2);
     s.draw(w + ROOM * 2.0, h + ROOM * 2.0, |c| {
         let r = R::new(d(gx), d(edge), side, side);
-        let round = side / 2.0;
-        c.shadow(r.x, r.y, r.w, r.h, round, 0.8);
-        c.with_clip(r.x, r.y, r.w, r.h, round, 1.0, |c| {
+        let half = side / 2.0;
+        c.shadow(r.x, r.y, r.w, r.h, half, 0.8);
+        c.with_clip(r.x, r.y, r.w, r.h, half, 1.0, |c| {
             for j in 0..cells {
                 for i in 0..cells {
                     let col = shot.at(at.0 + i - cells / 2, at.1 + j - cells / 2).unwrap_or(0);
@@ -549,21 +572,19 @@ fn render_lens(p: &mut Picker, at: (i32, i32)) {
                 c.rrect_line(ox - 0.7, oy - 0.7, w + 1.4, w + 1.4, 0.0, col, wide);
             }
         });
-        c.rrect_line(r.x, r.y, r.w, r.h, round, theme::solid(), 4.0);
-        c.rrect_line(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, round + 2.0, theme::border(), 1.0);
+        c.rrect_line(r.x, r.y, r.w, r.h, half, theme::solid(), 4.0);
+        c.rrect_line(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, half + 2.0, theme::border(), 1.0);
         // The colour, the way it is preferred.
         let n = R::new(ROOM + if right { 0.0 } else { w - name_w }, r.bottom() + NAME_GAP, name_w, NAME_H);
-        c.panel_close(n.x, n.y, n.w, n.h, 10.0);
-        c.knob(n.x + 19.0, n.cy(), 7.0, draw::hex(here, 1.0), None);
-        c.knob(n.x + 19.0, n.cy(), 7.0, theme::text().alpha(0.25), Some(1.0));
+        c.panel_close(n.x, n.y, n.w, n.h, round::ROW);
+        dot(c, n.x + 19.0, n.cy(), 7.0, here);
         c.text(name, n.x + 34.0, n.y, n.w - 36.0, n.h, &look);
         if !kept.is_empty() {
             let b = R::new(ROOM + if right { 0.0 } else { w - kept_w }, n.bottom() + 6.0, kept_w, KEPT_H);
-            c.panel_close(b.x, b.y, b.w, b.h, 10.0);
+            c.panel_close(b.x, b.y, b.w, b.h, round::ROW);
             for (i, k) in shown.iter().enumerate() {
                 let x = b.x + 17.0 + i as f32 * 18.0;
-                c.knob(x, b.cy(), 6.5, draw::hex(*k, 1.0), None);
-                c.knob(x, b.cy(), 6.5, theme::text().alpha(0.25), Some(1.0));
+                dot(c, x, b.cy(), 6.5, *k);
             }
             c.text(&count, b.x + 14.0 + shown.len() as f32 * 18.0, b.y, b.w, b.h, &small);
         }
@@ -725,12 +746,12 @@ fn render(a: &mut App) {
     p.surf.draw(W + M * 2.0, H + M * 2.0, |c| {
         let k = if anim::reduced() { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
-            c.panel(M, M, W, H, draw::round::PANEL);
+            c.panel(M, M, W, H, round::PANEL);
             let s = R::new(M + PAD, M + PAD, W - PAD * 2.0, SWATCH);
             let several = colours.len() > 1;
             if several {
                 let w = s.w / colours.len() as f32;
-                c.with_clip(s.x, s.y, s.w, s.h, 10.0, 1.0, |c| {
+                c.with_clip(s.x, s.y, s.w, s.h, round::CARD, 1.0, |c| {
                     for (i, v) in colours.iter().enumerate() {
                         let r = R::new(s.x + i as f32 * w, s.y, w, s.h);
                         // A little wider, so nothing shows between two.
@@ -743,10 +764,13 @@ fn render(a: &mut App) {
                         hits.push((r, Hit::Colour(i)));
                     }
                 });
+                // One of them could be taken for a gap in the row.
+                if colours.iter().any(|v| lost(*v)) {
+                    c.rrect_line(s.x, s.y, s.w, s.h, round::CARD, theme::text().alpha(0.16), 1.0);
+                }
             } else {
-                c.rrect(s.x, s.y, s.w, s.h, 10.0, draw::hex(colour, 1.0));
+                swatch(c, s, round::CARD, colour);
             }
-            c.rrect_line(s.x + 0.5, s.y + 0.5, s.w - 1.0, s.h - 1.0, 10.0, theme::text().alpha(0.14), 1.0);
             for (i, (name, v)) in values(colour).into_iter().enumerate() {
                 let r = R::new(s.x, s.bottom() + 8.0 + i as f32 * ROW, s.w, ROW);
                 row(c, r, name, &v, hover == Some(Hit::Value(i)), pressed == Some(Hit::Value(i)), copied == Some(i));
@@ -774,8 +798,8 @@ fn render(a: &mut App) {
 
 fn button(c: &mut Canvas, r: R, ic: &'static str, label: &str, hot: bool, down: bool) {
     c.with_transform(if down { 0.98 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
-        c.rrect(r.x, r.y, r.w, r.h, 10.0, if hot { theme::fill_hover().alpha(1.6) } else { theme::fill().alpha(1.4) });
-        let look = Text::new(12.5, if hot { theme::text() } else { theme::text_2() }).w(500).num();
+        c.card(r, round::ROW, hot, 0.0);
+        let look = Text::new(12.5, theme::text()).w(500).num();
         // The icon and the words, in the middle together.
         let w = draw::measure(label, &look);
         let x = r.cx() - (w + 23.0) / 2.0;
@@ -787,14 +811,14 @@ fn button(c: &mut Canvas, r: R, ic: &'static str, label: &str, hot: bool, down: 
 /// One way to write the colour; the whole row copies it.
 fn row(c: &mut Canvas, r: R, name: &str, v: &str, hot: bool, down: bool, copied: bool) {
     if hot {
-        c.rrect(r.x, r.y, r.w, r.h, 10.0, if down { theme::fill_hover().alpha(1.5) } else { theme::fill_hover() });
+        c.rrect(r.x, r.y, r.w, r.h, round::ROW, if down { theme::fill_hover().alpha(1.5) } else { theme::fill_hover() });
     }
     c.text(name, r.x + 10.0, r.y, 48.0, r.h, &Text::new(11.0, theme::muted()).w(500));
     c.text(v, r.x + 58.0, r.y, r.w - 90.0, r.h, &Text::new(12.5, theme::text()).mono());
     let (ic, col) = match (copied, hot) {
         (true, _) => (icon::CHECK, theme::accent()),
         (_, true) => (icon::CLIPBOARD, theme::text()),
-        _ => (icon::CLIPBOARD, theme::faint()),
+        _ => (icon::CLIPBOARD, theme::muted()),
     };
     c.icon(ic, r.right() - 19.0, r.cy(), 14.0, col, 1.8);
 }

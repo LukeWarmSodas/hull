@@ -21,7 +21,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SH
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, R, Surface, Text, icon, theme};
+use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::commands::{self, Command};
 use super::icons::{self, Icon};
 use super::clipboard::{self, look};
@@ -36,7 +36,10 @@ const M: f32 = 28.0;
 const INPUT_H: f32 = 56.0;
 const ROW: f32 = 40.0;
 const ROWS: usize = 8;
-const FOOT: f32 = 38.0;
+const FOOT: f32 = 40.0;
+/// From the panel's sides to the rows, and the room between the rows and the keys under them.
+const EDGE: f32 = 12.0;
+const GAP: f32 = 6.0;
 const TIMER_CARET: usize = 1;
 const TIMER_BACK: usize = 2;
 
@@ -713,7 +716,7 @@ fn render(a: &mut App) {
     }
     let n = l.results.len();
     let shown = n.clamp(1, ROWS);
-    let h = INPUT_H + 1.0 + 8.0 + ROW * shown as f32 + 8.0 + 1.0 + FOOT;
+    let h = INPUT_H + ROW * shown as f32 + GAP + FOOT;
     let sc = l.scroll.value();
     let first = (sc / ROW).floor().max(0.0) as usize;
     let frac = sc - first as f32 * ROW;
@@ -724,42 +727,44 @@ fn render(a: &mut App) {
     let caret = l.caret;
     let sel = l.sel;
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
-    let list = R::new(M, M + INPUT_H + 1.0 + 8.0, W, ROW * shown as f32);
+    let list = R::new(M, M + INPUT_H, W, ROW * shown as f32);
     // What is looked for in what was copied, to mark it there.
     let copied = if mode == Mode::Clipboard { look::lower(split(&query).1) } else { String::new() };
     let rich = matches!(l.results.get(sel), Some(Item::Clip(e, _)) if e.body.is_rich());
     let entry = matches!(l.results.get(sel), Some(Item::Entry(_)));
     let mut rows = Vec::new();
     l.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        c.panel(M, M, W, h, draw::round::PANEL);
-        // The box.
+        c.panel(M, M, W, h, round::PANEL);
+        // The box: its sign and its text stand over those of the rows.
         let cy = M + INPUT_H / 2.0;
         // The sign of what it searches: a prefix changes it.
         let pre = PREFIXES.iter().find(|p| p.1 == mode);
-        c.icon(pre.map(|p| p.4).unwrap_or(icon::SEARCH), M + 26.0, cy, 18.0, if pre.is_some() { theme::accent() } else { theme::faint() }, 1.8);
+        c.icon(pre.map(|p| p.4).unwrap_or(icon::SEARCH), M + EDGE + 21.0, cy, 18.0, if pre.is_some() { theme::accent() } else { theme::muted() }, 1.8);
         let t = Text::new(16.0, theme::text());
-        let tx = M + 48.0;
+        let tx = M + EDGE + 46.0;
+        // What the prefix is called stands at the end of the line.
+        let chip = Text::new(11.5, theme::accent()).w(600).center();
+        let cw = pre.map_or(0.0, |p| draw::measure(p.2, &chip) + 20.0);
+        let room = M + W - EDGE - 10.0 - cw - 12.0 - tx;
         if query.is_empty() {
             // The caret stands before the placeholder, not on its first letter.
-            c.text("Search apps, files and commands", tx + 5.0, M, W - 145.0, INPUT_H, &t.color(theme::dim()));
+            c.text("Search apps, files and commands", tx + 5.0, M, W - 175.0, INPUT_H, &t.color(theme::dim()));
         } else {
-            c.text(&query, tx, M, W - 140.0, INPUT_H, &t);
+            c.text(&query, tx, M, room, INPUT_H, &t);
         }
         if caret {
-            let cx = if query.is_empty() { tx } else { tx + draw::measure(&query, &t).min(W - 140.0) + 1.0 };
+            let cx = if query.is_empty() { tx } else { tx + draw::measure(&query, &t).min(room) + 1.0 };
             c.rrect(cx, cy - 10.0, 2.0, 20.0, 1.0, theme::accent());
         }
-        c.kbd("Esc", M + W - 52.0, cy);
         if let Some(p) = pre {
-            let t = Text::new(11.5, theme::accent()).w(600).center();
-            let w = draw::measure(p.2, &t) + 20.0;
-            c.rrect(M + W - 64.0 - w, cy - 11.0, w, 22.0, 11.0, theme::accent().alpha(0.14));
-            c.text(p.2, M + W - 64.0 - w, cy - 11.0, w, 22.0, &t);
+            let x = M + W - EDGE - 10.0 - cw;
+            c.rrect(x, cy - 11.0, cw, 22.0, round::CHIP, theme::tint());
+            c.text(p.2, x, cy - 11.0, cw, 22.0, &chip);
             if query.chars().count() == 1 && mode != Mode::Help {
-                c.text(p.3, tx + draw::measure(&query, &t) + 12.0, M, W - 200.0 - w, INPUT_H, &Text::new(14.0, theme::dim()));
+                let off = draw::measure(&query, &t) + 8.0;
+                c.text(p.3, tx + off, M, room - off, INPUT_H, &Text::new(14.0, theme::dim()));
             }
         }
-        c.rect(M, M + INPUT_H, W, 1.0, theme::border());
 
         // Results, scrolled by pixels and clipped to the list.
         let mut y = list.y - frac;
@@ -773,17 +778,17 @@ fn render(a: &mut App) {
                 _ if indexing => "Indexing apps and files…",
                 _ => "No results",
             };
-            c.text(msg, M, list.y, W, ROW, &Text::new(13.0, theme::faint()).center());
+            c.text(msg, M, list.y, W, ROW, &Text::new(13.0, theme::muted()).center());
         }
         c.scrolled(list, sc, n as f32 * ROW - list.h - sc, |c| {
             for (i, item) in results.iter().enumerate() {
                 let idx = first + i;
-                let r = R::new(M + 8.0, y, W - 16.0, ROW);
+                let r = R::new(M + EDGE, y, W - EDGE * 2.0, ROW);
                 let on = idx == sel;
                 if on {
-                    c.rrect(r.x, r.y, r.w, r.h, 10.0, theme::fill_sel());
+                    c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel());
                 }
-                let ib = R::new(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0);
+                let ib = R::new(r.x + 8.0, r.cy() - 13.0, 26.0, 26.0);
                 let (kind, sub) = match item {
                     Item::Entry(e) => {
                         picture(c, ib, picture_of(item), &e.name);
@@ -812,8 +817,7 @@ fn render(a: &mut App) {
                     Item::Theme(t) => {
                         let l = &looks::LOOKS[*t];
                         let (bg, _, ac) = looks::colours(l);
-                        c.circle(ib.cx(), ib.cy(), 12.0, draw::hex(bg, 1.0));
-                        c.circle_line(ib.cx(), ib.cy(), 12.0, theme::border().alpha(2.5), 1.0);
+                        super::picker::swatch(c, ib, round::CHIP, bg);
                         c.circle(ib.cx(), ib.cy(), 5.0, draw::hex(ac, 1.0));
                         ("Theme", l.about.to_string())
                     }
@@ -843,7 +847,7 @@ fn render(a: &mut App) {
                         ("", PREFIXES[*p].3.to_string())
                     }
                 };
-                let nt = Text::new(13.5, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 });
+                let nt = Text::new(13.5, theme::text()).w(if on { 500 } else { 400 });
                 let nx = ib.right() + 12.0;
                 let name = item.name();
                 let wide = if matches!(item, Item::Clip(..) | Item::Window(..)) { 0.78 } else { 0.55 };
@@ -857,19 +861,19 @@ fn render(a: &mut App) {
                     _ => Vec::new(),
                 };
                 if !sub.is_empty() {
-                    c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::new(12.0, theme::dim()));
+                    c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::new(12.0, theme::muted()));
                 }
                 if !keys.is_empty() {
                     let mut kx = r.right() - 10.0;
                     for k in keys.iter().rev() {
-                        kx -= kbd_width(k);
-                        c.kbd(k, kx, r.cy());
+                        kx -= key_width(k);
+                        key(c, k, kx, r.cy());
                         kx -= 4.0;
                     }
                 } else if on {
-                    c.kbd("↵", r.right() - 32.0, r.cy());
+                    key(c, "↵", r.right() - 10.0 - key_width("↵"), r.cy());
                 } else {
-                    c.text(kind, r.right() - 90.0, r.y, 78.0, r.h, &Text::new(11.5, theme::dim()).right());
+                    c.text(kind, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, theme::muted()).right());
                 }
                 if r.cy() > list.y && r.cy() < list.bottom() {
                     rows.push((r, idx));
@@ -882,14 +886,11 @@ fn render(a: &mut App) {
             let total = n as f32 * ROW;
             let th = (list.h * list.h / total).max(24.0);
             let ty = list.y + (list.h - th) * (sc / (total - list.h)).clamp(0.0, 1.0);
-            c.rrect(M + W - 6.0, ty + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0));
+            c.rrect(M + W - 7.5, ty + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0));
         }
 
         // Footer: the keys.
         let fy = M + h - FOOT;
-        c.rect(M, fy, W, 1.0, theme::border());
-        let fcy = fy + FOOT / 2.0;
-        let mut x = M + 16.0;
         let keys: &[(&str, &str)] = match mode {
             Mode::Clipboard if rich => &[("↵", "Paste"), ("Shift ↵", "Paste as plain text"), ("Ctrl C", "Copy"), ("Esc", "Close")],
             Mode::Clipboard if n > 0 => &[("↑↓", "Move"), ("↵", "Paste"), ("Ctrl C", "Copy"), ("Esc", "Close")],
@@ -897,13 +898,7 @@ fn render(a: &mut App) {
             _ if entry => &[("↑↓", "Move"), ("↵", "Open"), ("Shift F10", "More"), ("Esc", "Close"), ("?", "Prefixes")],
             _ => &[("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close"), ("?", "Prefixes")],
         };
-        for (k, label) in keys {
-            x += c.kbd(k, x, fcy) + 6.0;
-            let lt = Text::new(11.5, theme::faint());
-            c.text(label, x, fy, 160.0, FOOT, &lt);
-            x += draw::measure(label, &lt) + 16.0;
-        }
-        c.text("Hull", M + W - 76.0, fy, 60.0, FOOT, &Text::new(11.5, theme::dim()).mono().right());
+        keys_row(c, M + EDGE + 8.0, fy, keys);
     });
     l.rows = rows;
     l.surf.present(l.origin.0, l.origin.1, 1.0);
@@ -912,8 +907,27 @@ fn render(a: &mut App) {
     }
 }
 
-fn kbd_width(k: &str) -> f32 {
+fn key_width(k: &str) -> f32 {
     (draw::measure(k, &Text::new(11.0, theme::muted()).mono()) + 10.0).max(20.0)
+}
+
+/// A key: a plain fill, as everything on a panel.
+fn key(c: &mut draw::Canvas, k: &str, x: f32, cy: f32) {
+    let w = key_width(k);
+    c.rrect(x, cy - 10.0, w, 20.0, 6.0, theme::fill());
+    c.text(k, x, cy - 10.0, w, 20.0, &Text::new(11.0, theme::muted()).mono().center());
+}
+
+/// What the keys do, in the last line of a panel (here and in the clipboard history), `FOOT` high from `y` on.
+pub(super) fn keys_row(c: &mut draw::Canvas, mut x: f32, y: f32, keys: &[(&str, &str)]) {
+    let t = Text::new(11.5, theme::muted());
+    for (k, label) in keys {
+        key(c, k, x, y + FOOT / 2.0);
+        x += key_width(k) + 7.0;
+        let w = draw::measure(label, &t);
+        c.text(label, x, y, w + 2.0, FOOT, &t);
+        x += w + 16.0;
+    }
 }
 
 /// The shell's picture of a row (None: rows of its kind have none).
@@ -929,8 +943,8 @@ fn picture_of(item: &Item) -> Icon {
 fn picture(c: &mut draw::Canvas, b: R, p: Icon, name: &str) {
     match p {
         Icon::Ready(p) => c.picture(&p, b.x + 1.0, b.y + 1.0, 24.0, 1.0),
-        Icon::Coming => c.rrect(b.x, b.y, b.w, b.h, 7.0, theme::fill()),
-        Icon::None => c.letter_tile(name, b, 7.0),
+        Icon::Coming => c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::fill()),
+        Icon::None => c.letter_tile(name, b, round::CHIP),
     }
 }
 
@@ -954,8 +968,7 @@ pub fn warm(a: &mut App) {
 
 /// A small tile with an icon, for what has no picture of its own.
 fn glyph(c: &mut draw::Canvas, b: R, ic: &'static str) {
-    c.rrect(b.x, b.y, b.w, b.h, 7.0, theme::fill());
-    c.rrect_line(b.x, b.y, b.w, b.h, 7.0, theme::border(), 1.0);
+    c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::fill());
     c.icon(ic, b.cx(), b.cy(), 15.0, theme::text_2(), 1.7);
 }
 

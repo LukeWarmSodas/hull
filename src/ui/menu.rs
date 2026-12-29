@@ -6,16 +6,18 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Glow, Tween};
-use super::draw::{self, R, Surface, Text, theme};
+use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::Picture;
 use crate::util;
 
 const W: f32 = 236.0;
 const ROW: f32 = 32.0;
-const SEP: f32 = 11.0;
+/// The space between two groups.
+const SEP: f32 = 10.0;
 const PAD: f32 = 6.0;
-const HEAD: f32 = 50.0;
+/// The header, with the space under it.
+const HEAD: f32 = 52.0;
 /// Room around the panel for its shadow.
 const M: f32 = 26.0;
 
@@ -102,8 +104,13 @@ impl Menu {
     }
 }
 
+/// How far down the menu what comes after these entries begins. Pure.
+fn below(entries: &[Entry]) -> f32 {
+    HEAD + entries.iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>()
+}
+
 fn height(entries: &[Entry]) -> f32 {
-    HEAD + PAD + entries.iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>() + PAD
+    below(entries) + PAD
 }
 
 /// Where a menu `w`×`h` goes when opened at a point: its corner there, kept on the screen `s`. Pure.
@@ -207,49 +214,43 @@ fn render(a: &mut App) {
     let (fx, fy) = m.from;
     let slide = m.slide;
     let mut rows = Vec::new();
-    let above = |i: usize| m.entries[..i].iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>();
-    m.glow.to(sel.map(|i| M + HEAD + PAD + above(i)), m.keyed);
+    m.glow.to(sel.map(|i| M + below(&m.entries[..i])), m.keyed);
     let (gy, lit) = m.glow.seen();
     m.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
         // Grows out of the tile: from 96 % at the edge nearest it.
         let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
         c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
-            c.panel(M, M, W, h, draw::round::SMALL);
-            // Header: the app's logo and name, and a quieter line under it.
-            let hx = M + 14.0;
+            c.panel(M, M, W, h, round::SMALL);
+            // Header: the app's logo and name, and a quieter line under it, over the rows' icons and names.
+            let hx = M + 13.0;
             let icon_sz = 26.0;
-            let iy = M + (HEAD - icon_sz) / 2.0;
+            let iy = M + 13.0;
             match logo {
                 Some(Mark::Picture(p)) => c.picture(&p, hx, iy, icon_sz, 1.0),
                 Some(Mark::Icon(i)) => {
-                    c.rrect(hx, iy, icon_sz, icon_sz, 8.0, theme::fill_sel());
+                    c.rrect(hx, iy, icon_sz, icon_sz, round::CHIP, theme::fill());
                     c.icon(i, hx + icon_sz / 2.0, iy + icon_sz / 2.0, 15.0, theme::text(), 1.8);
                 }
-                None => c.letter_tile(&name, R::new(hx, iy, icon_sz, icon_sz), 7.0),
+                None => c.letter_tile(&name, R::new(hx, iy, icon_sz, icon_sz), round::CHIP),
             }
-            let tx = hx + icon_sz + 11.0;
+            let tx = hx + icon_sz + 9.0;
             let tw = W - (tx - M) - 14.0;
-            c.text(&name, tx, M + 8.0, tw, 19.0, &Text::new(13.5, theme::text()).w(600));
-            c.text(&line, tx, M + 26.0, tw, 16.0, &Text::new(11.5, theme::muted()));
-            c.rect(M + 12.0, M + HEAD - 0.5, W - 24.0, 1.0, theme::border());
+            c.text(&name, tx, M + 5.0, tw, 25.0, &Text::new(13.5, theme::text()).w(600));
+            c.text(&line, tx, M + 25.0, tw, 21.0, &Text::new(11.5, theme::muted()));
             let g = R::new(M + PAD, gy, W - PAD * 2.0, ROW);
             let gs = if pressed.is_some() && pressed == sel { 0.98 } else { 1.0 };
-            c.with_transform(gs, g.cx(), g.cy(), 0.0, 0.0, |c| c.rrect(g.x, g.y, g.w, g.h, 8.0, theme::fill_sel().alpha(lit)));
-            let mut y = M + HEAD + PAD;
+            c.with_transform(gs, g.cx(), g.cy(), 0.0, 0.0, |c| c.rrect(g.x, g.y, g.w, g.h, round::ROW, theme::fill_sel().alpha(lit)));
+            let mut y = M + HEAD;
             for (i, e) in entries.iter().enumerate() {
                 match e {
-                    Entry::Sep => {
-                        c.rect(M + 12.0, y + SEP / 2.0, W - 24.0, 1.0, theme::border());
-                        y += SEP;
-                    }
+                    Entry::Sep => y += SEP,
                     Entry::Item { icon, label, on: ticked, .. } => {
                         let r = R::new(M + PAD, y, W - PAD * 2.0, ROW);
                         let on = sel == Some(i);
                         let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
                         c.with_transform(ps, r.cx(), r.cy(), 0.0, 0.0, |c| {
-                            let col = if on { theme::text() } else { theme::text_2() };
-                            c.icon(icon, r.x + 18.0, r.cy(), 15.0, if on { theme::accent() } else { theme::muted() }, 1.7);
-                            c.text(label, r.x + 36.0, r.y + 7.0, r.w - 46.0 - if *ticked { 18.0 } else { 0.0 }, 19.0, &Text::new(13.0, col).w(if on { 500 } else { 400 }));
+                            c.icon(icon, r.x + 20.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
+                            c.text(label, r.x + 42.0, r.y + 0.5, r.w - 50.0 - if *ticked { 18.0 } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
                             if *ticked {
                                 c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
                             }

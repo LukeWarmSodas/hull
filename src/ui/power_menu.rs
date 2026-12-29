@@ -6,15 +6,16 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::draw::{self, R, Surface, Text, theme};
+use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::apps;
 use crate::util;
 
 const W: f32 = 232.0;
 const ROW: f32 = 25.0;
-const SEP: f32 = 7.0;
-const PAD: f32 = 5.0;
+/// The space between two groups.
+const SEP: f32 = 9.0;
+const PAD: f32 = 6.0;
 const M: f32 = 28.0;
 /// The second panel's width, and the space between the two.
 const SW: f32 = 146.0;
@@ -186,22 +187,21 @@ fn render(a: &mut App) {
     p.surf.draw(W + more + M * 2.0, h + M * 2.0, |c| {
         let row = |c: &mut draw::Canvas, r: R, item: Item, label: &str, key: char, on: bool| {
             if on {
-                c.rrect(r.x, r.y, r.w, r.h, 7.0, theme::fill_sel());
+                c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel());
             }
-            c.text(label, r.x + 10.0, r.cy() - 10.0, r.w - 36.0, 20.0, &Text::new(12.5, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 }));
+            c.text(label, r.x + 10.0, r.y, r.w - 36.0, r.h, &Text::new(12.5, theme::text()).w(if on { 500 } else { 400 }));
             let mut x = r.right() - 10.0;
             if item == Item::Session {
-                c.icon(draw::icon::CHEVRON, x - 4.0, r.cy(), 10.0, theme::faint(), 1.8);
+                c.icon(draw::icon::CHEVRON, x - 4.0, r.cy(), 10.0, theme::muted(), 1.8);
                 x -= 13.0;
             }
-            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text_2() } else { theme::faint() }).mono().right());
+            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text() } else { theme::muted() }).mono().right());
         };
-        c.panel(x0, M, W, h, draw::round::SMALL);
+        c.panel(x0, M, W, h, round::SMALL);
         let mut y = M + PAD;
         let mut at = M;
         for (i, (item, label, key)) in ITEMS.iter().enumerate() {
             if *item == Item::Sep {
-                c.rect(x0 + PAD + 10.0, y + SEP / 2.0 - 0.5, W - PAD * 2.0 - 20.0, 1.0, theme::border());
                 y += SEP;
                 continue;
             }
@@ -216,7 +216,7 @@ fn render(a: &mut App) {
         if sub {
             let sx = if left { M } else { x0 + W + SGAP };
             let sy = (at - PAD).min(M + h - sh);
-            c.panel(sx, sy, SW, sh, draw::round::SMALL);
+            c.panel(sx, sy, SW, sh, round::SMALL);
             for (i, (item, label, key)) in session.iter().enumerate() {
                 let r = R::new(sx + PAD, sy + PAD + i as f32 * ROW, SW - PAD * 2.0, ROW);
                 row(c, r, *item, label, *key, sel == Some((true, i)));
