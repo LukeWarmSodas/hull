@@ -76,7 +76,7 @@ pub fn open(pins: Vec<String>) {
     let have = config::get().dock_pinned.clone();
     let hwnd = with_app(|a| {
         let w = &mut a.welcome;
-        w.pins = pins.into_iter().filter(|p| !have.iter().any(|h| h.eq_ignore_ascii_case(p))).collect();
+        w.pins = super::pins::not_yet(&have, pins);
         (w.open, w.pinned, w.key) = (true, false, None);
         render(a);
         a.welcome.hwnd
