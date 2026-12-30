@@ -36,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 73] = [
+pub const COMMANDS: [Command; 82] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -66,6 +66,15 @@ pub const COMMANDS: [Command; 73] = [
     cmd(WIN, "switch-windows", "Switch to the last window", icon::WINDOW, &[]),
     cmd(WIN, "desktop-next", "Next desktop", icon::CHEVRON, &[]),
     cmd(WIN, "desktop-previous", "Previous desktop", icon::CHEVRON_LEFT, &[]),
+    cmd(WIN, "window-to-desktop-1", "Move the window to desktop 1", icon::DESKTOP, &["Win+Ctrl+1"]),
+    cmd(WIN, "window-to-desktop-2", "Move the window to desktop 2", icon::DESKTOP, &["Win+Ctrl+2"]),
+    cmd(WIN, "window-to-desktop-3", "Move the window to desktop 3", icon::DESKTOP, &["Win+Ctrl+3"]),
+    cmd(WIN, "window-to-desktop-4", "Move the window to desktop 4", icon::DESKTOP, &["Win+Ctrl+4"]),
+    cmd(WIN, "window-to-desktop-5", "Move the window to desktop 5", icon::DESKTOP, &["Win+Ctrl+5"]),
+    cmd(WIN, "window-to-desktop-6", "Move the window to desktop 6", icon::DESKTOP, &["Win+Ctrl+6"]),
+    cmd(WIN, "window-to-desktop-7", "Move the window to desktop 7", icon::DESKTOP, &["Win+Ctrl+7"]),
+    cmd(WIN, "window-to-desktop-8", "Move the window to desktop 8", icon::DESKTOP, &["Win+Ctrl+8"]),
+    cmd(WIN, "window-to-desktop-9", "Move the window to desktop 9", icon::DESKTOP, &["Win+Ctrl+9"]),
     cmd(DOCK, "app-1", "App 1 on the dock", icon::DOCK, &["Win+1"]),
     cmd(DOCK, "app-2", "App 2 on the dock", icon::DOCK, &["Win+2"]),
     cmd(DOCK, "app-3", "App 3 on the dock", icon::DOCK, &["Win+3"]),
@@ -121,6 +130,7 @@ pub fn words(id: &str) -> &'static str {
     match id {
         "sleep" => "suspend standby",
         "force-quit" => "kill end-task terminate not-responding",
+        id if id.starts_with(TO_DESKTOP) => "send virtual-desktop workspace",
         "next-output" => "speakers headphones audio device",
         "text" => "ocr copy-text extract-text ss-to-text read",
         "eject" => "safely remove unplug pendrive flash",
@@ -300,11 +310,32 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
         "sign-out" => super::power_menu::leave(Leave::SignOut),
         "restart" => super::power_menu::leave(Leave::Restart),
         "shut-down" => super::power_menu::leave(Leave::ShutDown),
+        id if id.starts_with(TO_DESKTOP) => to_desktop(fg, id[TO_DESKTOP.len()..].parse::<usize>().unwrap_or(1).saturating_sub(1)),
         id if id.starts_with("app-") => super::taskbar::activate_nth(id[4..].parse::<usize>().unwrap_or(1).saturating_sub(1)),
         // The rest are the control centre's own controls.
         id => quick::run(id),
     }
     true
+}
+
+const TO_DESKTOP: &str = "window-to-desktop-";
+
+/// Takes a window along to another desktop (`to` counted from 0), goes there with it, and says why when it cannot.
+fn to_desktop(fg: HWND, to: usize) {
+    if !sys::tasks::is_task(fg) {
+        return super::island::hint(icon::WARN, "No window is in front");
+    }
+    if sys::tasks::out_of_reach(fg) {
+        return super::island::hint(icon::WARN, "Windows does not let Hull move a window of an administrator's app");
+    }
+    let h = fg.0 as isize;
+    super::spawn("hull-to-desktop", move || {
+        let r = sys::desktops::carry(HWND(h as *mut _), to);
+        super::ui_call(move || match r {
+            Ok(()) => sys::tasks::activate(HWND(h as *mut _)),
+            Err(e) => super::island::hint(icon::WARN, e),
+        });
+    });
 }
 
 /// Lets go of a USB drive and says how it went.

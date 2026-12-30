@@ -22,6 +22,7 @@
 //!   holds nothing but plain text, which is put back).
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
+//! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
 //!   minimized or has to start.
 //!
@@ -164,6 +165,7 @@ pub fn run(part: &str, args: &[String]) {
         "shelf-client" => shelf_client(),
         "picker" => picker(),
         "swipes" => swipes(),
+        "desktops" => desktops(),
         "show-desktop" => {
             unsafe {
                 let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -171,7 +173,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1817,6 +1819,31 @@ fn commands() {
     ui::run(ui::Options { no_startup: true, quit_after: Some(150), sample_notes: 3, ..Default::default() });
     let _ = driver.join();
     sys::keys::accept_test_input(false);
+    let _ = dummy.kill();
+    finish();
+}
+
+/// A window of another program is taken to the next desktop and back, the way the shortcut does it.
+fn desktops() {
+    let (mut dummy, out) = helper("dummy");
+    let win = || unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    if !wait_until(10_000, || out.lock().unwrap().iter().any(|l| l == "ready") && !win().is_invalid()) {
+        check("setup", false, "the test window did not open");
+    } else if let (h, (n, at)) = (win(), sys::desktops::read())
+        && n > 1
+    {
+        let to = if at + 1 < n { at + 1 } else { at - 1 };
+        // On the desktop that is shown a window is not cloaked: one left behind would be.
+        let with = |d: usize| sys::desktops::read().1 == d && unsafe { IsWindowVisible(h).as_bool() } && !sys::tasks::is_cloaked(h);
+        let there = sys::desktops::carry(h, to);
+        let went = wait_until(1500, || with(to));
+        let back = sys::desktops::carry(h, at);
+        let came = wait_until(1500, || with(at));
+        let none = sys::desktops::carry(h, n);
+        check("a window is taken to another desktop and back", went && came && none.is_err(), format!("{n} desktops; there {there:?} {went}, back {back:?} {came}, to one that is not there {none:?}"));
+    } else {
+        println!("one desktop: taking a window to another is not tried");
+    }
     let _ = dummy.kill();
     finish();
 }
