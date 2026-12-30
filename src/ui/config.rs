@@ -42,6 +42,8 @@ pub struct Config {
     pub island: Vec<String>,
     // [search]
     /// Search finds files on every disk Windows keeps an index of, not only in the user's own folders.
+    /// Where the search opens on the screen: "top" (a little under its top), "center" or "dock" (against the dock).
+    pub search_position: String,
     pub search_everywhere: bool,
     /// What the web is searched with (see `ENGINES`), or "off".
     pub search_web: String,
@@ -547,6 +549,7 @@ impl Default for Config {
             wallpaper_colours: false,
             item_sizes: Vec::new(),
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
+            search_position: "top".into(),
             search_everywhere: true,
             search_web: "google".into(),
             weather_place: String::new(),
@@ -706,6 +709,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
+            c.search_position = d.search_position;
             c.clipboard_history = d.clipboard_history;
             c.clipboard_items = d.clipboard_items;
             c.clipboard_days = d.clipboard_days;
@@ -886,6 +890,7 @@ impl Config {
         o += "\n[island]\n";
         o += &format!("shows = {}   # {}\n", l(&self.island), ISLAND_SHOWS.map(|i| i.0).join(", "));
         o += "\n[search]\n";
+        o += &format!("position = {}   # where it opens: top (a little under the top of the screen), center, dock (against the dock)\n", q(&self.search_position));
         o += &format!("everywhere = {}   # files on every disk Windows keeps an index of\nweb = {}   # {}, off\n", b(self.search_everywhere), q(&self.search_web), ENGINES.map(|e| e.0).join(", "));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
@@ -1082,6 +1087,7 @@ impl Config {
                     }
                 }
                 ("island", "shows") => c.island = arr().into_iter().filter(|x| ISLAND_SHOWS.iter().any(|i| i.0 == x)).collect(),
+                ("search", "position") if ["top", "center", "dock"].contains(&s.as_str()) => c.search_position = s,
                 ("search", "everywhere") => c.search_everywhere = flag(),
                 ("search", "web") if s == "off" || ENGINES.iter().any(|e| e.0 == s) => c.search_web = s,
                 ("weather", "place") => c.weather_place = s,
@@ -1479,6 +1485,7 @@ mod tests {
         c.set_item_size("cpu", Size::Large);
         c.set_item_size("clock", Size::Medium);
         c.island = vec!["media".into()];
+        c.search_position = "dock".into();
         (c.search_everywhere, c.search_web) = (false, "off".into());
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);

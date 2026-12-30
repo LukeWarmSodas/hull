@@ -100,6 +100,7 @@ sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
 shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
 
 [search]
+position = "top"         # where it opens: top (a little under the top of the screen) | center | dock (against the dock)
 everywhere = true        # files on every disk Windows keeps an index of
 web = "google"           # google | duckduckgo | bing | brave | off
 
@@ -348,6 +349,9 @@ somewhere else. Left out is what nobody looks for:
 
 It goes twelve folders deep and keeps 200,000 names at most. New ones, and ones that were renamed or deleted, are noticed as they come and go,
 with no restart: Windows says that something changed, and a few seconds later Hull looks again.
+
+Where on the screen the search opens is a setting (Settings > Search and tools > Opens): a little under the top, in the
+middle, or against the dock.
 
 Files anywhere else come from Windows' own index, a moment after you stop typing, below the rest. Which places it has is set in
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before

@@ -18,6 +18,8 @@
 //! the PC unless the web's own row is chosen.
 //!
 //! What was copied (`;`) is pasted as from Win+V: Enter with its formatting, Shift+Enter the text alone, Ctrl+C only copies.
+//!
+//! Where it opens is a setting (`[search] position`): a little under the top of the screen, in its middle, or at the dock.
 
 use std::sync::Mutex;
 
@@ -274,12 +276,31 @@ pub fn open_with(text: &str) {
     }
 }
 
+/// Where the panel's top goes on the screen `s` (pixels), for a panel `full` high with all its rows. "center": that height in
+/// the middle of the screen. "dock": against the dock (`dock`: its edge and the line it ends at), `gap` from it; in the
+/// middle beside one at a side, or with none. Else a little under the top. Always whole on the screen. Pure.
+fn top_for(position: &str, s: windows::Win32::Foundation::RECT, dock: Option<(config::Edge, i32)>, full: i32, gap: i32) -> i32 {
+    let middle = s.top + (s.bottom - s.top - full) / 2;
+    let top = match (position, dock) {
+        ("center", _) => middle,
+        ("dock", Some((config::Edge::Bottom, line))) => line - gap - full,
+        ("dock", Some((config::Edge::Top, line))) => line + gap,
+        ("dock", _) => middle,
+        _ => s.top + ((s.bottom - s.top) as f32 * 0.18) as i32,
+    };
+    top.clamp(s.top + gap, (s.bottom - gap - full).max(s.top + gap))
+}
+
 fn open_palette(text: &str) {
     super::autohide::wake();
     super::peek::close();
     let Some(hwnd) = with_app(|a| a.launcher.hwnd) else { return };
     let before = super::start::before();
     super::close_popups_except(hwnd);
+    // On the screen it was opened from (a dock there, or the pointer, with docks on every screen), where the settings say.
+    let s = super::screens::panel_screen();
+    let position = config::get().search_position.clone();
+    let dock = super::taskbar::main_line().filter(|(_, _, on)| !config::empty().0 && *on == s).map(|(edge, line, _)| (edge, line));
     with_app(|a| {
         let l = &mut a.launcher;
         l.open = true;
@@ -293,9 +314,8 @@ fn open_palette(text: &str) {
         l.pointer = gdi::pointer();
         l.query = text.to_string();
         l.caret = true;
-        // On the screen it was opened from (a dock there, or the pointer, with docks on every screen).
-        let s = super::screens::panel_screen();
-        l.origin = ((s.left + s.right - l.surf.px(W + M * 2.0)) / 2, s.top + ((s.bottom - s.top) as f32 * 0.18) as i32 - l.surf.px(M));
+        let top = top_for(&position, s, dock, l.surf.px(MOST_H), l.surf.px(super::screens::GAP));
+        l.origin = ((s.left + s.right - l.surf.px(W + M * 2.0)) / 2, top - l.surf.px(M));
     });
     requery();
     with_app(|a| {
@@ -1265,6 +1285,24 @@ mod more_tests {
         assert!(matches!(asked("timer 10 tea"), Some(Item::Timer(600, w, _)) if w == "tea"));
         assert!(matches!(asked("weather New York"), Some(Item::Place(t, _)) if t == "New York"));
         assert!(asked("weather").is_none() && asked("whether to go").is_none());
+    }
+
+    #[test]
+    fn it_opens_where_the_settings_say() {
+        use config::Edge;
+        use windows::Win32::Foundation::RECT;
+        let s = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let (full, gap) = (422, 10);
+        assert_eq!(top_for("top", s, Some((Edge::Bottom, 1020)), full, gap), 194, "a little under the top, as it always was");
+        assert_eq!(top_for("center", s, None, full, gap), 329);
+        assert_eq!(top_for("dock", s, Some((Edge::Bottom, 1020)), full, gap), 588, "its lowest row ends over the dock");
+        assert_eq!(top_for("dock", s, Some((Edge::Top, 60)), full, gap), 70);
+        assert_eq!(top_for("dock", s, Some((Edge::Left, 60)), full, gap), 329, "beside a dock at a side: the middle");
+        assert_eq!(top_for("dock", s, None, full, gap), 329);
+        // A second screen above the first, and one too low for it.
+        assert_eq!(top_for("center", RECT { left: 0, top: -1080, right: 1920, bottom: 0 }, None, full, gap), -751);
+        assert_eq!(top_for("top", RECT { left: 0, top: 0, right: 800, bottom: 400 }, None, full, gap), 10);
+        assert_eq!(MOST_H, 422.0);
     }
 }
 
