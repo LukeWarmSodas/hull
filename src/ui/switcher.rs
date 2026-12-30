@@ -2,7 +2,7 @@
 //! arrows move, releasing Alt (or Enter) switches, Esc cancels. Order: most recently activated first (Hull keeps that list
 //! from the shell hook), then the rest in z-order. A click on a card switches too. A grid of cards, each with a live preview of
 //! its window (a DWM thumbnail; a minimized window shows its icon, or its last picture when the settings say so) under its
-//! icon and title; it opens instantly (a key opens it).
+//! icon and title. It opens instantly (a quick Alt+Tab never sees it move); the light around the chosen card flows on.
 //!
 //! While it is open: letters narrow it to the windows with that in their title or program, 1 to 9 go to that card at once,
 //! Delete closes the chosen window.
@@ -10,6 +10,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use super::anim::{self, Flow};
 use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::{self, Task};
@@ -36,13 +37,22 @@ pub struct Switcher {
     cards: Vec<(R, usize)>,
     surf: Surface,
     thumbs: Thumbs,
+    /// The light around the chosen card, across and down: it flows from card to card.
+    across: Flow,
+    down: Flow,
+    /// A picture came: all of it is drawn again, not only where the light is.
+    pub stale: bool,
+    /// Where it was drawn.
+    lit: R,
+    /// What the cards were laid out as. Laid out anew, the light is in its place at once.
+    laid: (usize, usize, usize, bool),
 }
 
 impl Switcher {
     pub fn create() -> Switcher {
         let class = gdi::register_class("HullSwitcher", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE);
-        Switcher { hwnd, items: Vec::new(), all: Vec::new(), typed: String::new(), sel: 0, cards: Vec::new(), surf: Surface::new(hwnd), thumbs: Thumbs::default() }
+        Switcher { hwnd, items: Vec::new(), all: Vec::new(), typed: String::new(), sel: 0, cards: Vec::new(), surf: Surface::new(hwnd), thumbs: Thumbs::default(), across: Flow::new(), down: Flow::new(), stale: false, lit: R::default(), laid: Default::default() }
     }
 }
 
@@ -108,7 +118,11 @@ pub fn next(back: bool, app: bool) {
 }
 
 fn show(hwnd: HWND, _n: usize) {
-    with_app(render);
+    with_app(|a| {
+        a.switcher.across.forget();
+        a.switcher.down.forget();
+        render(a);
+    });
     draw::show(hwnd, true, false);
 }
 
@@ -210,6 +224,21 @@ fn layout(n: usize, sel: usize, max: usize) -> (usize, usize, usize) {
 }
 
 fn render(a: &mut App) {
+    paint(a, None);
+}
+
+/// The light moves on: only the cards it passes are drawn again.
+fn step(a: &mut App) {
+    let sw = &a.switcher;
+    if !gdi::visible(sw.hwnd) || sw.items.is_empty() {
+        return;
+    }
+    let was = (!sw.stale).then_some(sw.lit);
+    paint(a, was);
+}
+
+/// Draws it, or only what the light left (`was`) and where it is now.
+fn paint(a: &mut App, was: Option<R>) {
     let pics = a.taskbar.pics.clone();
     let sw = &mut a.switcher;
     let n = sw.items.len();
@@ -239,7 +268,26 @@ fn render(a: &mut App) {
         .enumerate()
         .map(|(i, t)| if i >= first_row * cols && i < (first_row + rows) * cols && (last || !t.minimized) { sw.thumbs.source_size(dest, t.hwnd) } else { None })
         .collect();
-    sw.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
+    let card = |i: usize| {
+        let rel = i - first_row * cols;
+        R::new(M + PAD + (rel % cols) as f32 * (CARD_W + GAP), M + top + PAD + (rel / cols) as f32 * (CARD_H + GAP), CARD_W, CARD_H)
+    };
+    let laid = (n, cols, first_row, typed.is_empty());
+    if n > 0 {
+        let at = card(sel);
+        if laid != sw.laid || anim::reduced() {
+            sw.across.forget();
+            sw.down.forget();
+        }
+        sw.across.go(at.x, at.w);
+        sw.down.go(at.y, at.h);
+    }
+    sw.laid = laid;
+    let ((x, w1), (y, h1)) = (sw.across.seen(), sw.down.seen());
+    let lit = R::new(x, y, w1, h1);
+    let moving = n > 0 && (sw.across.moving() || sw.down.moving());
+    sw.lit = lit;
+    let picture = |c: &mut draw::Canvas| {
         c.panel(M, M, w, h, round::PANEL);
         if !typed.is_empty() {
             c.icon(draw::icon::SEARCH, M + PAD + 16.0, M + 28.0, 16.0, theme::accent(), 1.8);
@@ -248,14 +296,13 @@ fn render(a: &mut App) {
                 c.text("No window has that in its name", M, M + top + PAD, w, CARD_H, &Text::new(13.0, theme::muted()).center());
             }
         }
+        if n > 0 {
+            c.rrect(lit.x, lit.y, lit.w, lit.h, round::CARD, theme::fill_sel());
+            c.rrect_line(lit.x, lit.y, lit.w, lit.h, round::CARD, theme::accent(), 1.5);
+        }
         for (i, t) in items.iter().enumerate().skip(first_row * cols).take(rows * cols) {
-            let rel = i - first_row * cols;
-            let r = R::new(M + PAD + (rel % cols) as f32 * (CARD_W + GAP), M + top + PAD + (rel / cols) as f32 * (CARD_H + GAP), CARD_W, CARD_H);
+            let r = card(i);
             let on = i == sel;
-            if on {
-                c.rrect(r.x, r.y, r.w, r.h, round::CARD, theme::fill_sel());
-                c.rrect_line(r.x, r.y, r.w, r.h, round::CARD, theme::accent(), 1.5);
-            }
             let known = pics.get(&(t.hwnd.0 as isize));
             // Header: the program's icon and the window's title.
             let ir = R::new(r.x + 12.0, r.y + 9.0, 18.0, 18.0);
@@ -293,7 +340,22 @@ fn render(a: &mut App) {
             }
             cards.push((r, i));
         }
-    });
+    };
+    if let Some(was) = was {
+        // Its line is drawn half outside it.
+        let (x, y) = (was.x.min(lit.x) - 2.0, was.y.min(lit.y) - 2.0);
+        let both = R::new(x, y, was.right().max(lit.right()) + 2.0 - x, was.bottom().max(lit.bottom()) + 2.0 - y);
+        sw.surf.patch(both, picture);
+        if moving {
+            anim::frame(sw.hwnd);
+        }
+        return;
+    }
+    sw.stale = false;
+    sw.surf.draw(w + M * 2.0, h + M * 2.0, picture);
+    if moving {
+        anim::frame(sw.hwnd);
+    }
     sw.cards = cards;
     let (pw, ph) = (sw.surf.px(w + M * 2.0), sw.surf.px(h + M * 2.0));
     sw.surf.present((s.right - pw) / 2, (s.bottom - ph) / 2, 1.0);
@@ -339,7 +401,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     match msg {
         super::WM_HULL_REDRAW => {
             gdi::redraw_taken(hwnd);
-            with_app(render);
+            with_app(step);
             LRESULT(0)
         }
         WM_LBUTTONUP => {

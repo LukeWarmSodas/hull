@@ -1,8 +1,9 @@
 //! Motion: easing curves, values that move between two states over time, and the frame clock.
 //!
-//! The rules (Studio): strong ease-out for things that appear or respond, ease-in-out for things that move on screen, the
-//! drawer curve for the island's morph; under 300 ms; leaving is faster than arriving; nothing grows from nothing; nothing a
-//! key opens animates at all. With Windows' "Animation effects" off, every duration is zero.
+//! The rules: what appears or grows settles as a spring does ([`Curve::Settle`]: there in a third of its time, a hair past it,
+//! and back); strong ease-out for what responds, ease-in-out for what moves on screen; leaving is faster than arriving. A motion
+//! is never waited for: what a key opens has the keyboard and says what it has to from its first frame on, and a click counts
+//! where things are going to be. With Windows' "Animation effects" off, every duration is zero.
 //!
 //! What is moving and gets a new target keeps its speed: it slows down, turns and settles as a spring with no bounce
 //! ([`Spring`]). Only what starts from rest follows its curve. So the island, a panel or a page changing its mind half way
@@ -29,8 +30,14 @@ pub enum Curve {
     InOut,
     /// cubic-bezier(.32, .72, 0, 1): the island's morph.
     Drawer,
+    /// A spring with a little life in it: arriving, growing, taking a new size.
+    Settle,
     Linear,
 }
+
+/// The spring of [`Curve::Settle`]: how much it is damped (1: not a hair past its target), and how fast it swings, over its time.
+const LIVELY: f64 = 0.74;
+const SWING: f64 = 9.6;
 
 impl Curve {
     fn points(self) -> (f64, f64, f64, f64) {
@@ -38,7 +45,7 @@ impl Curve {
             Curve::Out => (0.23, 1.0, 0.32, 1.0),
             Curve::InOut => (0.77, 0.0, 0.175, 1.0),
             Curve::Drawer => (0.32, 0.72, 0.0, 1.0),
-            Curve::Linear => (0.0, 0.0, 1.0, 1.0),
+            Curve::Settle | Curve::Linear => (0.0, 0.0, 1.0, 1.0),
         }
     }
 
@@ -47,6 +54,11 @@ impl Curve {
         let t = t.clamp(0.0, 1.0);
         if self == Curve::Linear || t == 0.0 || t == 1.0 {
             return t;
+        }
+        if self == Curve::Settle {
+            let turn = SWING * (1.0 - LIVELY * LIVELY).sqrt();
+            let (sin, cos) = (turn * t).sin_cos();
+            return 1.0 - (-LIVELY * SWING * t).exp() * (cos + LIVELY * SWING / turn * sin);
         }
         let (x1, y1, x2, y2) = self.points();
         bezier(x1, y1, x2, y2, t)
@@ -293,6 +305,97 @@ impl Glow {
     }
 }
 
+/// What is chosen, seen as one thing that flows from place to place along a line: the side in front hurries and the other
+/// follows, so it stretches on its way. From nowhere it comes up in its place.
+#[derive(Clone, Copy, Debug)]
+pub struct Flow {
+    from: Tween,
+    to: Tween,
+    seen: bool,
+}
+
+impl Flow {
+    pub fn new() -> Flow {
+        Flow { from: Tween::new(0.0), to: Tween::new(0.0), seen: false }
+    }
+
+    /// Where it belongs now: `len` long, from `at` on.
+    pub fn go(&mut self, at: f32, len: f32) {
+        const HURRIES: u32 = 190;
+        const FOLLOWS: u32 = 300;
+        if !self.seen {
+            return self.put(at, len);
+        }
+        let (a, b) = if at + len > self.to.target() { (FOLLOWS, HURRIES) } else { (HURRIES, FOLLOWS) };
+        if self.from.target() != at {
+            self.from.to(at, a, Curve::Settle);
+        }
+        if self.to.target() != at + len {
+            self.to.to(at + len, b, Curve::Settle);
+        }
+    }
+
+    /// There at once.
+    pub fn put(&mut self, at: f32, len: f32) {
+        self.from.set(at);
+        self.to.set(at + len);
+        self.seen = true;
+    }
+
+    /// Seen nowhere: it comes up in its place the next time.
+    pub fn forget(&mut self) {
+        self.seen = false;
+    }
+
+    /// Where it is, and how long.
+    pub fn seen(&self) -> (f32, f32) {
+        let (a, b) = (self.from.value(), self.to.value());
+        (a, (b - a).max(1.0))
+    }
+
+    pub fn moving(&self) -> bool {
+        !self.from.done() || !self.to.done()
+    }
+}
+
+/// Rows that arrive one after the other, each rising the last bit into its place.
+#[derive(Clone, Copy, Debug)]
+pub struct Cascade(Option<f64>);
+
+impl Cascade {
+    /// How long one takes, and how much later each next one starts. Past `MOST` they all come together.
+    const TAKES: f64 = 0.26;
+    const APART: f64 = 0.022;
+    const MOST: usize = 9;
+
+    /// All are there.
+    pub fn over() -> Cascade {
+        Cascade(None)
+    }
+
+    /// The first one starts in `ms`.
+    pub fn begin(ms: u32) -> Cascade {
+        Cascade((!reduced()).then(|| clock() + ms as f64 / 1000.0))
+    }
+
+    /// How far row `i` has come, 0 to 1.
+    pub fn of(&self, i: usize) -> f32 {
+        self.0.map_or(1.0, |start| Curve::Out.ease((clock() - start - i.min(Self::MOST) as f64 * Self::APART) / Self::TAKES) as f32)
+    }
+
+    pub fn moving(&self) -> bool {
+        self.0.is_some_and(|start| clock() - start < Self::TAKES + Self::MOST as f64 * Self::APART)
+    }
+}
+
+/// How far a panel comes, from the bar it opens from to its place (DIPs).
+pub const SLIDE: f32 = 10.0;
+
+/// How large a panel is while it opens (`k`, 0 to 1, a hair more as it settles): it grows out of what it belongs to.
+pub fn grow(k: f32) -> f32 {
+    0.88 + 0.12 * k
+}
+
 /// What a title that is running does next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Run {
@@ -395,7 +498,7 @@ impl Presence {
     pub fn show(&mut self, animate: bool) {
         self.open = true;
         if animate {
-            self.t.to(1.0, 200, Curve::Out);
+            self.t.to(1.0, 340, Curve::Settle);
         } else {
             self.t.set(1.0);
         }
@@ -457,7 +560,7 @@ mod tests {
 
     #[test]
     fn curve_ends() {
-        for c in [Curve::Out, Curve::InOut, Curve::Drawer, Curve::Linear] {
+        for c in [Curve::Out, Curve::InOut, Curve::Drawer, Curve::Settle, Curve::Linear] {
             assert!((c.ease(0.0)).abs() < 1e-6);
             assert!((c.ease(1.0) - 1.0).abs() < 1e-6);
         }
@@ -470,6 +573,42 @@ mod tests {
         // Ease-in-out: slow start; this curve is slightly ahead at half time (0.596, as CSS computes it).
         assert!(Curve::InOut.ease(0.2) < 0.1);
         assert!((Curve::InOut.ease(0.5) - 0.596).abs() < 0.01);
+    }
+
+    #[test]
+    fn what_settles_is_quick_and_barely_overshoots() {
+        let at: Vec<f64> = (0..=200).map(|i| Curve::Settle.ease(i as f64 / 200.0)).collect();
+        assert!(at[70] > 0.95, "nearly there in a third of its time: {}", at[70]);
+        let most = at.iter().cloned().fold(0.0, f64::max);
+        assert!((1.01..1.05).contains(&most), "a hair past it: {most}");
+        assert!((at[199] - 1.0).abs() < 0.003, "no jump at its end: {}", at[199]);
+    }
+
+    #[test]
+    fn the_choice_stretches_on_its_way() {
+        let mut f = Flow::new();
+        f.go(40.0, 40.0);
+        assert_eq!(f.seen(), (40.0, 40.0), "from nowhere: in its place");
+        f.go(200.0, 40.0);
+        // Its own clock: stopped where it is seen.
+        std::thread::sleep(Duration::from_millis(60));
+        let (at, len) = f.seen();
+        assert!(at < 200.0 && len > 41.0, "at {at}, {len} long");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((f.seen(), f.moving()), ((200.0, 40.0), false));
+        f.forget();
+        f.go(0.0, 40.0);
+        assert_eq!(f.seen(), (0.0, 40.0));
+    }
+
+    #[test]
+    fn rows_arrive_in_turn() {
+        let c = Cascade::begin(0);
+        std::thread::sleep(Duration::from_millis(90));
+        assert!(c.of(0) > c.of(2) && c.of(2) > c.of(5) && c.moving(), "{} {} {}", c.of(0), c.of(2), c.of(5));
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(c.of(0) == 1.0 && c.of(40) == 1.0 && !c.moving());
+        assert!(Cascade::over().of(3) == 1.0 && !Cascade::over().moving());
     }
 
     #[test]

@@ -268,7 +268,7 @@ pub fn part_click(id: &'static str) {
     match id {
         "codes" => super::extras::code_take(),
         "timer" => super::quick::toggle_detail("timer"),
-        "media" => super::quick::toggle_animated(),
+        "media" => super::quick::toggle(),
         "in-use" => super::opening::uri(if with_app(|a| a.extras.in_use.mic.is_empty()).unwrap_or(false) { "ms-settings:privacy-webcam" } else { "ms-settings:privacy-microphone" }),
         _ => super::calendar::toggle(),
     }
@@ -311,8 +311,8 @@ pub fn tick() {
                 a.island.row = row;
             }
             let (w, h) = idle_size(a);
-            a.island.w.to(w, 300, Curve::Drawer);
-            a.island.h.to(h, 300, Curve::Drawer);
+            a.island.w.to(w, 420, Curve::Settle);
+            a.island.h.to(h, 420, Curve::Settle);
             gdi::invalidate(a.island.hwnd);
         }
     });
@@ -328,8 +328,8 @@ fn drawn_elsewhere() -> bool {
 pub fn refit() {
     with_app(|a| {
         let (w, h) = idle_size(a);
-        a.island.w.to(w, 200, Curve::Drawer);
-        a.island.h.to(h, 200, Curve::Drawer);
+        a.island.w.to(w, 300, Curve::Settle);
+        a.island.h.to(h, 300, Curve::Settle);
         gdi::invalidate(a.island.hwnd);
         // The bar keeps its place free.
         gdi::invalidate(a.topbar.hwnd);

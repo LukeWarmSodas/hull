@@ -180,6 +180,11 @@ opens or advances our switcher; releasing Alt activates the chosen window; Esc c
 - Beside mode: the same low-level hook as Alt+Tab. On Win+<key> that Hull handles, swallow the key's press and release. Then,
   so Windows' Start does not open when Win is released, send one press and release of an unassigned key (`VK 0xE8`): RustyFiles' "mask key".
   The Win key itself is never swallowed, so it can't get stuck.
+- A tap the hook never hears (an administrator's window in front, the hook passed over because it answered late) opens Start, about
+  10 ms (`SearchHost`) to 50 ms (`StartMenuExperienceHost`) after it. Hull hears either come to the front (`EVENT_SYSTEM_FOREGROUND`)
+  and, unless Ctrl+Esc or a click on Explorer's taskbar asked for it, closes it and opens its own (`src/ui/start.rs`). While Start is
+  open `SetForegroundWindow` is refused, whatever trick comes before it (an empty mouse event, joined input queues, a hotkey of one's
+  own); Esc closes it in about 200 ms, and then it works.
 - Keys Hull takes: Win (tap) → launcher, Win+E → file manager, Win+D → show desktop, Win+R → run box (launcher), Win+A → quick
   settings, Win+N → notifications, Win+1..9 → taskbar app, Win+Z → snap layouts, Win+arrows → snap.
 

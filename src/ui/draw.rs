@@ -19,7 +19,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{COLORREF, E_INVALIDARG, E_NOTIMPL, HWND, POINT, SIZE};
+use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -1311,6 +1311,8 @@ pub struct Surface {
     drew: std::time::Instant,
     /// What of it is see-through.
     grounds: Vec<Ground>,
+    /// Where on the screen it was handed over last, and how much of it is seen.
+    shown: Option<(i32, i32, f32)>,
 }
 
 impl Surface {
@@ -1329,6 +1331,7 @@ impl Surface {
             drawings: 0,
             drew: std::time::Instant::now(),
             grounds: Vec::new(),
+            shown: None,
         }
     }
 
@@ -1344,6 +1347,7 @@ impl Surface {
         }
         LAST.with(|l| l.borrow_mut().remove(&(self.hwnd.0 as isize)));
         self.rt = None;
+        self.shown = None;
         unsafe {
             if !self.bmp.is_invalid() {
                 SelectObject(self.dc, self.old);
@@ -1396,6 +1400,7 @@ impl Surface {
         self.bits = std::ptr::null_mut();
         self.w = 0;
         self.h = 0;
+        self.shown = None;
         LAST.with(|l| l.borrow_mut().remove(&(self.hwnd.0 as isize)));
     }
 
@@ -1417,9 +1422,31 @@ impl Surface {
         // A whole number of pixels said in DIPs comes back a hair off.
         let whole = |v: f32| (v * self.scale - 0.01).ceil() as i32;
         let (pw, ph) = (whole(w), whole(h));
-        if !self.ensure(pw, ph) {
-            return;
+        if self.ensure(pw, ph) {
+            self.paint(None, f);
         }
+    }
+
+    /// Paints only `part` of the picture there is and hands only that to Windows: for a window as large as the screen of which
+    /// little changed. `f` draws all of it, as for `draw`; what lies outside is not touched. Returns whether there was a
+    /// picture to change: without one everything has to be drawn.
+    pub fn patch(&mut self, part: R, f: impl FnOnce(&mut Canvas)) -> bool {
+        if self.bmp.is_invalid() || self.shown.is_none() {
+            return false;
+        }
+        // Whole pixels, all that it touches.
+        let px = |v: f32, most: i32, out: f32| ((v * self.scale + out).round() as i32).clamp(0, most);
+        let at = RECT { left: px(part.x, self.w, -0.5), top: px(part.y, self.h, -0.5), right: px(part.right(), self.w, 0.5), bottom: px(part.bottom(), self.h, 0.5) };
+        if at.right <= at.left || at.bottom <= at.top {
+            return true;
+        }
+        self.paint(Some(at), f);
+        self.hand(Some(at));
+        true
+    }
+
+    fn paint(&mut self, part: Option<RECT>, f: impl FnOnce(&mut Canvas)) {
+        let (pw, ph) = (self.w, self.h);
         // GDI may still be busy with the picture it was handed last.
         let Some(rt) = (unsafe {
             let _ = GdiFlush();
@@ -1433,11 +1460,18 @@ impl Surface {
             rt.SetDpi(96.0 * self.scale, 96.0 * self.scale);
             rt.BeginDraw();
             rt.SetTransform(&Matrix3x2::identity());
+            if let Some(p) = part {
+                let k = self.scale;
+                rt.PushAxisAlignedClip(&rf(p.left as f32 / k, p.top as f32 / k, (p.right - p.left) as f32 / k, (p.bottom - p.top) as f32 / k), D2D1_ANTIALIAS_MODE_ALIASED);
+            }
             rt.Clear(Some(&theme::CLEAR.d2d()));
             (b.bitmaps.by, b.bitmaps.now) = (self.hwnd.0 as isize, self.drawings);
-            let mut c = Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: self.scale, grounds: Vec::new() };
+            let mut c = Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: self.scale, veil: 1.0, grounds: Vec::new() };
             f(&mut c);
             self.grounds = c.grounds;
+            if part.is_some() {
+                rt.PopAxisAlignedClip();
+            }
             rt.EndDraw(None, None).is_ok()
         };
         b.bitmaps.drawn();
@@ -1455,19 +1489,28 @@ impl Surface {
         if self.bmp.is_invalid() {
             return;
         }
+        self.shown = Some((x, y, alpha));
+        self.hand(None);
+    }
+
+    /// Hands the picture over where it is, or only the pixels in `part`: Windows has the rest.
+    fn hand(&mut self, part: Option<RECT>) {
+        let Some((x, y, alpha)) = self.shown else { return };
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let (at, size, from) = (POINT { x, y }, SIZE { cx: self.w, cy: self.h }, POINT::default());
+        let how = UPDATELAYEREDWINDOWINFO {
+            cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            pptDst: &at,
+            psize: &size,
+            hdcSrc: self.dc,
+            pptSrc: &from,
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: part.as_ref().map_or(std::ptr::null(), |p| p),
+            ..Default::default()
+        };
         unsafe {
-            let _ = UpdateLayeredWindow(
-                self.hwnd,
-                None,
-                Some(&POINT { x, y }),
-                Some(&SIZE { cx: self.w, cy: self.h }),
-                Some(self.dc),
-                Some(&POINT { x: 0, y: 0 }),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
+            let _ = UpdateLayeredWindowIndirect(self.hwnd, &how);
         }
         super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
         if super::film::on() {
@@ -1476,6 +1519,22 @@ impl Surface {
         LAST.with(|l| {
             l.borrow_mut().insert(self.hwnd.0 as isize, (self.bits as usize, self.w, self.h));
         });
+    }
+
+    /// How much of the picture that was handed over last is seen from now on. Nothing is drawn or copied for it.
+    pub fn fade(&mut self, alpha: f32) {
+        let Some(shown) = self.shown.as_mut() else { return };
+        shown.2 = alpha;
+        let (x, y, _) = *shown;
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let how = UPDATELAYEREDWINDOWINFO { cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32, pblend: &blend, dwFlags: ULW_ALPHA, ..Default::default() };
+        if !unsafe { UpdateLayeredWindowIndirect(self.hwnd, &how) }.as_bool() {
+            return self.hand(None);
+        }
+        super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
+        if super::film::on() {
+            super::film::drew(self.hwnd, x, y, alpha);
+        }
     }
 
     /// Mouse pixels to DIPs.
@@ -1625,7 +1684,7 @@ fn draw_icon(px: i32, scale: f32, hot: Option<(u32, u32)>, f: impl FnOnce(&mut C
             let mut b = Brushes::make(&rt)?;
             rt.BeginDraw();
             rt.Clear(Some(&theme::CLEAR.d2d()));
-            let mut c = Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: scale, grounds: Vec::new() };
+            let mut c = Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: scale, veil: 1.0, grounds: Vec::new() };
             f(&mut c);
             rt.EndDraw(None, None).ok()
         })();
@@ -1715,6 +1774,8 @@ pub struct Canvas<'a> {
     layer: Option<ID2D1Layer>,
     /// Pixels per DIP.
     px: f32,
+    /// How much of what is drawn now is seen (`veiled`).
+    veil: f32,
     /// The see-through parts drawn so far.
     grounds: Vec<Ground>,
 }
@@ -1726,9 +1787,18 @@ fn rf(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
 impl Canvas<'_> {
     fn paint(&self, c: Color) -> &ID2D1SolidColorBrush {
         unsafe {
-            self.brush.SetColor(&c.d2d());
+            self.brush.SetColor(&c.alpha(self.veil).d2d());
         }
         self.brush
+    }
+
+    /// Draws `f` as seen through a veil: `k` of it, 0 to 1. Each thing by itself, which costs nothing, where a layer (`with_clip`)
+    /// is a picture of its own: for rows that come and go, not for things that lie over each other.
+    pub fn veiled(&mut self, k: f32, f: impl FnOnce(&mut Canvas)) {
+        let before = self.veil;
+        self.veil *= k.clamp(0.0, 1.0);
+        f(self);
+        self.veil = before;
     }
 
     /// Pixels per DIP.
@@ -1849,7 +1919,7 @@ impl Canvas<'_> {
                     continue;
                 }
                 let (to, from) = (D2D_RECT_F { left: l, top: t, right: r, bottom: b_ }, D2D_RECT_F { left: sl, top: st, right: sr, bottom: sb });
-                unsafe { self.rt.DrawBitmap(&b, Some(&to), strength, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, Some(&from)) };
+                unsafe { self.rt.DrawBitmap(&b, Some(&to), strength * self.veil, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, Some(&from)) };
             }
         }
     }
@@ -1978,7 +2048,7 @@ impl Canvas<'_> {
                 s.AddLines(&p[1..].iter().map(|p| Vector2 { x: p.0, y: p.1 }).collect::<Vec<_>>());
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
                 s.Close()?;
-                self.brush.SetColor(&c.d2d());
+                self.paint(c);
                 self.rt.FillGeometry(&g, self.brush, None);
             }
             Ok(())
@@ -2134,7 +2204,7 @@ impl Canvas<'_> {
             }
         };
         let Some(b) = self.bitmaps.get(Of::Picture(p.id()), || Some(p.trace()), made) else { return };
-        unsafe { self.rt.DrawBitmap(&b, Some(&rf(x, y, size, size)), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
+        unsafe { self.rt.DrawBitmap(&b, Some(&rf(x, y, size, size)), opacity * self.veil, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) }
     }
 
     /// The bitmap of a decoded picture, kept after the first time.
@@ -2158,7 +2228,7 @@ impl Canvas<'_> {
         let k = (r.w / iw).max(r.h / ih);
         let (sw, sh) = (r.w / k, r.h / k);
         let src = rf((iw - sw) / 2.0, (ih - sh) / 2.0, sw, sh);
-        let draw = |c: &mut Canvas| unsafe { c.rt.DrawBitmap(&b, Some(&rf(r.x, r.y, r.w, r.h)), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src)) };
+        let draw = |c: &mut Canvas| unsafe { c.rt.DrawBitmap(&b, Some(&rf(r.x, r.y, r.w, r.h)), opacity * c.veil, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src)) };
         if radius > 0.0 {
             self.with_clip(r.x, r.y, r.w, r.h, radius, 1.0, draw);
         } else {
@@ -2269,7 +2339,7 @@ impl Canvas<'_> {
 
     /// A brush that runs from `(x0, y0)` to `(x1, y1)` through `stops` (offset 0..1, colour).
     fn gradient(&self, x0: f32, y0: f32, x1: f32, y1: f32, stops: &[(f32, Color)]) -> Option<ID2D1LinearGradientBrush> {
-        let st: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|(o, c)| D2D1_GRADIENT_STOP { position: *o, color: c.d2d() }).collect();
+        let st: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|(o, c)| D2D1_GRADIENT_STOP { position: *o, color: c.alpha(self.veil).d2d() }).collect();
         unsafe {
             let coll = self.rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { x: x0, y: y0 }, endPoint: Vector2 { x: x1, y: y1 } };
@@ -2301,7 +2371,7 @@ impl Canvas<'_> {
                 });
                 s.EndFigure(D2D1_FIGURE_END_OPEN);
                 s.Close()?;
-                self.brush.SetColor(&c.d2d());
+                self.paint(c);
                 self.rt.DrawGeometry(&g, self.brush, width, &res().round);
             }
             Ok(())
@@ -2323,7 +2393,7 @@ impl Canvas<'_> {
                 s.AddLines(&p[1..].iter().map(|p| Vector2 { x: p.0, y: p.1 }).collect::<Vec<_>>());
                 s.EndFigure(D2D1_FIGURE_END_OPEN);
                 s.Close()?;
-                self.brush.SetColor(&c.d2d());
+                self.paint(c);
                 self.rt.DrawGeometry(&g, self.brush, width, &res().round);
             }
             Ok(())

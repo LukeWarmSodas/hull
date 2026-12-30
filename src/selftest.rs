@@ -471,6 +471,16 @@ fn dummy() {
 }
 
 fn key(vk: u16, up: bool) {
+    press(vk, up, sys::keys::TEST_MARK);
+}
+
+/// A tap Hull's keyboard layer does not take for a key, as when it cannot hear one: Windows gets it as it is.
+fn tap_unheard(vk: u16) {
+    press(vk, false, 0);
+    press(vk, true, 0);
+}
+
+fn press(vk: u16, up: bool, mark: usize) {
     let ext = matches!(vk, 0x5B | 0x5C | 0x25..=0x28 | 0xAD..=0xAF);
     let mut flags = if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) };
     if ext {
@@ -478,7 +488,7 @@ fn key(vk: u16, up: bool) {
     }
     let i = INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: flags, dwExtraInfo: sys::keys::TEST_MARK, ..Default::default() } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: flags, dwExtraInfo: mark, ..Default::default() } },
     };
     let sent = unsafe { SendInput(&[i], std::mem::size_of::<INPUT>() as i32) };
     if sent == 0 {
@@ -583,6 +593,36 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     check("Win opens Hull's launcher (and not Start)", opened && fg() == launcher, format!("in front: {front}"));
     tap(0x1B);
     check("Esc closes the launcher", wait_until(1500, || !visible(w!("HullLauncher"))), "");
+
+    // A tap Hull does not hear (an administrator's window in front): Start comes, and Hull's own takes its place at once.
+    for round in 1..=3 {
+        focus(dummy);
+        std::thread::sleep(Duration::from_millis(300));
+        tap_unheard(WIN);
+        let opened = wait_until(2500, || visible(w!("HullLauncher")) && fg() == launcher);
+        std::thread::sleep(Duration::from_millis(700));
+        let front = exe_of(fg());
+        check(&format!("a Win tap Hull did not hear opens Hull's launcher too ({round})"), opened && visible(w!("HullLauncher")) && fg() == launcher, format!("in front: {front}"));
+        tap(0x1B);
+        let back = wait_until(1500, || !visible(w!("HullLauncher")) && fg() == dummy);
+        check("Esc goes back to the window from before", back, format!("in front: {}", exe_of(fg())));
+        // The next tap is an ordinary one again.
+        std::thread::sleep(Duration::from_millis(1000));
+        tap(WIN);
+        let again = wait_until(2000, || visible(w!("HullLauncher")) && fg() == launcher);
+        tap(WIN);
+        let shut = wait_until(1500, || !visible(w!("HullLauncher")));
+        check("the taps after it open and close it", again && shut, format!("opened {again}, closed {shut}"));
+        std::thread::sleep(Duration::from_millis(1200));
+    }
+    // Windows' own Start is still there for who asks for it.
+    focus(dummy);
+    chord(0xA2, 0x1B);
+    let start = wait_until(2500, || ["StartMenuExperienceHost.exe", "SearchHost.exe"].contains(&exe_of(fg()).as_str()));
+    std::thread::sleep(Duration::from_millis(500));
+    check("Ctrl+Esc opens Windows' Start", start && !visible(w!("HullLauncher")), format!("in front: {}", exe_of(fg())));
+    tap(0x1B);
+    std::thread::sleep(Duration::from_millis(500));
 
     // Win+R, type, read the first result.
     focus(dummy);
@@ -1476,6 +1516,7 @@ fn frames() {
             ("search", || _ = ui::commands::run("search"), ui::launcher::draw_now),
             ("Settings", || ui::settings::open_at("look"), ui::settings::draw_now),
             ("a window preview", ui::peek::shot_open, ui::peek::draw_now),
+            ("the pointer moving on in Task View", ui::overview::open, ui::overview::point_now),
         ] {
             let _ = timed(open);
             std::thread::sleep(Duration::from_millis(900));
@@ -1486,6 +1527,7 @@ fn frames() {
             let _ = timed(|| {
                 ui::settings::close();
                 ui::peek::close();
+                ui::overview::close();
                 for id in ["control", "search"] {
                     if ui::commands::is_open(id) == Some(true) {
                         ui::commands::run(id);

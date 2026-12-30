@@ -64,6 +64,7 @@ pub mod shelf;
 pub mod picker;
 pub mod shots;
 pub mod snap_picker;
+pub mod start;
 pub mod switcher;
 pub mod taskbar;
 pub mod tips;
@@ -358,6 +359,9 @@ pub fn run(opts: Options) {
         if let Err(e) = sys::keys::install(tb_hwnd, WM_HULL_KEY, cfg, opts.keys_dry_run) {
             crate::log!("keyboard layer failed: {e}");
         }
+        if opts.win_keys {
+            start::watch();
+        }
     }
     let _drag_hook = (opts.edge_snap || shell || opts.hide_taskbar).then(|| install_drag_hook(opts.edge_snap || shell));
     // Volume and brightness changes always reach the taskbar (its status text), and the OSD when asked for.
@@ -587,7 +591,7 @@ pub fn on_key(kind: usize, value: isize) {
         crate::log!("keys: {:?}", out);
     }
     match out {
-        Out::WinTap => on_chord(commands::WINKEY),
+        Out::WinTap => start::tapped(),
         Out::SwitchNext(back) => switcher::next(back, false),
         Out::SwitchApp(back) => switcher::next(back, true),
         Out::SwitchArrow(vk) => switcher::arrow(vk),

@@ -3,9 +3,12 @@
 //!
 //! The same layouts come up while a window is dragged near the top of the screen (Windows' snap bar, which Hull turns
 //! off): the zone under the pointer lights up, and letting go there places the window. The drag itself stays Windows':
-//! the picker is shown without taking the keyboard, and follows the pointer on a timer.
+//! the picker is shown without taking the keyboard, and follows the pointer as the window moves with it.
+
+use std::time::Instant;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::draw::{self, R, Surface, theme};
@@ -27,15 +30,25 @@ pub struct SnapPicker {
     origin: (i32, i32),
     /// A window being dragged: (window, its size when the drag began). Its picker opens near the top.
     drag: Option<(HWND, (i32, i32))>,
+    /// Hears that window move, which it does with the pointer.
+    moves: HWINEVENTHOOK,
+    /// When the pointer was last looked at, and whether the timer is to look again soon.
+    looked: Instant,
+    soon: bool,
 }
 
 const TIMER_DRAG: usize = 1;
+/// The pointer is looked at as the window moves, at most this often (ms); so long after a move that came too soon for that;
+/// and this often besides, as a move can be missed.
+const AT_MOST: u64 = 12;
+const SOON: u32 = 30;
+const BESIDES: u32 = 200;
 
 impl SnapPicker {
     pub fn create() -> SnapPicker {
         let class = gdi::register_class("HullSnap", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST);
-        SnapPicker { hwnd, open: false, target: HWND::default(), zones: Vec::new(), hover: None, surf: Surface::new(hwnd), origin: (0, 0), drag: None }
+        SnapPicker { hwnd, open: false, target: HWND::default(), zones: Vec::new(), hover: None, surf: Surface::new(hwnd), origin: (0, 0), drag: None, moves: HWINEVENTHOOK::default(), looked: Instant::now(), soon: false }
     }
 }
 
@@ -84,20 +97,70 @@ pub fn drag_start(target: HWND) {
         return;
     }
     let size = size_of(target);
+    // With "Show window contents while dragging" off only an outline moves until the window is let go of.
+    let mut whole = windows::core::BOOL(1);
     with_app(|a| {
-        a.snap.drag = Some((target, size));
+        let sp = &mut a.snap;
+        sp.forget_drag();
         unsafe {
-            let _ = SetTimer(Some(a.snap.hwnd), TIMER_DRAG, 30, None);
+            let _ = SystemParametersInfoW(SPI_GETDRAGFULLWINDOWS, 0, Some(&mut whole as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            if whole.as_bool() {
+                let mut pid = 0;
+                let thread = GetWindowThreadProcessId(target, Some(&mut pid));
+                sp.moves = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_move), pid, thread, WINEVENT_OUTOFCONTEXT);
+            }
+            sp.drag = Some((target, size));
+            sp.soon = sp.moves.is_invalid();
+            let _ = SetTimer(Some(sp.hwnd), TIMER_DRAG, if sp.soon { SOON } else { BESIDES }, None);
         }
     });
 }
 
+unsafe extern "system" fn on_move(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, _: i32, _: u32, _: u32) {
+    if id_object != OBJID_WINDOW.0 {
+        return;
+    }
+    let now = with_app(|a| {
+        let sp = &mut a.snap;
+        if sp.drag.is_none_or(|d| d.0 != hwnd) {
+            return false;
+        }
+        let due = sp.looked.elapsed().as_millis() as u64 >= AT_MOST;
+        if !due && !sp.soon {
+            sp.soon = true;
+            unsafe {
+                let _ = SetTimer(Some(sp.hwnd), TIMER_DRAG, SOON, None);
+            }
+        }
+        due
+    });
+    if now == Some(true) {
+        drag_tick();
+    }
+}
+
+impl SnapPicker {
+    /// No window is being dragged any more.
+    fn forget_drag(&mut self) -> Option<(HWND, (i32, i32))> {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_DRAG);
+            if !self.moves.is_invalid() {
+                let _ = UnhookWinEvent(std::mem::take(&mut self.moves));
+            }
+        }
+        self.drag.take()
+    }
+}
+
 /// The move or resize ended. True when the window was dropped on a zone (and placed there).
 pub fn drag_end(target: HWND) -> bool {
-    let Some((drag, open, hover, hwnd)) = with_app(|a| (a.snap.drag.take(), a.snap.open, a.snap.hover, a.snap.hwnd)) else { return false };
+    let Some((drag, open, origin)) = with_app(|a| (a.snap.forget_drag(), a.snap.open, a.snap.origin)) else { return false };
+    // Where it is let go of, not where the pointer was when it was last looked at.
+    let mut pt = windows::Win32::Foundation::POINT::default();
     unsafe {
-        let _ = KillTimer(Some(hwnd), TIMER_DRAG);
+        let _ = GetCursorPos(&mut pt);
     }
+    let hover = zone_at(pt.x - origin.0, pt.y - origin.1);
     let Some((dragged, _)) = drag else { return false };
     if !open {
         return false;
@@ -121,14 +184,10 @@ fn drag_tick() {
     unsafe {
         let _ = GetCursorPos(&mut pt);
     }
+    with_app(|a| a.snap.looked = Instant::now());
     // A resize is not a drag: the size changed.
     if size_of(target) != size {
-        with_app(|a| {
-            a.snap.drag = None;
-            unsafe {
-                let _ = KillTimer(Some(a.snap.hwnd), TIMER_DRAG);
-            }
-        });
+        with_app(|a| _ = a.snap.forget_drag());
         close();
         return;
     }
@@ -245,6 +304,15 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_DRAG => {
+            // Moves tell again from here on.
+            with_app(|a| {
+                if a.snap.soon && !a.snap.moves.is_invalid() {
+                    a.snap.soon = false;
+                    unsafe {
+                        let _ = SetTimer(Some(hwnd), TIMER_DRAG, BESIDES, None);
+                    }
+                }
+            });
             drag_tick();
             LRESULT(0)
         }

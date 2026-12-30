@@ -197,7 +197,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 }
                 if let Some(t) = p.pending.take() {
                     p.tip = Some(t);
-                    if anim::reduced() { p.t.set(1.0) } else { p.t.to(1.0, 120, Curve::Out) }
+                    if anim::reduced() { p.t.set(1.0) } else { p.t.to(1.0, 240, Curve::Settle) }
                     gdi::invalidate(hwnd);
                 }
             });

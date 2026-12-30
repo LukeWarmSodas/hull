@@ -14,11 +14,11 @@ layered window, so corners are rounded, shadows are soft and clicks pass through
 | Top bar | Items in three parts you arrange in Settings (desktops, app in front, the island, a clock, a search button, now playing, tray icons, the keep-awake cup, Wi-Fi/sound/battery as one button, the bell). By default: virtual-desktop switcher (click a number to move there), the app in front, tray icons (the ones Windows would show on its taskbar; the rest behind an arrow, or all of them), a cup while Keep awake is on, network, volume and battery buttons (each with its own hover and press) that open the control centre, and a bell |
 | Island | A black pill at the top centre: date and time, and what goes on beside them. Click it for the calendar. Volume, brightness, short confirmations ("Wi-Fi off") and notifications come in pop-ups below it, never over it |
 | Dock | Floating strip at the bottom: a start button (Windows' four panes, a search glass, or your own picture) that opens the search palette, then one tile per app with its icon (Store apps and Settings included), however many windows it has; a bar marks the app in front, two dots an app with several windows, tiles lift on hover. Small, medium or large; always shown or auto-hidden |
-| Search palette | Apps, files and Hull commands (lock, sleep, restart, shut down, sign out, settings, dark mode, Wi-Fi, Bluetooth, focus, sound output, eject, screenshot to text...) in one box; what ends an app or everything open wants Enter twice; no animation, since a key opens it |
+| Search palette | Apps, files and Hull commands (lock, sleep, restart, shut down, sign out, settings, dark mode, Wi-Fi, Bluetooth, focus, sound output, eject, screenshot to text...) in one box; what ends an app or everything open wants Enter twice. It unfolds from its search line, results arrive one after the other and trade places as you type, and the light flows to the chosen one; you can type from the first moment |
 | Control centre | Wi-Fi, Bluetooth, Airplane, Focus; dark mode, Keep awake (the PC and screen stay on), night light, Hull settings; Windows' power mode (efficiency, balanced, performance); brightness and volume sliders (drag or scroll); now playing with the video's or album's thumbnail; battery, lock, settings, and a power row that asks for a second press |
 | Notifications | Each app's own logo, and Windows' own symbols (Wi-Fi, Bluetooth, USB...) on a tinted tile; newest first; scrolls with the wheel; a cross on each card and Clear all (gone at once, and from Windows' list where Windows allows it) |
 | Hull Settings | An app window of its own, in the dock and Alt+Tab, that can be resized. Six pages (Layout, Look, Control centre, Notifications, Shortcuts, System), a search over every setting, a picture of the screen to arrange the dock and the top bar in, a colour picker, a mark on what was changed, and Undo. See Settings below |
-| Alt+Tab | A grid of cards with each program's icon. Alt+` does the same with only the windows of the app in front |
+| Alt+Tab | A grid of cards with each program's icon; the light flows from card to card. Alt+` does the same with only the windows of the app in front |
 
 The desktop is Windows' own: Hull covers nothing of it. (In Shell mode, where Explorer does not run, Hull shows only the
 wallpaper.)
@@ -26,9 +26,10 @@ wallpaper.)
 Hull draws on the processor, not the graphics card: that takes less memory and is faster here (see `ON_THE_CPU` in
 `src/ui/draw.rs`).
 
-Motion follows a few rules: ease-out for things that appear, ease-in-out for things that move, under 300 ms, closing
-faster than opening, nothing grows from nothing, nothing a key opens animates, and with Windows' "Animation effects" off
-nothing moves at all. The top bar, island and dock hide while a full-screen app is in front.
+Motion follows a few rules: what appears grows out of what it belongs to and settles like a spring, in about a third of a
+second; closing is faster than opening; what is moving and changes its mind keeps its speed; nothing is waited for (the
+search palette takes your typing from its first frame, and gives the keyboard back before it is gone); and with Windows'
+"Animation effects" off nothing moves at all. A frame draws only what moves, and nothing is drawn once it stands still. The top bar, island and dock hide while a full-screen app is in front.
 
 Focus and Airplane are Hull's own: Focus keeps notifications from popping up (they still collect in the panel);
 Airplane switches both radios off and back to how they were.
@@ -481,6 +482,8 @@ hooks those keys, and the two fight over them.
 
 Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+R (search), Win+A (control centre),
 Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+1..9 (dock apps), Win+arrows (snap).
+While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
+takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
 Other commands: `hull selftest <part>` (see below), `hull probe <part>` (tries one part with no UI: mode, tasks, apps, search, audio, brightness, status,
 notify, startup, taskbars, tray, update, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
@@ -496,7 +499,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | Command | What it proves |
 |---|---|
 | `hull selftest tray` | Programs' `Shell_NotifyIcon` calls reach Hull (icon, tip, picture), a click reaches the program, removal works; an icon its program sent before Hull started, and never again, is found; `--alone` answers without Explorer, as in Shell mode |
-| `hull selftest keys --edge` | Win, Win+R (and typing a search), Win+A, Win+N, Win+arrows, Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D, Win+E, drag-to-edge; no taken key reaches the app; no key left held |
+| `hull selftest keys --edge` | Win, Win+R (and typing a search), Win+A, Win+N, Win+arrows, Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D, Win+E, drag-to-edge; a Win tap Hull did not hear still ends in Hull's search, and Ctrl+Esc in Windows' Start; no taken key reaches the app; no key left held |
 | `hull selftest launch` | A Store app, a desktop app from its shortcut and a Control Panel item start and show their windows |
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
@@ -507,7 +510,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
-| `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
+| `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
 | `hull selftest panels` | With 14 sample notifications: Win+N opens the panel, the wheel scrolls it, Clear all empties it (Windows' real list is not touched); Win+A and Esc open and close the control centre; Settings opens, is listed as an app, and closes |
 

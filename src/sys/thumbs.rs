@@ -63,6 +63,16 @@ impl Thumbs {
         }
     }
 
+    /// Draws one over the others: Windows puts the latest on top.
+    pub fn on_top(&mut self, dest: HWND, src: HWND) {
+        if let Some(i) = self.live.iter().position(|(s, _)| *s == src.0 as isize) {
+            unsafe {
+                let _ = DwmUnregisterThumbnail(self.live.remove(i).1);
+            }
+            self.get(dest, src);
+        }
+    }
+
     pub fn clear(&mut self) {
         for (_, t) in self.live.drain(..) {
             unsafe {

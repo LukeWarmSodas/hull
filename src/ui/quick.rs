@@ -823,29 +823,20 @@ pub fn tick() {
     }
 }
 
-/// Win+A: opens with no motion (a key opens it).
+/// Win+A, or a click on the status cluster.
 pub fn toggle() {
-    toggle_with(false);
-}
-
-/// A click on the status cluster: opens with motion.
-pub fn toggle_animated() {
-    toggle_with(true);
-}
-
-fn toggle_with(animate: bool) {
     // An item's own page is not the control centre: that takes its place.
     let Some(open) = with_app(|a| a.quick.pres.open && a.quick.alone.is_none()) else { return };
     if open {
-        close(animate);
+        close(true);
         return;
     }
-    open_at(animate, &["status", "wifi", "volume"], None);
+    open_at(&["status", "wifi", "volume"], None);
 }
 
 /// Opens it at what was just clicked, else at the first of `items` that is on the bar or the dock. `alone`: only the page of
 /// this item.
-fn open_at(animate: bool, items: &[&str], alone: Option<(&'static str, Detail)>) {
+fn open_at(items: &[&str], alone: Option<(&'static str, Detail)>) {
     super::autohide::wake();
     let hwnd = with_app(|a| a.quick.hwnd).unwrap_or_default();
     let before = unsafe { GetForegroundWindow() };
@@ -872,7 +863,7 @@ fn open_at(animate: bool, items: &[&str], alone: Option<(&'static str, Detail)>)
         q.scroll.set(0.0);
         // The first height is the one it opens with.
         q.h.set(0.0);
-        q.pres.show(animate);
+        q.pres.show(true);
         q.anchor = at;
         render(a);
     });
@@ -903,7 +894,7 @@ pub fn toggle_detail(id: &str) {
         close(true);
         return;
     }
-    open_at(true, &[id, "status"], Some((k.id, d)));
+    open_at(&[id, "status"], Some((k.id, d)));
     ask_for(Some(d));
 }
 
@@ -1053,7 +1044,7 @@ pub fn nudge(what: &str, up: bool) {
 /// Opens the control centre to choose and arrange its controls (from Settings).
 pub fn edit_controls() {
     if !with_app(|a| a.quick.pres.open).unwrap_or(false) {
-        toggle_with(true);
+        toggle();
     }
     with_app(|a| {
         a.quick.editing = true;
@@ -1941,7 +1932,7 @@ fn press_key(key: Act) {
                 q.came = Some(key);
             }
             (q.key, q.going) = (if q.detail.is_none() { q.came.take() } else { None }, Some(Go::First));
-            // What a key opens does not move.
+            // The keyboard goes on in it at once.
             q.detail_t.set(1.0);
             gdi::invalidate(q.hwnd);
         }
@@ -2071,7 +2062,7 @@ fn swipe_over(hwnd: HWND) {
         if !q.swipe.done {
             q.swipe = Swipe::default();
             if q.page_x.done() && q.page_x.value() != q.page as f32 {
-                q.page_x.to(q.page as f32, 220, Curve::Out);
+                q.page_x.to(q.page as f32, 380, Curve::Settle);
                 gdi::invalidate(hwnd);
             }
         }
@@ -2493,7 +2484,7 @@ fn render(a: &mut App) {
     if q.h.value() == 0.0 || anim::reduced() {
         q.h.set(want);
     } else if (q.h.target() - want).abs() > 0.5 {
-        q.h.to(want, 200, Curve::Out);
+        q.h.to(want, 340, Curve::Settle);
     }
     moving |= !q.h.done();
     let ph = q.h.value();
@@ -2518,7 +2509,7 @@ fn render(a: &mut App) {
     let (ww, wh) = side.map_or((W, ph), |s| ((off.0 + W).max(s.right() - M), (off.1 + ph).max(s.bottom() - M)));
     let (ox, oy) = q.anchor.origin(W, ph, M);
     let (ox, oy) = (ox + off.0, oy + off.1);
-    let (tx, ty) = q.anchor.toward(4.0 * (1.0 - k));
+    let (tx, ty) = q.anchor.toward(anim::SLIDE * (1.0 - k));
     q.surf.draw(ww + M * 2.0, wh + M * 2.0, |c| {
         if let Some(s) = side {
             // It comes out from behind the control centre.
@@ -2532,7 +2523,7 @@ fn render(a: &mut App) {
             };
             if st < 1.0 { c.with_clip(0.0, 0.0, ww + M * 2.0, wh + M * 2.0, 0.0, st.max(0.02), paint) } else { paint(c) }
         }
-        c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
+        c.with_transform(anim::grow(k), ox, oy, tx, ty, |c| {
             c.panel(M + off.0, M + off.1, W, ph, draw::round::PANEL);
             // Its contents are placed as if it were alone.
             c.with_transform(1.0, 0.0, 0.0, off.0, off.1, |c| {
@@ -3110,7 +3101,7 @@ pub fn shot_todo(what: &str) {
 pub fn film_page(page: usize) {
     with_app(|a| {
         a.quick.page = page;
-        a.quick.page_x.to(page as f32, 260, Curve::Out);
+        a.quick.page_x.to(page as f32, 380, Curve::Settle);
         gdi::invalidate(a.quick.hwnd);
     });
 }

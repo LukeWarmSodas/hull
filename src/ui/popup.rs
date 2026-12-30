@@ -2,7 +2,8 @@
 //! windows, so a level never waits behind a notification: it shows below it.
 //!
 //! They keep clear of the bar, the island and the dock, also of where these come out while they are hidden. Each floats a little away from what it is anchored to (below the bar, above the dock, in a corner), in the island's
-//! colour, and slides 8 DIPs in from that side while it fades in (220 ms, strong ease-out; out faster, 160 ms).
+//! colour, and comes from that side: a level or a confirmation as a drop that opens to its whole width, a notification growing
+//! into its place. They leave faster, the way they came.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -182,7 +183,7 @@ fn present_in(a: &mut App, kind: Kind, ms: u32) {
     if anim::reduced() {
         p.t.set(1.0);
     } else if p.t.target() < 1.0 {
-        p.t.to(1.0, 220, Curve::Out);
+        p.t.to(1.0, 380, Curve::Settle);
     }
     unsafe {
         let _ = SetTimer(Some(p.hwnd), TIMER_HIDE, ms, None);
@@ -245,12 +246,17 @@ fn render(a: &mut App, kind: Kind) {
         if t <= 0.001 {
             return;
         }
-        c.with_transform(1.0, 0.0, 0.0, 0.0, slide, |c| {
+        let note = matches!(show, Show::Note(_));
+        let edge = if top { M } else { M + h };
+        c.with_transform(if note { anim::grow(t) } else { 1.0 }, M + w / 2.0, edge, 0.0, slide, |c| {
+            // As round as it is high at first, and out to both sides from there. What it says stands still and is uncovered.
+            let wide = if note { w } else { (h + (w - h) * t).max(h) };
+            let now = R::new(M + (w - wide) / 2.0, M, wide, h);
             let r = if matches!(show, Show::Note(_)) { draw::round::SMALL } else { h / 2.0 };
-            c.shadow(pill.x, pill.y, pill.w, pill.h, r, 0.8);
-            c.ground(pill.x, pill.y, pill.w, pill.h, r);
-            c.rim(pill.x, pill.y, pill.w, pill.h, r);
-            c.with_clip(pill.x, pill.y, pill.w, pill.h, r, 1.0, |c| super::island::draw_content(c, pill, &show, lv));
+            c.shadow(now.x, now.y, now.w, now.h, r, 0.8);
+            c.ground(now.x, now.y, now.w, now.h, r);
+            c.rim(now.x, now.y, now.w, now.h, r);
+            c.with_clip(now.x, now.y, now.w, now.h, r, 1.0, |c| super::island::draw_content(c, pill, &show, lv));
         });
     });
     // Its place on the screen, in pixels.
@@ -266,7 +272,7 @@ fn render(a: &mut App, kind: Kind) {
     } else {
         s.bottom - px(in_bottom + GAP) - px(h) - px(M)
     };
-    p.surf.present(x, y, t.clamp(0.0, 1.0));
+    p.surf.present(x, y, if anim::reduced() { t } else { (t * 1.6).clamp(0.0, 1.0) });
     let hwnd = p.hwnd;
     if moving {
         anim::frame(hwnd);

@@ -65,7 +65,8 @@ does it underneath. Read the part you are about to change: much of this is undoc
   nothing changed. Slow calls go to a worker thread, never on the UI thread.
 - **It stays small.** A new dependency needs a good reason. Hull has one: the `windows` crate and its family.
 - **It stays private.** No network requests but those somebody switched on themselves (updates, the weather of a place they named, calendars they added), all of them through `src/sys/web.rs`, and notification texts, window titles and network names never go to the log.
-- **Motion is short** (under 300 ms), and nothing a key opens animates.
+- **Motion is never waited for.** It is short (settled in about a third of a second), what a key opens takes the next key from its first frame on,
+  and a frame draws only what moves (`hull selftest frames`).
 - **Words are plain.** Say what a thing does, in the interface and in the code.
 
 ## Sending a change

@@ -515,7 +515,7 @@ pub fn open() {
         c.refresh();
         c.follow();
         c.t.set(0.0);
-        c.t.to(1.0, if anim::reduced() { 120 } else { 170 }, Curve::Out);
+        c.t.to(1.0, if anim::reduced() { 120 } else { 340 }, Curve::Settle);
         render(a);
     });
     draw::show(hwnd, true, true);
@@ -683,7 +683,7 @@ fn render(a: &mut App) {
     // What is drawn later is on top.
     let mut hits = vec![(R::new(M, M, w, h), Hit::Panel)];
     surf.draw(w + M * 2.0, h + M * 2.0, |cv| {
-        let s = if reduced { 1.0 } else { 0.97 + 0.03 * t };
+        let s = if reduced { 1.0 } else { anim::grow(t) };
         cv.with_transform(s, M + w / 2.0, M, 0.0, 0.0, |cv| {
             cv.panel(M, M, w, h, round::PANEL);
             // The list, scrolled by pixels.
