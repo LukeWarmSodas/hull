@@ -2,11 +2,13 @@
 //! Windows' own letters, shown at the right: Win+X, then U, then R restarts. Below them, Hull's own settings and the way out
 //! of it, which gives Windows' taskbar back. Signing out, sleeping and turning off are in a
 //! panel of their own beside it (U, the right arrow, or the pointer on it). Arrows and Enter work; Esc goes back, then closes.
+//! It comes out of the start button and goes back as the menus of the other items do.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::sys::power::Leave;
+use super::anim::{self, Cascade, Curve, Tween};
 use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::apps;
@@ -108,13 +110,19 @@ pub struct PowerMenu {
     origin: (i32, i32),
     /// How high its rows are on this screen.
     row: f32,
+    /// How far it is open (0 to 1), where in it it grows from, and the step it slides from (as `menu`).
+    t: Tween,
+    from: (f32, f32),
+    slide: (f32, f32),
+    /// Its rows, one after the other.
+    arrive: Cascade,
 }
 
 impl PowerMenu {
     pub fn create() -> PowerMenu {
         let class = gdi::register_class("HullPowerMenu", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        PowerMenu { hwnd, open: false, sel: None, pointer: (0, 0), sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW }
+        PowerMenu { hwnd, open: false, sel: None, pointer: (0, 0), sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW, t: Tween::new(0.0), from: (M, M), slide: (0.0, 0.0), arrive: Cascade::over() }
     }
 }
 
@@ -152,6 +160,11 @@ pub fn toggle(sel: Option<usize>) {
         p.pointer = gdi::pointer();
         p.sub = false;
         p.open = true;
+        p.from = at.origin(W, height(p.row), M);
+        p.slide = at.toward(anim::SLIDE);
+        p.arrive = Cascade::begin(30);
+        p.t.set(0.0);
+        p.t.to(1.0, if anim::reduced() { 120 } else { 320 }, Curve::Settle);
         render(a);
     });
     draw::show(hwnd, true, true);
@@ -160,25 +173,39 @@ pub fn toggle(sel: Option<usize>) {
 
 /// Draws it once, unseen (see `warm`).
 pub fn warm(a: &mut App) {
-    if !a.power.open {
-        render(a);
-        a.power.surf.rest();
+    if a.power.open || !a.power.t.done() {
+        return;
     }
+    a.power.open = true;
+    a.power.t.set(1.0);
+    render(a);
+    a.power.open = false;
+    a.power.t.set(0.0);
+    render(a);
 }
 
+/// Closes it: it goes back into the button, and nothing in it can be chosen any more.
 pub fn close() {
     with_app(|a| {
         if a.power.open {
             a.power.open = false;
-            gdi::hide(a.power.hwnd);
-            a.power.surf.rest();
+            a.power.t.to(0.0, 110, Curve::Out);
+            gdi::invalidate(a.power.hwnd);
         }
     });
 }
 
 fn render(a: &mut App) {
     let p = &mut a.power;
-    let (sel, sub, rh) = (p.sel, p.sub, p.row);
+    let t = p.t.value();
+    if !p.open && p.t.done() {
+        gdi::hide(p.hwnd);
+        if p.surf.w > 0 {
+            p.surf.rest();
+        }
+        return;
+    }
+    let (sel, sub, rh, arrive) = (p.sel, p.sub, p.row, p.arrive);
     let session = session();
     let mut rows = Vec::new();
     let h = height(rh);
@@ -188,6 +215,8 @@ fn render(a: &mut App) {
     let left = p.origin.0 + p.surf.px(M + W + SGAP + SW) > screen.right;
     let more = if sub { SW + SGAP } else { 0.0 };
     let x0 = if sub && left { M + more } else { M };
+    let reduced = anim::reduced();
+    let (fx, fy) = (p.from.0 + x0 - M, p.from.1);
     p.surf.draw(W + more + M * 2.0, h + M * 2.0, |c| {
         let row = |c: &mut draw::Canvas, r: R, item: Item, label: &str, key: char, on: bool| {
             if on {
@@ -201,40 +230,55 @@ fn render(a: &mut App) {
             }
             c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text() } else { theme::muted() }).mono().right());
         };
-        c.panel(x0, M, W, h, round::SMALL);
-        let mut y = M + PAD;
-        let mut at = M;
-        for (i, (item, label, key)) in ITEMS.iter().enumerate() {
-            if *item == Item::Sep {
-                y += SEP;
-                continue;
+        // Grows out of the button, from the edge nearest it.
+        let s = if reduced { 1.0 } else { anim::grow(t) };
+        c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
+            c.panel(x0, M, W, h, round::SMALL);
+            let mut y = M + PAD;
+            let mut at = M;
+            for (i, (item, label, key)) in ITEMS.iter().enumerate() {
+                if *item == Item::Sep {
+                    y += SEP;
+                    continue;
+                }
+                let r = R::new(x0 + PAD, y, W - PAD * 2.0, rh);
+                if *item == Item::Session {
+                    at = y;
+                }
+                let come = arrive.of(rows.len());
+                c.with_transform(1.0, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| {
+                    c.veiled(come, |c| row(c, r, *item, label, *key, sel == Some((false, i)) || (sub && *item == Item::Session)))
+                });
+                rows.push((r, (false, i)));
+                y += rh;
             }
-            let r = R::new(x0 + PAD, y, W - PAD * 2.0, rh);
-            if *item == Item::Session {
-                at = y;
+            if sub {
+                let sx = if left { M } else { x0 + W + SGAP };
+                let sy = (at - PAD).min(M + h - sh);
+                c.panel(sx, sy, SW, sh, round::SMALL);
+                for (i, (item, label, key)) in session.iter().enumerate() {
+                    let r = R::new(sx + PAD, sy + PAD + i as f32 * ROW, SW - PAD * 2.0, ROW);
+                    row(c, r, *item, label, *key, sel == Some((true, i)));
+                    rows.push((r, (true, i)));
+                }
             }
-            row(c, r, *item, label, *key, sel == Some((false, i)) || (sub && *item == Item::Session));
-            rows.push((r, (false, i)));
-            y += rh;
-        }
-        if sub {
-            let sx = if left { M } else { x0 + W + SGAP };
-            let sy = (at - PAD).min(M + h - sh);
-            c.panel(sx, sy, SW, sh, round::SMALL);
-            for (i, (item, label, key)) in session.iter().enumerate() {
-                let r = R::new(sx + PAD, sy + PAD + i as f32 * ROW, SW - PAD * 2.0, ROW);
-                row(c, r, *item, label, *key, sel == Some((true, i)));
-                rows.push((r, (true, i)));
-            }
-        }
+        });
     });
     p.rows = rows;
     let shift = if sub && left { p.surf.px(more) } else { 0 };
-    p.surf.present(p.origin.0 - shift, p.origin.1, 1.0);
+    let (dx, dy) = if reduced { (0, 0) } else { (p.surf.px(p.slide.0 * (1.0 - t)), p.surf.px(p.slide.1 * (1.0 - t))) };
+    p.surf.present(p.origin.0 - shift + dx, p.origin.1 + dy, t);
+    if !p.t.done() || p.arrive.moving() {
+        anim::frame(p.hwnd);
+    }
 }
 
 fn row_at(x: i32, y: i32) -> Option<Row> {
     with_app(|a| {
+        // While it goes away nothing is under the pointer.
+        if !a.power.open {
+            return None;
+        }
         let (dx, dy) = a.power.surf.dip(x, y);
         a.power.rows.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, i)| *i)
     })
@@ -402,7 +446,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            let (sub, sel) = with_app(|a| (a.power.sub, a.power.sel)).unwrap_or((false, None));
+            let (open, sub, sel) = with_app(|a| (a.power.open, a.power.sub, a.power.sel)).unwrap_or((false, false, None));
+            if !open {
+                return LRESULT(0);
+            }
             match wparam.0 {
                 0x1B | 0x25 | 0x08 if sub => show_session(false, None),
                 0x1B => close(),
