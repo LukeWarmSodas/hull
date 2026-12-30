@@ -28,6 +28,8 @@ use crate::util;
 pub const TIMER_TICK: usize = 1;
 pub const TIMER_QUIT: usize = 2;
 pub const TIMER_TASKS: usize = 3;
+/// Once, after the screens changed.
+const TIMER_PLACE: usize = 4;
 
 /// How thick the dock's strip is, in DIPs: the tiles plus the pill's padding and a margin (60 for medium tiles).
 pub fn thickness() -> f32 {
@@ -2210,9 +2212,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         return LRESULT(0);
     }
     if msg != 0 && msg == created {
-        // Explorer (re)made its taskbar: ask for our strip again and hide its taskbar again if we were asked to.
-        let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
-        place(hwnd, shell, true);
+        // Explorer (re)made its taskbar, and a new one knows no strips: ask for every dock's and bar's again, and hide its
+        // taskbar again if we were asked to.
+        super::place_bars();
         sys::appbar::keep_hidden();
         return LRESULT(0);
     }
@@ -2243,6 +2245,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     refresh_tasks();
                     super::opening::listed();
                     super::topbar::refresh();
+                }
+                TIMER_PLACE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_PLACE);
+                    }
+                    super::place_bars();
                 }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2367,6 +2375,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             // Screens may have come or gone: one dock and bar on each, as the settings ask.
             super::screens::sync();
             if msg == WM_DISPLAYCHANGE {
+                // Explorer may hear of the new screens after Hull, and until then answers for the old ones: asked again
+                // once it knows.
+                unsafe {
+                    let _ = SetTimer(Some(hwnd), TIMER_PLACE, 1500, None);
+                }
                 super::quick::screens_changed();
             }
             LRESULT(0)
