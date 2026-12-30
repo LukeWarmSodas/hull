@@ -387,6 +387,10 @@ Type a part of the name in the search, or give one a shortcut in Settings > Shor
 Settings > Shortcuts lists every command with its keys. Click one and press the new keys; Esc leaves it, Backspace clears
 it. Win+L and Ctrl+Alt+Del stay Windows' own.
 
+Win+Ctrl+1 to 9 take the window in front to that virtual desktop, and you go there with it. ("Move the window to desktop
+N" in the search and in the shortcuts.) A window of an app that runs as administrator stays where it is, as Windows lets
+Hull move none of those.
+
 A **three-finger click or tap** opens search and a **four-finger** one opens notifications. The same fingers again close
 the panel. Swipes do what they do in Windows, with Hull's own Task View and switcher:
 
@@ -481,7 +485,7 @@ With RustyFiles' Dock on, leave `--tray-host`, `--alt-tab` and `--win-keys` off:
 hooks those keys, and the two fight over them.
 
 Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+R (search), Win+A (control centre),
-Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+1..9 (dock apps), Win+arrows (snap).
+Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+1..9 (dock apps), Win+Ctrl+1..9 (the window in front to that desktop), Win+arrows (snap).
 While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
@@ -511,6 +515,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
+| `hull selftest desktops` | A window of another program is taken to the next desktop and back, and to none that is not there. Takes nothing over; needs two desktops |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
 | `hull selftest panels` | With 14 sample notifications: Win+N opens the panel, the wheel scrolls it, Clear all empties it (Windows' real list is not touched); Win+A and Esc open and close the control centre; Settings opens, is listed as an app, and closes |

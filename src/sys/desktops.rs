@@ -1,10 +1,12 @@
-//! Virtual desktops: how many there are and which one is shown (read from Explorer's registry key), and moving between
-//! them (the same Ctrl+Win+Left/Right Windows answers; Hull's keyboard layer lets injected keys through).
+//! Virtual desktops: how many there are and which one is shown (read from Explorer's registry key), moving between
+//! them (the same Ctrl+Win+Left/Right Windows answers; Hull's keyboard layer lets injected keys through), and taking a
+//! window along to another one.
 //!
 //! The documented interface (`IVirtualDesktopManager`) only says which desktop a window is on; the count and the current one
 //! are kept by Explorer under `HKCU\...\Explorer\VirtualDesktops` as GUID lists, which every Windows 10 and 11 build writes.
 //! Without Explorer (Shell mode) there are no virtual desktops: the switcher then shows one.
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::core::w;
 
@@ -45,32 +47,77 @@ pub fn position(ids: &[u8], cur: &[u8]) -> (usize, usize) {
     (n, i)
 }
 
-/// Moves `delta` desktops to the right (negative: left), on a worker: each step is Ctrl+Win+Arrow, then a short pause.
+/// Moves `delta` desktops to the right (negative: left), on a worker.
 pub fn switch(delta: i32) {
-    if delta == 0 {
-        return;
+    if delta != 0 {
+        std::thread::spawn(move || steps(delta));
     }
-    std::thread::spawn(move || {
-        use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        let arrow = if delta > 0 { VK_RIGHT } else { VK_LEFT };
-        let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if vk == VK_RIGHT || vk == VK_LEFT { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) },
-                    ..Default::default()
-                },
+}
+
+/// Each step is Ctrl+Win+Arrow, then a short pause. Waits: not for the UI thread.
+fn steps(delta: i32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let arrow = if delta > 0 { VK_RIGHT } else { VK_LEFT };
+    let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) } | if vk == VK_RIGHT || vk == VK_LEFT { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) },
+                ..Default::default()
             },
-        };
-        for _ in 0..delta.unsigned_abs() {
-            let seq = [key(VK_LCONTROL, false), key(VK_LWIN, false), key(arrow, false), key(arrow, true), key(VK_LWIN, true), key(VK_LCONTROL, true)];
-            unsafe {
-                SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(180));
+        },
+    };
+    for _ in 0..delta.unsigned_abs() {
+        let seq = [key(VK_LCONTROL, false), key(VK_LWIN, false), key(arrow, false), key(arrow, true), key(VK_LWIN, true), key(VK_LCONTROL, true)];
+        unsafe {
+            SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
         }
-    });
+        std::thread::sleep(std::time::Duration::from_millis(180));
+    }
+}
+
+/// Asks `f` until it says yes, for at most `ms`.
+fn wait_until(ms: u64, f: impl Fn() -> bool) -> bool {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    f()
+}
+
+/// Takes a window along to desktop `to` (counted from 0), and goes there with it. Waits: not for the UI thread.
+///
+/// The documented `IVirtualDesktopManager::MoveWindowToDesktop` only moves the caller's own windows, and the interface
+/// that moves any window is undocumented and changes with each Windows release. What holds everywhere: a window belongs
+/// to the desktop it is shown on. So it is hidden, the desktop is changed, and it is shown again (tried on Windows 11
+/// 26300, over one and two desktops).
+pub fn carry(hwnd: HWND, to: usize) -> Result<(), String> {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, SW_SHOW, ShowWindowAsync};
+    let (n, at) = read();
+    if to >= n {
+        return Err(format!("There is no desktop {}", to + 1));
+    }
+    if to == at {
+        return Ok(());
+    }
+    unsafe {
+        let _ = ShowWindowAsync(hwnd, SW_HIDE);
+        let hidden = wait_until(500, || !IsWindowVisible(hwnd).as_bool());
+        if hidden {
+            steps(to as i32 - at as i32);
+            wait_until(1500, || read().1 == to);
+        }
+        // Whatever happened, it comes back. Behind a hide its app has yet to answer too, which is then undone.
+        let _ = ShowWindowAsync(hwnd, SW_SHOW);
+        if !hidden {
+            return Err("That window does not answer".into());
+        }
+    }
+    if read().1 == to { Ok(()) } else { Err(format!("Windows did not go to desktop {}", to + 1)) }
 }
 
 #[cfg(test)]
