@@ -1296,8 +1296,10 @@ pub fn fullscreen_check() {
     let full: Option<windows::Win32::Foundation::RECT> = (!fg.is_invalid() && crate::util::window_pid(fg) != std::process::id())
         .then(|| {
             let class = crate::util::class_name(fg);
-            // A maximized window is not full-screen, even when it covers the screen because the bars auto-hide.
-            if class == "Progman" || class == "WorkerW" || unsafe { IsZoomed(fg).as_bool() } {
+            // A maximized window is not full-screen, even when it covers the screen because the bars auto-hide. One
+            // without any frame is: games' "windowed full-screen" (World of Warcraft) is a maximized popup.
+            let framed = unsafe { GetWindowLongW(fg, GWL_STYLE) } as u32 & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0;
+            if class == "Progman" || class == "WorkerW" || framed && unsafe { IsZoomed(fg).as_bool() } {
                 return None;
             }
             let mut r = windows::Win32::Foundation::RECT::default();

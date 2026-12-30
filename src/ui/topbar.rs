@@ -425,14 +425,15 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let (x, y) = with_app(|a| {
-        if let Some(v) = a.topbar.view(hwnd) {
+    let ((x, y), covered) = with_app(|a| {
+        let covered = a.topbar.view(hwnd).is_some_and(|v| {
             v.rest = rc;
-        }
+            v.hidden_for_fullscreen
+        });
         a.topbar.away = None;
-        a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4))
+        (a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
     })
-    .unwrap_or((rc.left, rc.top));
+    .unwrap_or(((rc.left, rc.top), false));
     if shell && main {
         super::shell_work_area();
     }
@@ -440,7 +441,10 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
     }
     gdi::invalidate(hwnd);
-    draw::show(hwnd, true, false);
+    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
+    if !covered {
+        draw::show(hwnd, true, false);
+    }
 }
 
 /// The main screen's bar's strip while it shows, in pixels.
