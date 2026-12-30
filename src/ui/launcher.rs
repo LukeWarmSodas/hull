@@ -224,6 +224,8 @@ pub struct Launcher {
     pub before: HWND,
     /// Where the pointer was (`gdi::pointer`).
     pointer: (i32, i32),
+    /// A row's menu is open: it goes when the palette does.
+    menu: bool,
 }
 
 impl Launcher {
@@ -252,6 +254,7 @@ impl Launcher {
             origin: (0, 0),
             pointer: (0, 0),
             before: HWND::default(),
+            menu: false,
         }
     }
 }
@@ -314,8 +317,9 @@ fn open_palette(text: &str) {
     with_app(|a| gdi::invalidate(a.taskbar.hwnd));
 }
 
+/// Closes it, and a row's menu with it.
 pub fn close() {
-    let Some(Some((hwnd, before))) = with_app(|a| {
+    let Some(Some((hwnd, before, menu))) = with_app(|a| {
         let l = &mut a.launcher;
         if !l.open {
             return None;
@@ -328,10 +332,13 @@ pub fn close() {
         l.tall.to(INPUT_H, 150, Curve::Out);
         gdi::invalidate(l.hwnd);
         gdi::invalidate(a.taskbar.hwnd);
-        Some((a.launcher.hwnd, a.launcher.before))
+        Some((a.launcher.hwnd, a.launcher.before, std::mem::take(&mut a.launcher.menu)))
     }) else {
         return;
     };
+    if menu {
+        super::menu::close();
+    }
     // The next key is for the window that was there before, not for a panel on its way out.
     let front = || unsafe { GetForegroundWindow() } == hwnd;
     if front() {
@@ -687,6 +694,10 @@ fn menu_for(i: usize, at: (i32, i32)) {
         v.push(Row::item(6, icon::TRASH, "Uninstall"));
     }
     let head = (e.name.clone(), if e.is_app { "App".to_string() } else { folder_of(&e) }, Some(Mark::Icon(if e.is_app { icon::WINDOW } else { icon::FOLDER })));
+    // The menu is the palette's: it goes with it (`close`), until it has closed by itself (as it has before a pick is told).
+    let mine = |on: bool| {
+        with_app(|a| a.launcher.menu = on);
+    };
     menu::open(head, v, At::Point(at.0, at.1), move |pick| {
         if pick != 3 {
             close();
@@ -711,11 +722,14 @@ fn menu_for(i: usize, at: (i32, i32)) {
             (6, _) => uninstall(e, at),
             _ => {}
         }
-    }, || unsafe {
+    }, move || unsafe {
+        mine(false);
         // The palette has the keyboard again, unless something else was clicked.
         let h = with_app(|a| a.launcher.hwnd).unwrap_or_default();
         let _ = SetTimer(Some(h), TIMER_BACK, 60, None);
     });
+    // After `open`, which closes the menu that was there (and so takes the mark down).
+    mine(true);
 }
 
 /// Asks once more, then starts the app's own uninstaller. One that has none Hull is sure of (all Store apps): Windows' list.
