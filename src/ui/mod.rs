@@ -1286,7 +1286,12 @@ thread_local! {
 
 /// Whether a full-screen app (a game, a video) is in front.
 pub fn fullscreen() -> bool {
-    FULL.with(|f| f.get()).is_some()
+    covered().is_some()
+}
+
+/// The screen a full-screen app covered when it was last looked at.
+pub fn covered() -> Option<RECT> {
+    FULL.with(|f| f.get()).map(|(left, top, right, bottom)| RECT { left, top, right, bottom })
 }
 
 /// Hides the bars and the island while a full-screen app (a game, a video) is in front, as Windows' taskbar does.
@@ -1296,8 +1301,10 @@ pub fn fullscreen_check() {
     let full: Option<windows::Win32::Foundation::RECT> = (!fg.is_invalid() && crate::util::window_pid(fg) != std::process::id())
         .then(|| {
             let class = crate::util::class_name(fg);
-            // A maximized window is not full-screen, even when it covers the screen because the bars auto-hide.
-            if class == "Progman" || class == "WorkerW" || unsafe { IsZoomed(fg).as_bool() } {
+            // A maximized window is not full-screen, even when it covers the screen because the bars auto-hide. One
+            // without any frame is: games' "windowed full-screen" (World of Warcraft) is a maximized popup.
+            let framed = unsafe { GetWindowLongW(fg, GWL_STYLE) } as u32 & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0;
+            if class == "Progman" || class == "WorkerW" || framed && unsafe { IsZoomed(fg).as_bool() } {
                 return None;
             }
             let mut r = windows::Win32::Foundation::RECT::default();

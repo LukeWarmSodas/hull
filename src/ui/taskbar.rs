@@ -236,6 +236,17 @@ impl DockView {
     fn pill_seen(&self) -> bool {
         self.pill.w > 0.0
     }
+
+    /// Hidden under a full-screen app, or back from under it.
+    fn cover(&mut self, hide: bool) {
+        if self.hidden_for_fullscreen != hide {
+            self.hidden_for_fullscreen = hide;
+            unsafe {
+                let _ = ShowWindow(self.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+            gdi::invalidate(self.hwnd);
+        }
+    }
 }
 
 impl Glide {
@@ -469,14 +480,15 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let (x, y) = with_app(|a| {
-        if let Some(v) = a.taskbar.view(hwnd) {
+    let ((x, y), covered) = with_app(|a| {
+        let covered = a.taskbar.view(hwnd).is_some_and(|v| {
             v.rest = rc;
-        }
+            v.hidden_for_fullscreen
+        });
         a.taskbar.away = None;
-        a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4))
+        (a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
     })
-    .unwrap_or((rc.left, rc.top));
+    .unwrap_or(((rc.left, rc.top), false));
     if shell && main {
         super::shell_work_area();
     }
@@ -487,7 +499,10 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
         super::beside_work_area();
     }
     gdi::invalidate(hwnd);
-    draw::show(hwnd, true, false);
+    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
+    if !covered {
+        draw::show(hwnd, true, false);
+    }
 }
 
 /// The main screen's dock's strip while it shows, in pixels.
@@ -1278,17 +1293,18 @@ fn render_view(a: &mut App, vi: usize) {
 /// Hides the dock on the screen a full-screen app covers (`None`: no full-screen app; every dock shows).
 pub fn set_fullscreen(on: Option<RECT>) {
     with_app(|a| {
+        // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
+        a.taskbar.away = None;
         for v in &mut a.taskbar.views {
-            let hide = on.is_some_and(|m| same(&m, &v.monitor));
-            if v.hidden_for_fullscreen != hide {
-                v.hidden_for_fullscreen = hide;
-                unsafe {
-                    let _ = ShowWindow(v.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
-                }
-                gdi::invalidate(v.hwnd);
-            }
+            v.cover(on.is_some_and(|m| same(&m, &v.monitor)));
         }
     });
+}
+
+/// The screens changed while a full-screen app covers `m`: a dock made for that screen, or now on it, hides too. None comes
+/// back here: the app may not have its new size yet, and `fullscreen_check` looks again.
+pub fn stay_covered(m: &RECT) {
+    with_app(|a| a.taskbar.views.iter_mut().filter(|v| same(m, &v.monitor)).for_each(|v| v.cover(true)));
 }
 
 /// An item dragged to the screen point `pt`: the dock's zone and place under it. On the apps' pill (or close by), the half

@@ -242,6 +242,10 @@ pub fn free_top(s: RECT, scale: f32) -> i32 {
 pub fn sync() {
     super::taskbar::sync_screens();
     super::topbar::sync_screens();
+    if let Some(m) = super::covered() {
+        super::taskbar::stay_covered(&m);
+        super::topbar::stay_covered(&m);
+    }
     super::autohide::screen_changed();
 }
 

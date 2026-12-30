@@ -399,7 +399,8 @@ the safe assumption.
 
 - **The bars vanished unless Settings was open.** With the bars auto-hidden, the work area is the whole screen, so a
   maximized window covers it exactly, and Hull took it for a full-screen game or video. A maximized window (`IsZoomed`)
-  no longer counts as full-screen. Settings "fixed" it only by being in front.
+  no longer counts as full-screen. Settings "fixed" it only by being in front. One without any frame (no `WS_CAPTION`,
+  no `WS_THICKFRAME`) still does: World of Warcraft's "windowed full-screen" is a maximized popup.
 - **Self-tests read the user's settings.** The file watcher applied `%APPDATA%\Hull\hull.toml` a second after start even
   when a test asked for defaults. It now runs only when Hull was started to use the file.
 - **Colours are worked out, not listed.** The palette is three settings (background, foreground, accent); greys are

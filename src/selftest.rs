@@ -20,6 +20,8 @@
 //!   also with the dock hidden, and all of them out again into that program.
 //! - `picker`: with the real mouse, a colour is picked from a window of known colours, and copied (only when the clipboard
 //!   holds nothing but plain text, which is put back).
+//! - `fullscreen`: a test window covers the screen as games do; the dock, the bar and the island hide, stay hidden, and come
+//!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
@@ -156,6 +158,7 @@ pub fn run(part: &str, args: &[String]) {
         "notes" => notes(),
         "panels" => panels(),
         "glass" => glass(),
+        "fullscreen" => fullscreen(),
         "speed" => speed(),
         "frames" => frames(),
         "commands" => commands(),
@@ -171,7 +174,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | swipes | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1359,6 +1362,105 @@ fn glass() {
     ui::run(ui::Options { no_startup: true, quit_after: Some(60), ..Default::default() });
     let _ = driver.join();
     finish();
+}
+
+/// The bars and the island under a full-screen app: hidden, still hidden when they are placed again, and back after it, where
+/// they belong. A test window covers the main screen for some seconds at a time. Touches no mouse and no key.
+fn fullscreen() {
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        drive_fullscreen(&dummy_out);
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(60), ..Default::default() });
+    let _ = driver.join();
+    let _ = dummy_proc.kill();
+    finish();
+}
+
+fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
+    const BARS: [PCWSTR; 5] = [w!("HullTaskbar"), w!("HullTopbar"), w!("HullIsland"), w!("HullDockView"), w!("HullBarView")];
+    if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) || !wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready")) {
+        check("setup", false, "Hull or the test window did not start");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    if !check("setup", focus(dummy), format!("test window in front: {}", fg() == dummy)) {
+        return;
+    }
+    let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
+        SetWindowLongW(dummy, GWL_STYLE, (style | WS_VISIBLE).0 as i32);
+        let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    };
+    let screen = ui::gdi::monitor_of(dummy);
+    let small = || wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
+    // Those there are: the last two are other screens'.
+    let shown = || BARS.iter().filter(|c| visible(**c)).count();
+    let all = shown();
+    // World of Warcraft's window, and what most other games and videos use.
+    for (name, style) in [("maximized without a frame", WS_POPUP | WS_MAXIMIZE), ("without a frame", WS_POPUP)] {
+        wear(style, screen);
+        check(&format!("{name}: all hidden"), wait_until(2500, || shown() == 0), format!("{} of {all} show", shown()));
+        ask(|| {
+            for c in BARS {
+                let h = ours(c);
+                if !h.is_invalid() {
+                    // Another appbar moved: they take their places again.
+                    unsafe { SendMessageW(h, ui::WM_HULL_APPBAR, Some(WPARAM(1)), Some(LPARAM(0))) };
+                }
+            }
+            ui::screens::sync();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        check(&format!("{name}: hidden still when placed again"), shown() == 0, format!("{} of {all} show", shown()));
+        small();
+        check(&format!("{name}: back after it"), wait_until(2500, || shown() == all), format!("{} of {all} show", shown()));
+    }
+    // Auto-hidden, a bar that was out slides away while it is covered: it must not be left on the screen.
+    ask(|| ui::config::preview(&ui::config::Config { dock_auto_hide: true, bar_auto_hide: true, dock_hide_delay: 2500, bar_hide_delay: 2500, ..Default::default() }));
+    std::thread::sleep(Duration::from_millis(4000));
+    let places = || [frame_of(w!("HullTaskbar")), frame_of(w!("HullTopbar"))];
+    let away = places();
+    unsafe {
+        let _ = ShowWindow(dummy, SW_MAXIMIZE);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    check("an ordinary maximized window hides none", shown() == all, format!("{} of {all} show", shown()));
+    small();
+    ask(|| {
+        ui::with_app(|a| {
+            // Out as if just reached for, with the whole of their delay before them.
+            for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
+                *r = ui::autohide::Reveal::new();
+                r.enabled = true;
+            }
+            ui::gdi::invalidate(a.taskbar.hwnd);
+            ui::gdi::invalidate(a.topbar.hwnd);
+        });
+        ui::autohide::wake();
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let out = places();
+    wear(WS_POPUP, screen);
+    let hid = wait_until(2000, || shown() == 0);
+    std::thread::sleep(Duration::from_millis(3500));
+    small();
+    let back = wait_until(2500, || shown() == all);
+    std::thread::sleep(Duration::from_millis(300));
+    let at = |r: [RECT; 2]| r.map(|r| r.top);
+    check("auto-hidden and out when covered: away after it", out[0].top < away[0].top - 20 && out[1].top > away[1].top + 20 && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
+}
+
+/// Where one of Hull's own windows is, whatever is drawn in it.
+fn frame_of(class: PCWSTR) -> RECT {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(ours(class), &mut r);
+    }
+    r
 }
 
 /// Page faults of this process so far: memory it touched that Windows had to bring back.
