@@ -357,6 +357,10 @@ you choose it. An address such as `github.com/vyeos` opens as one.
 path, uninstall. Uninstall asks once more and then starts the app's own uninstaller; when Hull is not sure which that is (and
 for Store apps) it opens Windows' list of apps.
 
+Every app can be pinned to the dock from there. The dock keeps a program or a Store app, and its windows gather on the
+pin. An app that is neither (a game's shortcut from Steam, a console) is kept by its name in "All apps": the pin starts
+it, and its windows stand beside the pin.
+
 ## Commands about the app in front, sound, drives and text
 
 Type a part of the name in the search, or give one a shortcut in Settings > Shortcuts.
