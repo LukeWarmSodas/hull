@@ -1293,6 +1293,12 @@ impl Brushes {
     }
 }
 
+/// Hull stops: what is kept for all windows goes too.
+pub fn stop() {
+    LAID.with(|l| l.borrow_mut().clear());
+    BRUSHES.with(|b| *b.borrow_mut() = None);
+}
+
 /// A layered window's off-screen picture, which Hull draws and hands to Windows.
 pub struct Surface {
     pub hwnd: HWND,

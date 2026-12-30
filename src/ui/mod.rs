@@ -499,6 +499,10 @@ pub fn shutdown() {
         sys::touchpad::restore();
     }
     sys::shell_hide::hide_osd(false);
+    // While Direct2D is still there: left to the end of the process, the windows' pictures went after Direct3D had begun to,
+    // and Windows wrote down a crash (0xc000000d in ntdll) as Hull stopped.
+    drop(APP.with(|a| a.take()));
+    draw::stop();
     crate::log!("stopped; everything Hull changed was undone");
 }
 
