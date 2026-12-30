@@ -1,5 +1,5 @@
-# Builds and tests Hull on each push and pull request: on the owner's laptop while it is on and has a runner free, else on
-# GitHub's machine. Pull requests from forks always go to GitHub's: whoever sends one decides what it runs.
+# Builds and tests Hull on each push and pull request: on the owner's laptop when it is free, else on
+# GitHub's machine (see machine.yml).
 
 name: CI
 
@@ -9,32 +9,18 @@ on:
   pull_request:
 
 jobs:
-  # Asks GitHub whether one of the laptop's runners is free. RUNNERS_TOKEN may only read this repository's administration
-  # settings, which is where the runners are listed. Without it, or when anything goes wrong here, GitHub's machine builds.
-  pick:
+  # Not for pull requests from forks: whoever sends one decides what it runs, so they always go to GitHub's machine.
+  machine:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
+    uses: ./.github/workflows/machine.yml
     permissions: {}
-    outputs:
-      machine: ${{ steps.free.outputs.machine }}
-    steps:
-      - id: free
-        env:
-          GH_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
-        run: |
-          machine=windows-latest
-          if [ -n "$GH_TOKEN" ] && free=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
-              --jq '[.runners[] | select(.status == "online" and (.busy | not) and any(.labels[]; .name == "hull-laptop"))] | length'); then
-            echo "laptop runners free: $free"
-            if [ "$free" -gt 0 ]; then machine=hull-laptop; fi
-          fi
-          echo "machine=$machine" | tee -a "$GITHUB_OUTPUT"
+    secrets:
+      RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
 
   build:
-    needs: pick
+    needs: machine
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.pick.outputs.machine || 'windows-latest' }}
+    runs-on: ${{ needs.machine.outputs.windows || 'windows-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
