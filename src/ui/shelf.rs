@@ -383,7 +383,7 @@ pub fn tile(a: &mut App) -> Option<Tile> {
         return None;
     }
     if s.tile.target() < 1.0 {
-        s.tile.to(1.0, 160, Curve::Out);
+        s.tile.to(1.0, 320, Curve::Settle);
     }
     if !s.tile.done() {
         anim::frame(a.taskbar.hwnd);
@@ -690,7 +690,7 @@ pub fn open() {
         s.scroll.set(s.most());
         place(s);
         s.t.set(0.0);
-        s.t.to(1.0, if anim::reduced() { 120 } else { 180 }, Curve::Out);
+        s.t.to(1.0, if anim::reduced() { 120 } else { 340 }, Curve::Settle);
         render(a);
     });
     draw::show(hwnd, true, true);
@@ -751,7 +751,7 @@ fn render(a: &mut App) {
     let mut hits = vec![(R::new(M, M, W, h), Hit::Panel)];
     let Shelf { surf, items, selected, .. } = &mut *s;
     surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        let k = if reduced { 1.0 } else { 0.96 + 0.04 * t };
+        let k = if reduced { 1.0 } else { anim::grow(t) };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
             c.panel(M, M, W, h, draw::round::PANEL);
             c.text("Shelf", M + 18.0, M + 11.0, 160.0, 20.0, &Text::new(13.5, theme::text()).w(600));
@@ -801,7 +801,7 @@ fn render(a: &mut App) {
         });
     });
     s.hits = hits;
-    let d = if reduced { (0.0, 0.0) } else { s.anchor.toward(4.0 * (1.0 - t)) };
+    let d = if reduced { (0.0, 0.0) } else { s.anchor.toward(anim::SLIDE * (1.0 - t)) };
     s.surf.present(s.origin.0 + s.surf.px(d.0), s.origin.1 + s.surf.px(d.1), t);
     if !s.t.done() || !s.scroll.done() {
         anim::frame(s.hwnd);

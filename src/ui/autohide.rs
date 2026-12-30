@@ -57,7 +57,7 @@ impl Reveal {
         if show {
             self.out_since = None;
             if self.t.target() < 0.5 {
-                if instant { self.t.set(1.0) } else { self.t.to(1.0, 200, Curve::Out) }
+                if instant { self.t.set(1.0) } else { self.t.to(1.0, 280, Curve::Drawer) }
                 return true;
             }
             return false;

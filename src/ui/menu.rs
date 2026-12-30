@@ -5,7 +5,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::anim::{self, Curve, Glow, Tween};
+use super::anim::{self, Cascade, Curve, Glow, Tween};
 use super::draw::{self, R, Surface, Text, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::Picture;
@@ -81,6 +81,8 @@ pub struct Menu {
     from: (f32, f32),
     /// Which way that is from its resting place (pixels it slides).
     slide: (f32, f32),
+    /// Its rows, one after the other.
+    arrive: Cascade,
     pick: Option<Pick>,
     closed: Option<Closed>,
 }
@@ -105,6 +107,7 @@ impl Menu {
             origin: (0, 0),
             from: (0.0, 0.0),
             slide: (0.0, 0.0),
+            arrive: Cascade::over(),
             pick: None,
             closed: None,
         }
@@ -168,7 +171,7 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
         let (x, y) = match at {
             At::Bar(a) => {
                 m.from = a.origin(w, h, M);
-                m.slide = a.toward(4.0);
+                m.slide = a.toward(anim::SLIDE);
                 a.place(pw, ph, gap)
             }
             At::Point(px, py) => {
@@ -188,8 +191,9 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
         m.pick = Some(Box::new(pick));
         m.closed = Some(Box::new(closed));
         m.open = true;
+        m.arrive = Cascade::begin(30);
         m.t.set(0.0);
-        m.t.to(1.0, if anim::reduced() { 120 } else { 170 }, Curve::Out);
+        m.t.to(1.0, if anim::reduced() { 120 } else { 320 }, Curve::Settle);
         render(a);
     });
     draw::show(hwnd, true, true);
@@ -246,12 +250,13 @@ fn render(a: &mut App) {
     let reduced = anim::reduced();
     let (fx, fy) = m.from;
     let slide = m.slide;
+    let arrive = m.arrive;
     let mut rows = Vec::new();
     m.glow.to(sel.map(|i| M + top + below(&m.entries[..i])), m.keyed);
     let (gy, lit) = m.glow.seen();
     m.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
         // Grows out of the tile: from 96 % at the edge nearest it.
-        let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
+        let s = if reduced { 1.0 } else { anim::grow(t) };
         c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
             c.panel(M, M, w, h, round::SMALL);
             // Header: the app's logo and name over the rows' icons and names, with a quieter line under it when there is one.
@@ -286,13 +291,14 @@ fn render(a: &mut App) {
                         let r = R::new(M + PAD, y, w - PAD * 2.0, ROW);
                         let on = sel == Some(i);
                         let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
-                        c.with_transform(ps, r.cx(), r.cy(), 0.0, 0.0, |c| {
+                        let come = arrive.of(i);
+                        c.with_transform(ps, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| c.veiled(come, |c| {
                             c.icon(icon, r.x + 17.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
                             c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
                             if *ticked {
                                 c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
                             }
-                        });
+                        }));
                         rows.push((r, i));
                         y += ROW;
                     }
@@ -303,7 +309,7 @@ fn render(a: &mut App) {
     m.rows = rows;
     let (dx, dy) = if reduced { (0, 0) } else { (m.surf.px(slide.0 * (1.0 - t)), m.surf.px(slide.1 * (1.0 - t))) };
     m.surf.present(m.origin.0 + dx, m.origin.1 + dy, t);
-    if !m.t.done() || m.glow.moving() {
+    if !m.t.done() || m.glow.moving() || m.arrive.moving() {
         anim::frame(m.hwnd);
     }
 }

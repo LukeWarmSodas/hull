@@ -19,8 +19,9 @@ use crate::sys::{self, apps::{self, Entry, Target}, tasks::Task};
 use crate::util;
 
 pub const TIMER_OPENING: usize = 46;
-/// How often the windows are looked at meanwhile.
-const EVERY_MS: u32 = 120;
+/// Windows tells of each window that opens, comes to the front or gets its title, and the app's is looked for then. How often
+/// it is looked for besides: one can be missed.
+const EVERY_MS: u32 = 500;
 /// How long a program may take to show its window, and how long its later ones (after a splash screen) are still brought
 /// forward.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -177,14 +178,30 @@ fn may_take(o: &Opening, fg: HWND) -> bool {
         || !o.known.contains(&(fg.0 as isize)) && started_since(util::window_pid(fg), o.since)
 }
 
-/// The timer, or a window that flashes: one Windows did not let come forward.
+fn waiting() -> bool {
+    OPENING.with(|o| o.borrow().is_some())
+}
+
+/// The timer, a window that opened or came to the front, or one that flashes: one Windows did not let come forward. (One in
+/// front is noted at once: it is not fetched back when the user leaves it a moment later.)
 pub fn look(flashes: Option<HWND>) {
-    if OPENING.with(|o| o.borrow().is_none()) {
+    if !waiting() {
         return;
     }
     if flashes.is_none() {
         super::taskbar::refresh_tasks();
     }
+    weigh(flashes);
+}
+
+/// The windows were read again for the dock.
+pub fn listed() {
+    if waiting() {
+        weigh(None);
+    }
+}
+
+fn weigh(flashes: Option<HWND>) {
     let open: Vec<(Task, Option<String>)> =
         with_app(|a| a.taskbar.tasks.iter().map(|t| (t.clone(), a.taskbar.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten())).collect()).unwrap_or_default();
     let fg = sys::tasks::front();

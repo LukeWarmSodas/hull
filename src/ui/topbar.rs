@@ -1436,7 +1436,7 @@ fn render_view(a: &mut App, vi: usize) {
     {
         let want = if a.topbar.flyout.pres.open { 1.0 } else { 0.0 };
         if a.topbar.arrow.target() != want {
-            a.topbar.arrow.to(want, 220, anim::Curve::Out);
+            a.topbar.arrow.to(want, 340, anim::Curve::Settle);
         }
     }
     let (hv, pr) = (a.topbar.views[vi].hover, a.topbar.views[vi].pressed);
@@ -1887,13 +1887,13 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Hit::Shelf => super::shelf::toggle(),
         _ if right => super::item_menu::for_item(item_of(hit).unwrap_or("tray"), super::screens::panel_anchor(&[])),
         Hit::Awake if !right => super::quick::run("awake"),
-        Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle_animated(),
+        Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle(),
         // These have more to choose from: their own page of the control centre.
         Hit::Ctl(id @ ("mixer" | "project" | "keyboard")) if !right => super::quick::toggle_detail(id),
         Hit::Bell if !right => super::notif::toggle_panel(),
         Hit::Clock if !right => super::calendar::toggle(),
         Hit::Search if !right => super::launcher::toggle(),
-        Hit::Ctl("volume" | "brightness") if !right => super::quick::toggle_animated(),
+        Hit::Ctl("volume" | "brightness") if !right => super::quick::toggle(),
         Hit::Slide(_) => {}
         Hit::Live(id) => super::island::part_click(id),
         Hit::Extra("event") => super::calendar::toggle(),
@@ -2299,9 +2299,9 @@ fn render_flyout(a: &mut App) {
     let hot = drop_at.is_some();
     let mut hits = Vec::new();
     let (ox, oy) = f.anchor.origin(w, h, FM);
-    let (tx, ty) = f.anchor.toward(4.0 * (1.0 - k));
+    let (tx, ty) = f.anchor.toward(anim::SLIDE * (1.0 - k));
     f.surf.draw(w + FM * 2.0, h + FM * 2.0, |c| {
-        c.with_transform(0.96 + 0.04 * k, ox, oy, tx, ty, |c| {
+        c.with_transform(anim::grow(k), ox, oy, tx, ty, |c| {
             c.panel(FM, FM, w, h, draw::round::SMALL);
             if hot {
                 c.rrect(FM, FM, w, h, draw::round::SMALL, theme::accent().alpha(0.10));

@@ -60,7 +60,7 @@ pub fn for_item(item: &str, at: Anchor) {
     };
     menu::open((label.into(), place.into(), Some(Mark::Icon(super::topbar::icon_of(id)))), e, At::Bar(at), move |pick| match pick {
         1 => match id {
-            "status" => super::quick::toggle_animated(),
+            "status" => super::quick::toggle(),
             "clock" | "island" | "event" => super::calendar::toggle(),
             "bell" => super::notif::toggle_panel(),
             "search" => super::launcher::toggle(),

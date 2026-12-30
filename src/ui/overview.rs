@@ -1,10 +1,15 @@
 //! Task View (Win+Tab): every window as a live preview on a dimmed screen, the virtual desktops along the top.
 //! Click a preview (or arrows and Enter) to switch to it, the cross or a middle click closes that window, Esc, Win+Tab or a
-//! click on the empty screen closes the view. It opens at once: a key opens it.
+//! click on the empty screen closes the view.
+//!
+//! The windows fly from where they are to their places, and back when it closes. Windows' compositor moves and scales them;
+//! Hull draws the cards once and only fades them in. As the pointer goes from one to another, only those two are drawn again:
+//! the window is as large as the screen.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use super::anim::{self, Curve, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, gdi, with_app};
 use crate::sys::tasks::{self, Task};
@@ -36,19 +41,25 @@ pub struct Overview {
     /// Each window's size in pixels (for its preview's shape), measured when the view opens.
     sizes: Vec<(f32, f32)>,
     desktops: (usize, usize),
+    /// How far the windows have flown from where they are (0) to their places in the view (1), each from and to where.
+    t: Tween,
+    flying: bool,
+    ways: Vec<(HWND, RECT, RECT)>,
+    /// The window that was in front.
+    before: HWND,
 }
 
 impl Overview {
     pub fn create() -> Overview {
         let class = gdi::register_class("HullOverview", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        Overview { hwnd, open: false, items: Vec::new(), sel: 0, hover: None, hits: Vec::new(), surf: Surface::new(hwnd), thumbs: Thumbs::default(), sizes: Vec::new(), desktops: (1, 0) }
+        Overview { hwnd, open: false, items: Vec::new(), sel: 0, hover: None, hits: Vec::new(), surf: Surface::new(hwnd), thumbs: Thumbs::default(), sizes: Vec::new(), desktops: (1, 0), t: Tween::new(0.0), flying: false, ways: Vec::new(), before: HWND::default() }
     }
 }
 
 pub fn toggle() {
     if with_app(|a| a.overview.open).unwrap_or(false) {
-        close();
+        leave(None);
     } else {
         open();
     }
@@ -56,6 +67,7 @@ pub fn toggle() {
 
 pub fn open() {
     let Some(hwnd) = with_app(|a| a.overview.hwnd) else { return };
+    let before = super::start::before();
     super::close_popups_except(hwnd);
     super::switcher::cancel();
     let mru = with_app(|a| a.mru.clone()).unwrap_or_default();
@@ -64,8 +76,12 @@ pub fn open() {
     let desktops = crate::sys::desktops::read();
     with_app(|a| {
         let o = &mut a.overview;
+        o.before = before;
+        o.thumbs.clear();
+        // The window in front last: its picture goes over the others', as it does on the screen.
         o.sizes = items
             .iter()
+            .rev()
             .map(|t| {
                 let mut r = RECT::default();
                 unsafe {
@@ -75,28 +91,105 @@ pub fn open() {
                 s.unwrap_or(((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32))
             })
             .collect();
+        o.sizes.reverse();
         o.sel = items.iter().position(|t| t.hwnd == fg).unwrap_or(0);
         o.items = items;
         o.hover = None;
         o.open = true;
         o.desktops = desktops;
+        o.flying = !anim::reduced() && (super::film::on() || !super::shots::active());
+        o.t.set(if o.flying { 0.0 } else { 1.0 });
+        // Across half the screen a spring would throw them past their cards.
+        o.t.to(1.0, 360, Curve::Drawer);
         render(a);
     });
     draw::show(hwnd, true, true);
     tasks::activate(hwnd);
 }
 
+/// Closes it at once.
 pub fn close() {
     with_app(|a| {
-        if a.overview.open {
-            a.overview.open = false;
-            a.overview.thumbs.clear();
-            gdi::hide(a.overview.hwnd);
-            // A screen-sized picture: not kept while closed.
-            a.overview.surf.rest();
-            super::idle::trim_soon();
+        if a.overview.open || a.overview.flying {
+            gone(&mut a.overview);
         }
     });
+}
+
+fn gone(o: &mut Overview) {
+    (o.open, o.flying) = (false, false);
+    o.thumbs.clear();
+    o.ways.clear();
+    gdi::hide(o.hwnd);
+    // A screen-sized picture: not kept while closed.
+    o.surf.rest();
+    super::idle::trim_soon();
+}
+
+/// Closes it with the windows flying back. `to`, or the one that was in front, has the keyboard at once.
+fn leave(to: Option<HWND>) {
+    let Some(Some((hwnd, before))) = with_app(|a| {
+        let o = &mut a.overview;
+        if !o.open {
+            return None;
+        }
+        o.open = false;
+        o.flying = true;
+        // The one that is gone to is over the others from here on.
+        if let Some(i) = o.ways.iter().position(|w| Some(w.0) == to) {
+            let w = o.ways.remove(i);
+            o.ways.push(w);
+            o.thumbs.on_top(o.hwnd, w.0);
+        }
+        o.t.to(0.0, 190, Curve::Out);
+        gdi::invalidate(o.hwnd);
+        Some((o.hwnd, o.before))
+    }) else {
+        return;
+    };
+    let to = to.unwrap_or(before);
+    if unsafe { IsWindowVisible(to).as_bool() } {
+        tasks::activate(to);
+    }
+    if unsafe { GetForegroundWindow() } == hwnd {
+        // Nobody takes the keyboard: Windows finds one when this window goes.
+        close();
+    }
+}
+
+/// One frame of the flight: Windows moves the pictures, and what Hull drew is seen more or less of.
+fn fly(o: &mut Overview) {
+    let k = o.t.value();
+    let between = |a: i32, b: i32| a + ((b - a) as f32 * k).round() as i32;
+    let want: Vec<(HWND, RECT)> = o.ways.iter().map(|(h, a, b)| (*h, RECT { left: between(a.left, b.left), top: between(a.top, b.top), right: between(a.right, b.right), bottom: between(a.bottom, b.bottom) })).collect();
+    o.thumbs.sync(o.hwnd, &want);
+    if !o.flying {
+        return;
+    }
+    o.surf.fade((k * 1.3).clamp(0.0, 1.0));
+    if !o.t.done() {
+        return anim::frame(o.hwnd);
+    }
+    o.flying = false;
+    if o.open {
+        // Pictures that came meanwhile.
+        gdi::invalidate(o.hwnd);
+    } else {
+        gone(o);
+    }
+}
+
+/// Draws again what looks different now that `now` is what the pointer is on, or what is chosen, and `was` no longer.
+fn change(a: &mut App, was: Option<Hit>, now: Option<Hit>) {
+    let of = |h: Hit| match h {
+        Hit::Close(i) => Hit::Card(i),
+        h => h,
+    };
+    let (was, now) = (was.map(of), now.map(of));
+    let parts: Vec<R> = [was, now.filter(|n| Some(*n) != was)].into_iter().flatten().filter_map(|h| a.overview.hits.iter().find(|x| x.1 == h).map(|x| x.0.inset(-2.0))).collect();
+    if a.overview.flying || !parts.into_iter().all(|p| paint(a, Some(p))) {
+        gdi::invalidate(a.overview.hwnd);
+    }
 }
 
 /// Where the previews go on a screen of this size: under the desktops, above the line of help. Pure.
@@ -133,10 +226,15 @@ pub fn grid(n: usize, w: f32, h: f32) -> (usize, usize) {
 }
 
 fn render(a: &mut App) {
+    paint(a, None);
+}
+
+/// Draws it, or only `part` of it. Returns whether it is drawn.
+fn paint(a: &mut App, part: Option<R>) -> bool {
     let pics = a.taskbar.pics.clone();
     let o = &mut a.overview;
     if !o.open {
-        return;
+        return true;
     }
     let s = gdi::screen();
     let scale = o.surf.scale;
@@ -146,7 +244,7 @@ fn render(a: &mut App) {
     let (sel, hover, desktops) = (o.sel, o.hover, o.desktops);
     let mut hits = Vec::new();
     let mut thumbs: Vec<(usize, R)> = Vec::new();
-    o.surf.draw(sw, sh, |c| {
+    let picture = |c: &mut draw::Canvas| {
         c.rect(0.0, 0.0, sw, sh, theme::BLACK.alpha(0.62));
         // The desktops, along the top.
         let top = super::topbar::height() + 18.0;
@@ -224,20 +322,42 @@ fn render(a: &mut App) {
             hits.push((card, Hit::Card(i)));
         }
         c.text("Click a window to switch   ·   Esc to close", 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, ON_DARK).center());
-    });
+    };
+    if let Some(p) = part {
+        if !o.surf.patch(p, picture) {
+            return false;
+        }
+    } else {
+        o.surf.draw(sw, sh, picture);
+    }
     // Close buttons first: they sit on top of their card.
     hits.sort_by_key(|(_, h)| !matches!(h, Hit::Close(_)));
     o.hits = hits;
-    o.surf.present(s.left, s.top, 1.0);
-    let want: Vec<(HWND, RECT)> = thumbs
+    if part.is_some() {
+        return true;
+    }
+    o.surf.present(s.left, s.top, if o.flying { 0.0 } else { 1.0 });
+    o.ways = thumbs
         .iter()
+        .rev()
         .filter_map(|(i, r)| {
             let t = items.get(*i)?;
-            Some((t.hwnd, RECT { left: o.surf.px(r.x), top: o.surf.px(r.y), right: o.surf.px(r.right()), bottom: o.surf.px(r.bottom()) }))
+            let at = gdi::window_rect(t.hwnd);
+            let from = RECT { left: at.left - s.left, top: at.top - s.top, right: at.right - s.left, bottom: at.bottom - s.top };
+            Some((t.hwnd, from, RECT { left: o.surf.px(r.x), top: o.surf.px(r.y), right: o.surf.px(r.right()), bottom: o.surf.px(r.bottom()) }))
         })
         .collect();
-    let hwnd = o.hwnd;
-    o.thumbs.sync(hwnd, &want);
+    fly(o);
+    true
+}
+
+/// The pointer goes to another window (`selftest frames`).
+pub fn point_now() {
+    with_app(|a| {
+        let was = a.overview.hover;
+        a.overview.hover = Some(Hit::Card(if was == Some(Hit::Card(0)) { 1 } else { 0 }));
+        change(a, was, a.overview.hover);
+    });
 }
 
 fn hit_at(x: i32, y: i32) -> Option<Hit> {
@@ -249,11 +369,7 @@ fn hit_at(x: i32, y: i32) -> Option<Hit> {
 }
 
 fn pick(i: usize) {
-    let target = with_app(|a| a.overview.items.get(i).map(|t| t.hwnd)).flatten();
-    close();
-    if let Some(h) = target {
-        tasks::activate(h);
-    }
+    leave(with_app(|a| a.overview.items.get(i).map(|t| t.hwnd)).flatten());
 }
 
 fn close_window(i: usize) {
@@ -275,6 +391,7 @@ fn move_sel(vk: usize) {
         let s = gdi::screen();
         let area = room((s.right - s.left) as f32 / o.surf.scale, (s.bottom - s.top) as f32 / o.surf.scale);
         let (cols, _) = grid(n, area.w, area.h);
+        let was = o.sel;
         o.sel = match vk {
             0x25 => (o.sel + n - 1) % n,
             0x27 | 0x09 => (o.sel + 1) % n,
@@ -282,15 +399,20 @@ fn move_sel(vk: usize) {
             0x28 => (o.sel + cols).min(n - 1),
             _ => o.sel,
         };
-        render(a);
+        let now = o.sel;
+        change(a, Some(Hit::Card(was)), Some(Hit::Card(now)));
     });
 }
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // On its way out it takes nothing any more.
+    if matches!(msg, WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_MOUSEACTIVATE) && !with_app(|a| a.overview.open).unwrap_or(true) {
+        return LRESULT(if msg == WM_MOUSEACTIVATE { MA_NOACTIVATE as isize } else { 0 });
+    }
     match msg {
         super::WM_HULL_REDRAW => {
             gdi::redraw_taken(hwnd);
-            with_app(render);
+            with_app(|a| if a.overview.flying { fly(&mut a.overview) } else { render(a) });
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_REFRESH => {
@@ -303,8 +425,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     a.overview.open = false;
                     a.overview.thumbs.clear();
                 });
+                let before = with_app(|a| a.overview.before).unwrap_or_default();
                 open();
                 with_app(|a| {
+                    // The others only close up.
+                    (a.overview.before, a.overview.flying) = (before, false);
+                    a.overview.t.set(1.0);
                     a.overview.sel = sel.min(a.overview.items.len().saturating_sub(1));
                     render(a);
                 });
@@ -314,14 +440,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_MOUSEMOVE => {
             let (x, y) = util::lparam_point(lparam);
             let h = hit_at(x, y);
-            let changed = with_app(|a| {
-                let c = a.overview.hover != h;
-                a.overview.hover = h;
-                c
+            with_app(|a| {
+                let was = std::mem::replace(&mut a.overview.hover, h);
+                if was != h {
+                    change(a, was, h);
+                }
             });
-            if changed == Some(true) {
-                gdi::invalidate(hwnd);
-            }
             LRESULT(0)
         }
         WM_LBUTTONUP | WM_MBUTTONUP => {
@@ -334,14 +458,14 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     close();
                     crate::sys::desktops::switch(i as i32 - cur as i32);
                 }
-                (None, false) => close(),
+                (None, false) => leave(None),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_KEYDOWN => {
             match wparam.0 {
-                0x1B => close(),
+                0x1B => leave(None),
                 0x0D => {
                     let i = with_app(|a| a.overview.sel).unwrap_or(0);
                     pick(i);
@@ -356,7 +480,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            if util::loword(wparam.0) as u32 == WA_INACTIVE {
+            if util::loword(wparam.0) as u32 == WA_INACTIVE && with_app(|a| a.overview.open).unwrap_or(false) {
                 close();
             }
             LRESULT(0)

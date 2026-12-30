@@ -374,7 +374,7 @@ fn on_timer(id: usize) {
         if id == TIMER_OPEN {
             if let Some(t) = p.pending.take() {
                 p.target = Some(t);
-                p.t.to(1.0, 180, Curve::Out);
+                p.t.to(1.0, 320, Curve::Settle);
                 gdi::invalidate(p.hwnd);
             }
         } else if id == TIMER_GLANCE {
@@ -448,7 +448,7 @@ fn render(a: &mut App) {
     let icon_ = small.or_else(|| a.taskbar.pics.get(&k).cloned().flatten()).filter(|_| one);
     let front = unsafe { GetForegroundWindow() };
     let hover = p.hover;
-    let (slide, lift) = tile.toward((1.0 - t) * 6.0);
+    let (slide, lift) = tile.toward((1.0 - t) * anim::SLIDE);
     let pic = |cell: R| R::new(cell.x + PAD, cell.y + HEAD, pw, ph);
     p.surf.draw(cw + M * 2.0, ch + M * 2.0, |c| {
         c.with_transform(1.0, 0.0, 0.0, slide, lift, |c| {

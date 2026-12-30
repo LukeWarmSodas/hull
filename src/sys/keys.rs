@@ -11,6 +11,9 @@
 //! - What happens on the lock screen, at a "run as administrator" question or after Ctrl+Alt+Del is not heard: Win+L goes
 //!   down here and comes up there. So what Hull believes to be held is checked against the keyboard itself when Windows is
 //!   unlocked, and before the first key after a while without any.
+//!   Windows is asked too each time the Windows key goes down: a Shift or a Windows key believed to be still held would make
+//!   the tap look like a shortcut, and Start would open.
+//! - Taps that are not heard here at all are `ui::start`'s.
 //! - Injected keys (other programs' `SendInput`, including our own mask) pass untouched.
 //! - The callback does nothing slow: no allocation, no lock, no logging, no COM. It decides, posts one message, and returns.
 //!   Windows silently removes a hook that is too slow.
@@ -364,6 +367,17 @@ pub fn resync(mut s: State, held: impl Fn(u32) -> bool) -> (State, Option<Out>) 
     (s, left_open.then_some(Out::SwitchCancel))
 }
 
+/// The same as the Windows key goes down: only what would make the tap look like a part of something else. Pure.
+fn unstick(mut s: State, held: impl Fn(u32) -> bool) -> State {
+    if s.win_down && !held(VK_LWIN_) && !held(VK_RWIN_) {
+        (s.win_down, s.win_chord, s.masked) = (false, false, false);
+    }
+    s.alt_down = s.alt_down && held(VK_ALT_);
+    s.ctrl_down = s.ctrl_down && held(VK_CONTROL_);
+    s.shift_down = s.shift_down && held(VK_SHIFT_);
+    s
+}
+
 // --- The hook itself ---------------------------------------------------------------------------------------------------
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
@@ -379,6 +393,25 @@ thread_local! {
     static STATE: Cell<State> = Cell::new(State::default());
     /// When the last key came (the hook's own clock, in ms).
     static LAST: Cell<u32> = const { Cell::new(0) };
+}
+
+/// When the Windows key was tapped last, and when Ctrl+Esc was pressed (Windows' message clock; 0: never).
+static TAPPED: AtomicU32 = AtomicU32::new(0);
+static ASKED: AtomicU32 = AtomicU32::new(0);
+/// Windows refused the mask key since that was asked last.
+static UNMASKED: AtomicBool = AtomicBool::new(false);
+
+pub fn tapped_at() -> u32 {
+    TAPPED.load(Ordering::Relaxed)
+}
+
+/// When Ctrl+Esc last asked for Windows' Start.
+pub fn start_asked() -> Option<u32> {
+    Some(ASKED.load(Ordering::Relaxed)).filter(|t| *t != 0)
+}
+
+pub fn mask_failed() -> bool {
+    UNMASKED.swap(false, Ordering::Relaxed)
 }
 
 /// Asks the hook's thread to look at what is really held.
@@ -487,7 +520,9 @@ fn send_mask() {
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(MASK_KEY), dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
     };
     unsafe {
-        SendInput(&[down, up], std::mem::size_of::<INPUT>() as i32);
+        if SendInput(&[down, up], std::mem::size_of::<INPUT>() as i32) != 2 {
+            UNMASKED.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -500,6 +535,13 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         if kb.time.wrapping_sub(LAST.with(|l| l.replace(kb.time))) > QUIET {
             check();
         }
+        let held = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) } < 0;
+        if down && !injected && is_win(kb.vkCode) {
+            STATE.with(|s| s.set(unstick(s.get(), held)));
+        }
+        if down && kb.vkCode == VK_ESC_ && held(VK_CONTROL_) {
+            ASKED.store(kb.time.max(1), Ordering::Relaxed);
+        }
         let cfg = Config { alt_tab: ALT_TAB.load(Ordering::Relaxed), win_keys: WIN_KEYS.load(Ordering::Relaxed), media_keys: MEDIA_KEYS.load(Ordering::Relaxed) };
         let (next, act) = STATE.with(|s| {
             let (n, a) = step(s.get(), kb.vkCode, down, injected, cfg, RECORDING.load(Ordering::Relaxed), is_chord);
@@ -510,7 +552,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             // Debugging only (HULL_KEYS_TRACE): key codes, never typed text.
             crate::log!("keys trace: vk {:#x} down {down} injected {injected} extra {:#x} -> {:?} {:?}", kb.vkCode, kb.dwExtraInfo, act, next);
         }
+        // Win with a key that stays Windows' (Win+S once it is not Hull's any more): what comes of it was asked for.
+        if down && !injected && next.win_down && !is_win(kb.vkCode) && act == Action::default() {
+            ASKED.store(kb.time.max(1), Ordering::Relaxed);
+        }
         if let Some(out) = act.post {
+            if out == Out::WinTap {
+                TAPPED.store(kb.time, Ordering::Relaxed);
+            }
             post(out);
         }
         if !DRY_RUN.load(Ordering::Relaxed) {
@@ -688,6 +737,27 @@ mod tests {
         assert!(a[3].mask && a[3].post.is_none());
         let a = run(&[(VK_LWIN_, true), (0x58, true), (0x58, false), (VK_LWIN_, false)], ON);
         assert_eq!(a[1].post, Some(Out::Chord(WIN | 0x58)));
+    }
+
+    #[test]
+    fn a_key_let_go_of_unheard_does_not_spoil_the_next_tap() {
+        let taken = |c: u32| c == WIN || c == WIN | 0x45;
+        let tap = |s: State| {
+            let s = step(s, VK_LWIN_, true, false, ON, false, taken).0;
+            step(s, VK_LWIN_, false, false, ON, false, taken).1
+        };
+        // Win+E into a window that runs as administrator: the Windows key came up there. And a Shift that did.
+        for stuck in [after(&[(VK_LWIN_, true), (0x45, true), (0x45, false)]), after(&[(VK_LSHIFT_, true)])] {
+            assert_eq!(tap(stuck).post, None, "taken for a shortcut: Windows' Start opened");
+            let a = tap(unstick(stuck, |_| false));
+            assert!(a.post == Some(Out::WinTap) && a.mask);
+        }
+        // Really held, it is a shortcut.
+        let shift = after(&[(VK_LSHIFT_, true)]);
+        assert_eq!(tap(unstick(shift, |vk| vk == VK_SHIFT_)).post, None);
+        // The key repeats while it is held.
+        let win = after(&[(VK_LWIN_, true), (0x45, true), (0x45, false)]);
+        assert_eq!(unstick(win, |vk| vk == VK_LWIN_), win);
     }
 
     #[test]

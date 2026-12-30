@@ -9,7 +9,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::anim::{self, Presence};
+use super::anim::{self, Cascade, Presence};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
@@ -84,6 +84,8 @@ pub struct Notif {
     pub first_poll: bool,
     pub access: Option<Access>,
     pub pres: Presence,
+    /// The cards, one after the other as it opens.
+    arrive: Cascade,
     /// Dismissed here: kept out of the list even when Windows refuses to remove them.
     dismissed: std::collections::HashSet<u32>,
     surf: Surface,
@@ -115,6 +117,7 @@ impl Notif {
             first_poll: true,
             access: None,
             pres: Presence::new(),
+            arrive: Cascade::over(),
             dismissed: Default::default(),
             surf: Surface::new(panel),
             clear: R::default(),
@@ -279,6 +282,7 @@ pub fn toggle_panel() {
         n.scroll = 0.0;
         n.drag = None;
         n.pres.show(true);
+        n.arrive = Cascade::begin(40);
         // At the bell (top right, where it sits by default), else where it was opened from.
         n.anchor = at;
         render(a);
@@ -345,6 +349,7 @@ fn render(a: &mut App) {
     let mut bar = R::default();
     let scroll = n.scroll;
     let access = n.access;
+    let arrive = n.arrive;
     let k = n.pres.t.value();
     let hover = n.clear_hover;
     let hover_card = n.hover_card;
@@ -356,9 +361,9 @@ fn render(a: &mut App) {
     let (px, py) = n.anchor.place(n.surf.px(W), n.surf.px(h), n.surf.px(super::screens::GAP));
     n.origin = (px - n.surf.px(M), py - n.surf.px(M));
     let (ox, oy) = n.anchor.origin(W, h, M);
-    let (tx, ty) = n.anchor.toward(4.0 * (1.0 - k));
+    let (tx, ty) = n.anchor.toward(anim::SLIDE * (1.0 - k));
     n.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        let sc = 0.96 + 0.04 * k;
+        let sc = anim::grow(k);
         c.with_transform(sc, ox, oy, tx, ty, |c| {
             c.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
@@ -402,33 +407,37 @@ fn render(a: &mut App) {
             }
             c.scrolled(R::new(M, top, W, view), scroll, list_h - view - scroll, |c| {
                 let mut y = top - scroll;
-                for it in &items {
+                for (i, it) in items.iter().enumerate() {
+                    // Only what is in view takes its turn.
+                    let come = arrive.of(i.saturating_sub((scroll / (CARD + GAP)) as usize));
                     if y + CARD >= top && y <= top + view {
                         let r = R::new(x0, y, inner, CARD);
                         let over = hover_card == Some(it.id);
-                        c.card(r, round::CARD, over, 0.0);
-                        let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
-                        tile(c, it, pic);
-                        // Dismiss (on hover).
                         let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
-                        if over {
-                            c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
-                            c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
-                        }
+                        c.with_transform(1.0, 0.0, 0.0, 0.0, (1.0 - come) * 14.0, |c| c.veiled(come, |c| {
+                            c.card(r, round::CARD, over, 0.0);
+                            let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
+                            tile(c, it, pic);
+                            // Dismiss (on hover).
+                            if over {
+                                c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
+                                c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
+                            }
+                            // Its title with the app's name at the end of that line, and under them one line of the rest.
+                            let tx = pic.right() + 11.0;
+                            let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
+                            let at = Text::new(11.0, theme::muted());
+                            let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
+                            let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
+                            c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
+                            if aw > 0.0 {
+                                c.text(&it.app, end - aw, ty, aw, tall, &at.right());
+                            }
+                            c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
+                        }));
                         if y >= top - 1.0 {
                             cards.push((r, x, it.id));
                         }
-                        // Its title with the app's name at the end of that line, and under them one line of the rest.
-                        let tx = pic.right() + 11.0;
-                        let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
-                        let at = Text::new(11.0, theme::muted());
-                        let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
-                        let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
-                        c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
-                        if aw > 0.0 {
-                            c.text(&it.app, end - aw, ty, aw, tall, &at.right());
-                        }
-                        c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
                     }
                     y += CARD + GAP;
                 }
@@ -454,7 +463,7 @@ fn render(a: &mut App) {
         *at = (n.origin.0 + (clear.cx() * n.surf.scale) as i32, n.origin.1 + (clear.cy() * n.surf.scale) as i32);
     }
     n.surf.present(n.origin.0, n.origin.1, k);
-    if n.pres.moving() {
+    if n.pres.moving() || n.arrive.moving() {
         anim::frame(hwnd);
     }
 }

@@ -91,7 +91,8 @@ pub fn render(a: &mut App) {
     let furthest = s.furthest();
     let mut out = None;
     surf.draw(w + M * 2.0, h + M * 2.0, |c| {
-        c.with_transform(0.97 + 0.03 * k, M + w / 2.0, M + h / 2.0, 0.0, 0.0, |c| {
+        // A window this large says as much with half the way.
+        c.with_transform(0.94 + 0.06 * k, M + w / 2.0, M + h / 2.0, 0.0, 0.0, |c| {
             c.panel(M, M, w, h, round::PANEL);
             // The sidebar, as round as the window on its left and straight on its right; the edge of the window stays seen around it.
             c.push_clip(R::new(M, M, SIDE, h));

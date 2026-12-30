@@ -199,7 +199,7 @@ pub fn open() {
         c.anchor = at;
         c.open = true;
         c.t.set(0.0);
-        c.t.to(1.0, if anim::reduced() { 120 } else { 180 }, Curve::Out);
+        c.t.to(1.0, if anim::reduced() { 120 } else { 340 }, Curve::Settle);
         render(a);
     });
     draw::show(hwnd, true, true);
@@ -296,7 +296,7 @@ fn go(delta: i32) {
         c.shown = add_months(c.shown.0, c.shown.1, delta);
         if !anim::reduced() {
             c.slide.set(delta.signum() as f32);
-            c.slide.to(0.0, 220, Curve::Out);
+            c.slide.to(0.0, 360, Curve::Settle);
         }
         gdi::invalidate(c.hwnd);
     });
@@ -350,7 +350,7 @@ fn render(a: &mut App) {
     let reduced = anim::reduced();
     let mut hits = Vec::new();
     c.surf.draw(W + M * 2.0, h + M * 2.0, |cv| {
-        let s = if reduced { 1.0 } else { 0.96 + 0.04 * t };
+        let s = if reduced { 1.0 } else { anim::grow(t) };
         cv.with_transform(s, M + W / 2.0, M, 0.0, 0.0, |cv| {
             cv.panel(M, M, W, h, draw::round::PANEL);
             let x0 = M + PAD;
@@ -493,7 +493,7 @@ fn render(a: &mut App) {
     });
     c.hits = hits;
     c.listed = listed;
-    let (dx, dy) = if reduced { (0, 0) } else { let d = c.anchor.toward(4.0 * (1.0 - t)); (c.surf.px(d.0), c.surf.px(d.1)) };
+    let (dx, dy) = if reduced { (0, 0) } else { let d = c.anchor.toward(anim::SLIDE * (1.0 - t)); (c.surf.px(d.0), c.surf.px(d.1)) };
     c.surf.present(c.origin.0 + dx, c.origin.1 + dy, t);
     if !c.t.done() || !c.slide.done() {
         anim::frame(c.hwnd);

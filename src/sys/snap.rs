@@ -86,13 +86,13 @@ pub enum Edge {
     Top,
 }
 
-/// The edge the pointer is at, `margin` pixels in from the monitor's edges. Pure. Corners count as the side edge.
-pub fn edge_at(x: i32, y: i32, monitor: RECT, margin: i32) -> Option<Edge> {
-    if x <= monitor.left + margin {
+/// The edge the pointer is at, `margin` pixels in from the edges of `room`. Pure. Corners count as the side edge.
+pub fn edge_at(x: i32, y: i32, room: RECT, margin: i32) -> Option<Edge> {
+    if x <= room.left + margin {
         Some(Edge::Left)
-    } else if x >= monitor.right - 1 - margin {
+    } else if x >= room.right - 1 - margin {
         Some(Edge::Right)
-    } else if y <= monitor.top + margin {
+    } else if y <= room.top + margin {
         Some(Edge::Top)
     } else {
         None
@@ -102,15 +102,16 @@ pub fn edge_at(x: i32, y: i32, monitor: RECT, margin: i32) -> Option<Edge> {
 /// Counts the windows Hull snapped at an edge (the self-test reads it).
 pub static EDGE_SNAPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// A window was dropped after a move: snap it when the pointer is at an edge of its monitor.
+/// A window was dropped after a move: snap it when the pointer is at an edge of its monitor's work area. (Windows keeps the pointer in
+/// there while a window is dragged: under a bar at the top it never gets to the monitor's own edge.)
 pub fn on_move_end(hwnd: HWND, x: i32, y: i32) -> Option<Edge> {
-    let mon = unsafe {
+    let room = unsafe {
         let m = windows::Win32::Graphics::Gdi::MonitorFromPoint(windows::Win32::Foundation::POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(m, &mut mi);
-        mi.rcMonitor
+        mi.rcWork
     };
-    let edge = edge_at(x, y, mon, 2)?;
+    let edge = edge_at(x, y, room, 2)?;
     match edge {
         Edge::Left => snap(hwnd, Zone(0.0, 0.0, 0.5, 1.0)),
         Edge::Right => snap(hwnd, Zone(0.5, 0.0, 0.5, 1.0)),

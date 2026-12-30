@@ -330,7 +330,7 @@ fn act(line: &str) {
             super::settings::close();
         }
         // The control centre opened and closed as by a click, with motion.
-        "control" => super::quick::toggle_animated(),
+        "control" => super::quick::toggle(),
         "page" => super::quick::film_page(num(0) as usize),
         "detail" => {
             super::quick::shot(super::quick::Detail::of(rest), "", 0);

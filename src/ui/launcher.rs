@@ -1,6 +1,11 @@
 //! The search palette (Start + search): one box over every app, the user's files and Hull's own commands. Opened by the dock's
 //! search button, a tap of the Win key and Win+R. Type to search, Up/Down to choose, Enter to start, Esc to close. Empty box:
-//! all apps. It opens and closes with no motion: it is summoned by key dozens of times a day.
+//! all apps.
+//!
+//! It comes as a pill that widens as it lands, and the list flows down out of it, row after row; what is chosen glides from row
+//! to row, and rows that stay while something is typed move to their new places. None of it is waited for: the box has the
+//! keyboard before its first frame, Enter starts what is chosen at any moment, and when it closes the window before it has the
+//! keyboard back at once, while the panel folds up over it.
 //!
 //! A first character narrows it (`?` lists them): `>` commands, `=` a sum, `/` files, `@` open windows, `,` settings pages,
 //! `;` the clipboard, `#` themes, `+` something to do or an appointment. A sum typed without `=` is worked out too.
@@ -20,7 +25,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::anim::{self, Curve, Tween};
+use super::anim::{self, Cascade, Curve, Flow, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::commands::{self, Command};
 use super::icons::{self, Icon};
@@ -42,6 +47,10 @@ const EDGE: f32 = 12.0;
 const GAP: f32 = 6.0;
 const TIMER_CARET: usize = 1;
 const TIMER_BACK: usize = 2;
+
+/// The panel with all its rows, and the most its window holds: a hair more, for when it settles.
+const MOST_H: f32 = INPUT_H + ROW * ROWS as f32 + GAP + FOOT;
+const WINDOW_H: f32 = MOST_H + M * 2.0 + 14.0;
 
 /// The first result's name after each search (read by the self-test).
 pub static FIRST_RESULT: Mutex<String> = Mutex::new(String::new());
@@ -160,6 +169,17 @@ enum Item {
 }
 
 impl Item {
+    /// Tells it from the others in a list, before and after something is typed.
+    fn key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (std::mem::discriminant(self), self.name()).hash(&mut h);
+        if let Item::Window(w, ..) = self {
+            (w.0 as isize).hash(&mut h);
+        }
+        h.finish()
+    }
+
     fn name(&self) -> &str {
         match self {
             Item::Entry(e) => &e.name,
@@ -180,8 +200,22 @@ pub struct Launcher {
     sel: usize,
     /// The chosen command has been asked for once and wants to be again (`commands::asks_first`).
     asked: bool,
-    /// How far the list is scrolled, in DIPs (smooth: the wheel eases it, keys jump).
+    /// How far the list is scrolled, in DIPs.
     scroll: Tween,
+    /// How far it is open, and how tall the panel is now.
+    t: Tween,
+    tall: Tween,
+    /// What is chosen, along the list.
+    flow: Flow,
+    /// The rows arriving as it opens, and what each of the first ones still has to go since the last letter: from where it was,
+    /// or from nothing.
+    arrive: Cascade,
+    going: Vec<(Tween, Tween)>,
+    /// The sign of what is searched, and the name beside it, coming up.
+    sign: Tween,
+    caret_x: Tween,
+    /// Where the caret was drawn, while nothing else moved: only that is drawn again when it blinks.
+    caret_at: Option<R>,
     caret: bool,
     surf: Surface,
     rows: Vec<(R, usize)>,
@@ -204,6 +238,14 @@ impl Launcher {
             sel: 0,
             asked: false,
             scroll: Tween::new(0.0),
+            t: Tween::new(0.0),
+            tall: Tween::new(INPUT_H),
+            flow: Flow::new(),
+            arrive: Cascade::over(),
+            going: Vec::new(),
+            sign: Tween::new(1.0),
+            caret_x: Tween::new(0.0),
+            caret_at: None,
             caret: true,
             surf: Surface::new(hwnd),
             rows: Vec::new(),
@@ -236,11 +278,17 @@ fn open_palette(text: &str) {
     super::autohide::wake();
     super::peek::close();
     let Some(hwnd) = with_app(|a| a.launcher.hwnd) else { return };
-    let before = unsafe { GetForegroundWindow() };
+    let before = super::start::before();
     super::close_popups_except(hwnd);
     with_app(|a| {
         let l = &mut a.launcher;
         l.open = true;
+        // One that is still folding up opens again from where it is.
+        if l.t.value() <= 0.0 {
+            l.tall.set(INPUT_H);
+        }
+        l.results.clear();
+        l.flow.forget();
         l.before = before;
         l.pointer = gdi::pointer();
         l.query = text.to_string();
@@ -250,7 +298,14 @@ fn open_palette(text: &str) {
         l.origin = ((s.left + s.right - l.surf.px(W + M * 2.0)) / 2, s.top + ((s.bottom - s.top) as f32 * 0.18) as i32 - l.surf.px(M));
     });
     requery();
-    with_app(render);
+    with_app(|a| {
+        let l = &mut a.launcher;
+        l.t.to(1.0, 360, Curve::Settle);
+        l.arrive = Cascade::begin(50);
+        l.sign.set(1.0);
+        l.caret_x.set(-1.0);
+        render(a);
+    });
     draw::show(hwnd, true, true);
     crate::sys::tasks::activate(hwnd);
     unsafe {
@@ -260,19 +315,38 @@ fn open_palette(text: &str) {
 }
 
 pub fn close() {
-    with_app(|a| {
-        if !a.launcher.open {
-            return;
+    let Some(Some((hwnd, before))) = with_app(|a| {
+        let l = &mut a.launcher;
+        if !l.open {
+            return None;
         }
-        a.launcher.open = false;
+        l.open = false;
         unsafe {
-            let _ = KillTimer(Some(a.launcher.hwnd), TIMER_CARET);
-            let _ = ShowWindow(a.launcher.hwnd, SW_HIDE);
+            let _ = KillTimer(Some(l.hwnd), TIMER_CARET);
         }
-        // Its picture goes; the next open draws a new one.
-        a.launcher.surf.rest();
+        l.t.to(0.0, 150, Curve::Out);
+        l.tall.to(INPUT_H, 150, Curve::Out);
+        gdi::invalidate(l.hwnd);
         gdi::invalidate(a.taskbar.hwnd);
-    });
+        Some((a.launcher.hwnd, a.launcher.before))
+    }) else {
+        return;
+    };
+    // The next key is for the window that was there before, not for a panel on its way out.
+    let front = || unsafe { GetForegroundWindow() } == hwnd;
+    if front() {
+        if unsafe { IsWindowVisible(before).as_bool() && !IsIconic(before).as_bool() } {
+            crate::sys::tasks::activate(before);
+        }
+        if front() {
+            // Nobody takes it: Windows finds one when this window goes.
+            with_app(|a| {
+                a.launcher.t.set(0.0);
+                gdi::hide(hwnd);
+                a.launcher.surf.rest();
+            });
+        }
+    }
 }
 
 /// There are new apps or files to find (`first`: there were none before). A list somebody is looking at stays as it is, or
@@ -298,12 +372,47 @@ pub fn requery() {
         ask_everywhere(q.clone(), rest.to_string());
     }
     with_app(|a| {
-        a.launcher.results = results;
-        a.launcher.sel = sel;
-        a.launcher.asked = false;
-        a.launcher.scroll.set((sel + 1).saturating_sub(ROWS) as f32 * ROW);
-        gdi::invalidate(a.launcher.hwnd);
+        let l = &mut a.launcher;
+        l.going = moves(&l.results, &results, &l.going, l.scroll.target() < 1.0);
+        l.results = results;
+        l.sel = sel;
+        l.asked = false;
+        l.scroll.set((sel + 1).saturating_sub(ROWS) as f32 * ROW);
+        gdi::invalidate(l.hwnd);
     });
+}
+
+/// What the first rows have to go after the list changed: one that was there comes from its old place, another one up from
+/// nearly nothing. `top`: the list was not scrolled.
+fn moves(old: &[Item], new: &[Item], going: &[(Tween, Tween)], top: bool) -> Vec<(Tween, Tween)> {
+    if old.is_empty() || !top {
+        return Vec::new();
+    }
+    let was: Vec<u64> = old.iter().take(ROWS + 1).map(Item::key).collect();
+    new.iter()
+        .take(ROWS)
+        .enumerate()
+        .map(|(i, item)| {
+            let k = item.key();
+            // The same place first: two rows can have one name.
+            let from = if was.get(i) == Some(&k) { Some(i) } else { was.iter().position(|w| *w == k) };
+            match from {
+                Some(j) => {
+                    let (mut off, seen) = going.get(j).copied().unwrap_or((Tween::new(0.0), Tween::new(1.0)));
+                    if j != i {
+                        off.shift(off.value() + (j as f32 - i as f32) * ROW);
+                        off.to(0.0, 260, Curve::Settle);
+                    }
+                    (off, seen)
+                }
+                None => {
+                    let mut seen = Tween::new(0.3);
+                    seen.to(1.0, 130, Curve::Out);
+                    (Tween::new(0.0), seen)
+                }
+            }
+        })
+        .collect()
 }
 
 /// Files on every disk Windows keeps an index of, for what is in the box (`query`): asked once the typing has paused, on a
@@ -649,6 +758,10 @@ pub fn shot_enter() {
 
 /// Starts, opens or pastes what is chosen. `shift`: the other way to, where there is one.
 fn start_selected(shift: bool) {
+    // A second Enter, or a double click: it is on its way out.
+    if !with_app(|a| a.launcher.open).unwrap_or(false) {
+        return;
+    }
     let Some((item, before)) = with_app(|a| (a.launcher.results.get(a.launcher.sel).cloned(), a.launcher.before)) else { return };
     if let Some(Item::Prefix(i)) = item {
         // Help: the prefix goes into the box.
@@ -731,13 +844,12 @@ fn move_sel(delta: isize) {
         }
         l.sel = (l.sel as isize + delta).clamp(0, n as isize - 1) as usize;
         l.asked = false;
-        // Keys jump (nothing a key does animates).
         let top = l.scroll.target();
         let (y0, y1) = (l.sel as f32 * ROW, (l.sel + 1) as f32 * ROW);
         if y0 < top {
-            l.scroll.set(y0);
+            l.scroll.to(y0, 170, Curve::Out);
         } else if y1 > top + ROWS as f32 * ROW {
-            l.scroll.set(y1 - ROWS as f32 * ROW);
+            l.scroll.to(y1 - ROWS as f32 * ROW, 170, Curve::Out);
         }
         gdi::invalidate(l.hwnd);
     });
@@ -745,8 +857,14 @@ fn move_sel(delta: isize) {
 
 fn edit(f: impl FnOnce(&mut String)) {
     with_app(|a| {
-        f(&mut a.launcher.query);
-        a.launcher.caret = true;
+        let l = &mut a.launcher;
+        let was = split(&l.query).0;
+        f(&mut l.query);
+        l.caret = true;
+        if split(&l.query).0 != was {
+            l.sign.set(0.0);
+            l.sign.to(1.0, 280, Curve::Settle);
+        }
     });
     requery();
 }
@@ -763,63 +881,114 @@ pub fn pre_translate(_: &MSG) -> bool {
 }
 
 fn render(a: &mut App) {
+    paint(a, None);
+}
+
+/// Draws it, or only `part` of it.
+fn paint(a: &mut App, part: Option<R>) {
     let indexing = a.index.is_empty();
     let l = &mut a.launcher;
-    if !l.open {
+    if !l.open && l.t.done() {
+        if l.surf.w > 0 {
+            gdi::hide(l.hwnd);
+            // Its picture goes; the next open draws a new one.
+            l.surf.rest();
+            l.going.clear();
+        }
         return;
     }
     let n = l.results.len();
     let shown = n.clamp(1, ROWS);
-    let h = INPUT_H + ROW * shown as f32 + GAP + FOOT;
+    let whole = INPUT_H + ROW * shown as f32 + GAP + FOOT;
+    if l.open && (l.tall.target() - whole).abs() > 0.5 {
+        l.tall.to(whole, if l.tall.value() <= INPUT_H { 400 } else { 280 }, Curve::Settle);
+    }
+    // Whole pixels, or its lower edge would shimmer.
+    let px = l.surf.scale;
+    let sharp = |v: f32| (v * px).round() / px;
+    let (k, h) = (l.t.value(), sharp(l.tall.value()));
+    // It widens as it lands, and what is in it goes along with its left side.
+    let side = sharp(W * 0.11 * (1.0 - k));
+    let panel = R::new(M + side, M, W - side * 2.0, h);
+    // A pill as long as it is only the box.
+    let pill = (1.0 - (h - INPUT_H) / 90.0).clamp(0.0, 1.0);
+    let corner = round::PANEL + (INPUT_H / 2.0 - round::PANEL) * pill;
+    // The list and the keys under it are there as far as the panel has come down.
+    let under = ((h - INPUT_H - 6.0) / FOOT).clamp(0.0, 1.0);
     let sc = l.scroll.value();
     let first = (sc / ROW).floor().max(0.0) as usize;
     let frac = sc - first as f32 * ROW;
-    let scrolling = !l.scroll.done();
+    if n == 0 {
+        l.flow.forget();
+    } else {
+        l.flow.go(l.sel as f32 * ROW, ROW);
+    }
+    let (light, arrive, going, sign) = (l.flow.seen(), l.arrive, l.going.clone(), l.sign.value());
     let query = l.query.clone();
     let mode = split(&query).0;
     let cfg = config::get();
     let caret = l.caret;
+    let caret_x = &mut l.caret_x;
+    let mut caret_at = R::default();
     let (sel, asked, before) = (l.sel, l.asked, l.before);
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
-    let list = R::new(M, M + INPUT_H, W, ROW * shown as f32);
+    let list = R::new(panel.x, M + INPUT_H, panel.w, (h - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32));
+    // How far down it goes once the panel has come down.
+    let lowest = list.y + (l.tall.target() - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
     // What is looked for in what was copied, to mark it there.
     let copied = if mode == Mode::Clipboard { look::lower(split(&query).1) } else { String::new() };
     let rich = matches!(l.results.get(sel), Some(Item::Clip(e, _)) if e.body.is_rich());
     let entry = matches!(l.results.get(sel), Some(Item::Entry(_)));
     let mut rows = Vec::new();
-    l.surf.draw(W + M * 2.0, h + M * 2.0, |c| {
-        c.panel(M, M, W, h, round::PANEL);
+    let picture_ = |c: &mut draw::Canvas| {
+        c.panel(panel.x, panel.y, panel.w, panel.h, corner);
         // The box: its sign and its text stand over those of the rows.
         let cy = M + INPUT_H / 2.0;
         // The sign of what it searches: a prefix changes it.
         let pre = PREFIXES.iter().find(|p| p.1 == mode);
-        c.icon(pre.map(|p| p.4).unwrap_or(icon::SEARCH), M + EDGE + 21.0, cy, 18.0, if pre.is_some() { theme::accent() } else { theme::muted() }, 1.8);
+        let grown = 0.5 + 0.5 * sign;
+        c.icon(pre.map(|p| p.4).unwrap_or(icon::SEARCH), panel.x + EDGE + 21.0, cy, 18.0 * grown, if pre.is_some() { theme::accent() } else { theme::muted() }, 1.8);
         let t = Text::new(16.0, theme::text());
-        let tx = M + EDGE + 46.0;
+        let tx = panel.x + EDGE + 46.0;
         // What the prefix is called stands at the end of the line.
         let chip = Text::new(11.5, theme::accent()).w(600).center();
         let cw = pre.map_or(0.0, |p| draw::measure(p.2, &chip) + 20.0);
-        let room = M + W - EDGE - 10.0 - cw - 12.0 - tx;
+        let room = panel.right() - EDGE - 10.0 - cw - 12.0 - tx;
         if query.is_empty() {
             // The caret stands before the placeholder, not on its first letter.
-            c.text("Search apps, files and commands", tx + 5.0, M, W - 175.0, INPUT_H, &t.color(theme::dim()));
+            c.text("Search apps, files and commands", tx + 5.0, M, panel.w - 175.0, INPUT_H, &t.color(theme::dim()));
         } else {
             c.text(&query, tx, M, room, INPUT_H, &t);
         }
+        // The caret runs along with what is typed.
+        let to = if query.is_empty() { 0.0 } else { draw::measure(&query, &t).min(room) + 1.0 };
+        if caret_x.target() < 0.0 {
+            caret_x.set(to);
+        } else if (caret_x.target() - to).abs() > 0.1 {
+            caret_x.to(to, 90, Curve::Out);
+        }
+        let cx = tx + caret_x.value();
+        caret_at = R::new(cx - 1.0, cy - 11.0, 4.0, 22.0);
         if caret {
-            let cx = if query.is_empty() { tx } else { tx + draw::measure(&query, &t).min(room) + 1.0 };
             c.rrect(cx, cy - 10.0, 2.0, 20.0, 1.0, theme::accent());
         }
         if let Some(p) = pre {
-            let x = M + W - EDGE - 10.0 - cw;
-            c.rrect(x, cy - 11.0, cw, 22.0, round::CHIP, theme::tint());
-            c.text(p.2, x, cy - 11.0, cw, 22.0, &chip);
+            let x = panel.right() - EDGE - 10.0 - cw;
+            c.with_transform(0.7 + 0.3 * sign, x + cw / 2.0, cy, 0.0, 0.0, |c| {
+                c.veiled(sign, |c| {
+                    c.rrect(x, cy - 11.0, cw, 22.0, round::CHIP, theme::tint());
+                    c.text(p.2, x, cy - 11.0, cw, 22.0, &chip);
+                })
+            });
             if query.chars().count() == 1 && mode != Mode::Help {
                 let off = draw::measure(&query, &t) + 8.0;
                 c.text(p.3, tx + off, M, room - off, INPUT_H, &Text::new(14.0, theme::dim()));
             }
         }
 
+        if under <= 0.0 {
+            return;
+        }
         // Results, scrolled by pixels and clipped to the list.
         let mut y = list.y - frac;
         if results.is_empty() {
@@ -832,16 +1001,29 @@ fn render(a: &mut App) {
                 _ if indexing => "Indexing apps and files…",
                 _ => "No results",
             };
-            c.text(msg, M, list.y, W, ROW, &Text::new(13.0, theme::muted()).center());
+            c.veiled(under, |c| c.text(msg, panel.x, list.y, panel.w, ROW, &Text::new(13.0, theme::muted()).center()));
         }
         c.scrolled(list, sc, n as f32 * ROW - list.h - sc, |c| {
+            if n > 0 {
+                // Thinner while it is stretched, as a drop is.
+                let (at, len) = light;
+                let thin = ((len - ROW) * 0.05).clamp(0.0, 5.0);
+                let seen = arrive.of(sel.saturating_sub(first));
+                c.rrect(panel.x + EDGE + thin, list.y - sc + at, panel.w - EDGE * 2.0 - thin * 2.0, len, round::ROW, theme::fill_sel().alpha(seen));
+            }
             for (i, item) in results.iter().enumerate() {
                 let idx = first + i;
-                let r = R::new(M + EDGE, y, W - EDGE * 2.0, ROW);
+                let (off, seen) = going.get(idx).map_or((0.0, 1.0), |g| (g.0.value(), g.1.value()));
+                let here = arrive.of(i);
+                // Where it is going to be: that is what a click means.
+                let place = R::new(panel.x + EDGE, y, panel.w - EDGE * 2.0, ROW);
+                let r = R::new(place.x, y + off + 18.0 * (1.0 - here) + 5.0 * (1.0 - seen), place.w, ROW);
                 let on = idx == sel;
-                if on {
-                    c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel());
+                y += ROW;
+                if place.cy() > list.y && place.cy() < lowest {
+                    rows.push((place, idx));
                 }
+                c.veiled(here * seen, |c| {
                 let ib = R::new(r.x + 8.0, r.cy() - 13.0, 26.0, 26.0);
                 let (kind, sub) = match item {
                     Item::Entry(e) => {
@@ -937,10 +1119,7 @@ fn render(a: &mut App) {
                 } else {
                     c.text(kind, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, theme::muted()).right());
                 }
-                if r.cy() > list.y && r.cy() < list.bottom() {
-                    rows.push((r, idx));
-                }
-                y += ROW;
+                });
             }
         });
         // Where in the list: a thin bar, only while there is more than fits.
@@ -948,7 +1127,7 @@ fn render(a: &mut App) {
             let total = n as f32 * ROW;
             let th = (list.h * list.h / total).max(24.0);
             let ty = list.y + (list.h - th) * (sc / (total - list.h)).clamp(0.0, 1.0);
-            c.rrect(M + W - 7.5, ty + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0));
+            c.rrect(panel.right() - 7.5, ty + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0 * under * k.clamp(0.0, 1.0)));
         }
 
         // Footer: the keys.
@@ -960,11 +1139,25 @@ fn render(a: &mut App) {
             _ if entry => &[("↑↓", "Move"), ("↵", "Open"), ("Shift F10", "More"), ("Esc", "Close"), ("?", "Prefixes")],
             _ => &[("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close"), ("?", "Prefixes")],
         };
-        keys_row(c, M + EDGE + 8.0, fy, keys);
-    });
-    l.rows = rows;
-    l.surf.present(l.origin.0, l.origin.1, 1.0);
-    if scrolling {
+        c.push_clip(R::new(panel.x, M + INPUT_H, panel.w, h - INPUT_H));
+        c.veiled(under, |c| keys_row(c, panel.x + EDGE + 8.0, fy, keys));
+        c.pop_clip();
+    };
+    if let Some(p) = part {
+        l.surf.patch(p, picture_);
+        return;
+    }
+    l.surf.draw(W + M * 2.0, WINDOW_H, picture_);
+    if l.open {
+        l.rows = rows;
+    }
+    // It drops the last bit into its place.
+    let up = l.surf.px(12.0 * (1.0 - k));
+    l.surf.present(l.origin.0, l.origin.1 - up, (k * 1.5).clamp(0.0, 1.0));
+    l.going.retain(|_| going.iter().any(|g| !g.0.done() || !g.1.done()));
+    let moving = [&l.t, &l.tall, &l.scroll, &l.sign, &l.caret_x].iter().any(|t| !t.done()) || l.flow.moving() || l.arrive.moving() || !l.going.is_empty();
+    l.caret_at = (!moving).then_some(caret_at);
+    if moving {
         anim::frame(l.hwnd);
     }
 }
@@ -1011,12 +1204,15 @@ pub fn fetch_pictures(a: &App) {
 
 /// Draws it once, unseen (see `warm`).
 pub fn warm(a: &mut App) {
-    if a.launcher.open {
+    if a.launcher.open || !a.launcher.t.done() {
         return;
     }
     a.launcher.open = true;
+    a.launcher.t.set(1.0);
+    a.launcher.tall.set(MOST_H);
     render(a);
     a.launcher.open = false;
+    a.launcher.t.set(0.0);
     a.launcher.surf.rest();
 }
 
@@ -1075,6 +1271,10 @@ mod more_tests {
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ctrl = || unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
     let shift = || unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+    // On its way out it takes nothing any more.
+    if matches!(msg, WM_KEYDOWN | WM_CHAR | WM_SYSKEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEACTIVATE) && !with_app(|a| a.launcher.open).unwrap_or(true) {
+        return if msg == WM_MOUSEACTIVATE { LRESULT(MA_NOACTIVATE as isize) } else { LRESULT(0) };
+    }
     match msg {
         super::WM_HULL_REDRAW => {
             gdi::redraw_taken(hwnd);
@@ -1196,14 +1396,20 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_CARET => {
-            with_app(|a| a.launcher.caret = !a.launcher.caret);
-            gdi::invalidate(hwnd);
+            // Of a panel at rest only the caret is drawn.
+            with_app(|a| {
+                a.launcher.caret = !a.launcher.caret;
+                match a.launcher.caret_at {
+                    Some(at) => paint(a, Some(at)),
+                    None => gdi::invalidate(hwnd),
+                }
+            });
             LRESULT(0)
         }
         WM_ACTIVATE => {
             // Not for a menu opened from here.
             let to = HWND(lparam.0 as *mut _);
-            if util::loword(wparam.0) as u32 == WA_INACTIVE && with_app(|a| a.menu.hwnd != to).unwrap_or(true) {
+            if util::loword(wparam.0) as u32 == WA_INACTIVE && !super::start::passing() && with_app(|a| a.menu.hwnd != to).unwrap_or(true) {
                 close();
             }
             LRESULT(0)

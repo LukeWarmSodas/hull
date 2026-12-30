@@ -259,12 +259,12 @@ impl Glide {
                     Some(was) if !still && (was - u).abs() > 0.5 => {
                         let t = self.off.entry(*k).or_insert_with(|| Tween::new(0.0));
                         t.shift(was - u);
-                        t.to(0.0, 260, Curve::Out);
+                        t.to(0.0, 380, Curve::Settle);
                     }
                     Some(_) => _ = self.off.remove(k),
                     None if !first && !still && order.contains(k) => {
                         let mut t = Tween::new(0.0);
-                        t.to(1.0, 200, Curve::Out);
+                        t.to(1.0, 360, Curve::Settle);
                         self.come.insert(*k, t);
                     }
                     None => {}
@@ -615,6 +615,7 @@ fn fetch_pictures(of: Vec<(isize, Option<String>)>) {
                         if some || was.is_none() {
                             gdi::invalidate(a.taskbar.hwnd);
                             if switching {
+                                a.switcher.stale = true;
                                 gdi::invalidate(a.switcher.hwnd);
                             }
                         }
@@ -1014,7 +1015,7 @@ fn render_view(a: &mut App, vi: usize) {
         let target = if hover == Some(t.hit) || lit == Some(t.hit) { 1.0 } else { 0.0 };
         let tw = v.lift.entry(k).or_insert_with(|| Tween::new(0.0));
         if (tw.target() - target).abs() > f32::EPSILON {
-            tw.to(target, if target > 0.5 { 150 } else { 200 }, Curve::Out);
+            if target > 0.5 { tw.to(target, 260, Curve::Settle) } else { tw.to(target, 200, Curve::Out) }
         }
         moving |= !tw.done();
     }
@@ -1196,7 +1197,7 @@ fn render_view(a: &mut App, vi: usize) {
             let asks = !active && tl.windows.iter().any(|t| wants.contains(&(t.hwnd.0 as isize)));
             // One that has just come grows the last bit into its place.
             let come = glide.come(keys[i]);
-            let s = if pressed == Some(hit) { 0.97 } else { 0.8 + 0.2 * come };
+            let s = if pressed == Some(hit) { 0.97 } else { 0.6 + 0.4 * come };
             c.with_transform(s, r.cx(), r.cy(), up.0 * 2.0 * lift, up.1 * 2.0 * lift, |c| {
                 let ground = if menu_on {
                     // Its menu is open.
@@ -1213,7 +1214,7 @@ fn render_view(a: &mut App, vi: usize) {
                     c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), col);
                 }
                 let isz = (tile * 0.72).round();
-                let op = if minimized { 0.55 } else { 1.0 } * come;
+                let op = if minimized { 0.55 } else { 1.0 } * come.min(1.0);
                 let own = tl.task.as_ref().map(|t| pics.get(&(t.hwnd.0 as isize)).cloned());
                 // On its way: nothing yet, rather than a letter that turns into a picture.
                 let pinned = tl.pin.and_then(|p| cfg.dock_pinned.get(p)).map(|k| pin_pics.get(k).cloned());
@@ -1717,6 +1718,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
                 a.taskbar.wants.remove(&(h.0 as isize));
                 gdi::invalidate(a.taskbar.hwnd);
             });
+            super::opening::look(None);
             super::topbar::refresh();
             super::fullscreen_check();
             // The window in front may have been minimized, or come back: its tile goes or returns now, not at the next
@@ -2239,6 +2241,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         let _ = KillTimer(Some(hwnd), TIMER_TASKS);
                     }
                     refresh_tasks();
+                    super::opening::listed();
                     super::topbar::refresh();
                 }
                 TIMER_QUIT => unsafe {

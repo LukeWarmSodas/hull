@@ -693,7 +693,7 @@ fn show(at: (i32, i32)) {
         (p.copied, p.copied_all, p.hover, p.pressed) = (None, false, None, None);
         p.open = true;
         p.t.set(0.0);
-        p.t.to(1.0, if anim::reduced() { 120 } else { 180 }, Curve::Out);
+        p.t.to(1.0, if anim::reduced() { 120 } else { 340 }, Curve::Settle);
         p.hwnd
     }) else {
         return;
@@ -744,7 +744,7 @@ fn render(a: &mut App) {
     let (colours, chosen, copied_all) = (&p.colours, p.chosen, p.copied_all);
     let mut hits = vec![(R::new(M, M, W, H), Hit::Panel)];
     p.surf.draw(W + M * 2.0, H + M * 2.0, |c| {
-        let k = if anim::reduced() { 1.0 } else { 0.96 + 0.04 * t };
+        let k = if anim::reduced() { 1.0 } else { anim::grow(t) };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
             c.panel(M, M, W, H, round::PANEL);
             let s = R::new(M + PAD, M + PAD, W - PAD * 2.0, SWATCH);
