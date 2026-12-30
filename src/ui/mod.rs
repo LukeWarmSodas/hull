@@ -1286,7 +1286,12 @@ thread_local! {
 
 /// Whether a full-screen app (a game, a video) is in front.
 pub fn fullscreen() -> bool {
-    FULL.with(|f| f.get()).is_some()
+    covered().is_some()
+}
+
+/// The screen a full-screen app covered when it was last looked at.
+pub fn covered() -> Option<RECT> {
+    FULL.with(|f| f.get()).map(|(left, top, right, bottom)| RECT { left, top, right, bottom })
 }
 
 /// Hides the bars and the island while a full-screen app (a game, a video) is in front, as Windows' taskbar does.

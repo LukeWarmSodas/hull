@@ -242,6 +242,17 @@ impl BarView {
     fn new(hwnd: HWND, monitor: RECT) -> BarView {
         BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0) }
     }
+
+    /// Hidden under a full-screen app, or back from under it.
+    fn cover(&mut self, hide: bool) {
+        if self.hidden_for_fullscreen != hide {
+            self.hidden_for_fullscreen = hide;
+            unsafe {
+                let _ = ShowWindow(self.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+            gdi::invalidate(self.hwnd);
+        }
+    }
 }
 
 pub struct Topbar {
@@ -384,17 +395,18 @@ pub fn sync_screens() {
 /// Hides the bar on the screen a full-screen app covers (`None`: every bar shows).
 pub fn set_fullscreen(on: Option<RECT>) {
     with_app(|a| {
+        // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
+        a.topbar.away = None;
         for v in &mut a.topbar.views {
-            let hide = on.is_some_and(|m| super::taskbar::same(&m, &v.monitor));
-            if v.hidden_for_fullscreen != hide {
-                v.hidden_for_fullscreen = hide;
-                unsafe {
-                    let _ = ShowWindow(v.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE });
-                }
-                gdi::invalidate(v.hwnd);
-            }
+            v.cover(on.is_some_and(|m| super::taskbar::same(&m, &v.monitor)));
         }
     });
+}
+
+/// The screens changed while a full-screen app covers `m`: a bar made for that screen, or now on it, hides too. None comes
+/// back here: the app may not have its new size yet, and `fullscreen_check` looks again.
+pub fn stay_covered(m: &RECT) {
+    with_app(|a| a.topbar.views.iter_mut().filter(|v| super::taskbar::same(m, &v.monitor)).for_each(|v| v.cover(true)));
 }
 
 pub fn start(hwnd: HWND) {
