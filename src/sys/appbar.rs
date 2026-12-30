@@ -84,6 +84,8 @@ thread_local! {
 
 /// Asks again for the strip on one screen.
 pub fn place_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, m: RECT) -> RECT {
+    // Explorer's hidden taskbar gives its strip up first: asked while it holds it, the bar would be put beside it.
+    hold_strip();
     let key = hwnd.0 as isize;
     let last = GIVEN.with(|g| g.borrow().get(&key).copied());
     let (rc, given) = settle(edge, size, m, last, |message, rc| unsafe {
@@ -200,6 +202,18 @@ pub fn hide_explorer_taskbar() {
     crate::log!("appbar: Explorer's taskbar hidden");
 }
 
+/// Explorer can drop the auto-hide state (when told a tray was created): the strip is given back again. Nothing to do while
+/// Explorer's taskbar is not hidden by Hull, or was auto-hide by the user's own choice.
+fn hold_strip() {
+    if !HIDDEN.load(Ordering::SeqCst) || !marker().exists() {
+        return;
+    }
+    if let Some(s) = explorer_state(None).filter(|s| s & ABS_AUTOHIDE == 0) {
+        explorer_state(Some(s | ABS_AUTOHIDE));
+        crate::log!("appbar: Explorer's taskbar was set back from auto-hide; set again");
+    }
+}
+
 /// Hides them again if Explorer brought one back. Call on a timer while hidden.
 pub fn keep_hidden() {
     if !HIDDEN.load(Ordering::SeqCst) {
@@ -218,11 +232,8 @@ pub fn keep_hidden() {
         }
         (b.0.clone(), b.1)
     });
-    // Explorer can drop the auto-hide state (when told a tray was created): give the strip back again.
-    if n % 15 == 1 && marker().exists() && explorer_state(None).is_some_and(|s| s & ABS_AUTOHIDE == 0) {
-        let s = explorer_state(None).unwrap_or(0);
-        explorer_state(Some(s | ABS_AUTOHIDE));
-        crate::log!("appbar: Explorer's taskbar was set back from auto-hide; set again");
+    if n % 15 == 1 {
+        hold_strip();
     }
     for h in bars {
         unsafe {

@@ -313,6 +313,11 @@ pub fn run(opts: Options) {
     APP.with(|a| *a.borrow_mut() = Some(app));
     anim::init(tb_hwnd);
 
+    // Explorer's taskbar goes before the bars ask for their strips: asked while it still holds its own, the dock was put
+    // above it first, and every window was moved off both strips for a moment.
+    if opts.hide_taskbar && !shell {
+        sys::appbar::hide_explorer_taskbar();
+    }
     apply_config(&config::get(), true);
     topbar::start(top_hwnd);
     taskbar::start(tb_hwnd);
@@ -337,7 +342,6 @@ pub fn run(opts: Options) {
         }
     }
     if opts.hide_taskbar && !shell {
-        sys::appbar::hide_explorer_taskbar();
         // What else Windows' shell shows beside Explorer: its notification banners and snap bar.
         sys::shell_hide::start(opts.banners);
     }
@@ -899,20 +903,22 @@ pub fn beside_work_area() {
         left: if used[2] { free.left } else { work.left },
         right: if used[3] { free.right } else { work.right },
     };
-    if !taskbar::same(&work, &want) {
-        // Explorer may answer a correction with its own idea of the area, and settles after one or two. The first is made at
-        // once; after that only when the area stayed wrong from one tick of the clock to the next, and no more than ten
-        // times a minute, so the two never chase each other.
-        thread_local! {
-            static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
-            static SEEN: std::cell::Cell<Option<(std::time::Instant, (i32, i32, i32, i32))>> = const { std::cell::Cell::new(None) };
-        }
+    // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
+    // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
+    // is put right, and no more than ten times a minute, so the two never chase each other.
+    thread_local! {
+        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
+        static SEEN: std::cell::Cell<Option<(std::time::Instant, (i32, i32, i32, i32))>> = const { std::cell::Cell::new(None) };
+    }
+    if taskbar::same(&work, &want) {
+        // Right again: a wrong one seen later is a new one, however it looks.
+        SEEN.with(|s| s.set(None));
+    } else {
         let now = std::time::Instant::now();
         let is = (work.left, work.top, work.right, work.bottom);
         let go = MADE.with(|m| {
             let mut m = m.borrow_mut();
             m.retain(|t| now.duration_since(*t).as_secs() < 60);
-            let fresh = m.last().is_none_or(|t| now.duration_since(*t).as_secs() >= 3);
             let stayed = match SEEN.with(|s| s.get()) {
                 Some((since, r)) if r == is => now.duration_since(since).as_millis() >= 900,
                 _ => {
@@ -920,7 +926,7 @@ pub fn beside_work_area() {
                     false
                 }
             };
-            let go = m.len() < 10 && (fresh || stayed);
+            let go = m.len() < 10 && stayed;
             if go {
                 m.push(now);
                 SEEN.with(|s| s.set(None));
