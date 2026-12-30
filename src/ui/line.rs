@@ -124,6 +124,11 @@ impl Line {
         (draw::measure(&self.text[..self.at], t) + 3.0 - w).max(0.0)
     }
 
+    /// How far the caret is from the beginning of the words' place, `w` wide (for one who draws the caret itself).
+    pub fn caret_x(&self, w: f32, t: &Text) -> f32 {
+        draw::measure(&self.text[..self.at], t) - self.shift(w, t)
+    }
+
     /// Between which letters `x` is, from the line's beginning.
     fn near(&self, x: f32, w: f32, t: &Text) -> usize {
         let x = x + self.shift(w, t);
