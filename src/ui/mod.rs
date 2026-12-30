@@ -9,7 +9,7 @@
 //! | dock (bottom edge) | `taskbar` | always |
 //! | shelf: dragged files that wait | `shelf` | its tile on the dock |
 //! | colour picker | `picker` | Win+Shift+C |
-//! | search palette | `launcher` | dock's search button, Win tap, Win+R |
+//! | search palette | `launcher` | dock's search button, Win tap, Win+S |
 //! | Alt+Tab switcher | `switcher` | Alt+Tab (keyboard layer) |
 //! | control centre | `quick` | status cluster, Win+A |
 //! | notifications panel | `notif` | bell, the island, Win+N |

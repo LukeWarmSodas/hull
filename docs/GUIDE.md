@@ -387,6 +387,9 @@ Type a part of the name in the search, or give one a shortcut in Settings > Shor
 Settings > Shortcuts lists every command with its keys. Click one and press the new keys; Esc leaves it, Backspace clears
 it. Win+L and Ctrl+Alt+Del stay Windows' own.
 
+Win+R opens Windows' Run box. To have it open Hull's search instead: `hull keys set search Win Win+S Win+R`. (In Settings the
+keys you press take the place of all the command had, so Win would no longer open search.)
+
 A **three-finger click or tap** opens search and a **four-finger** one opens notifications. The same fingers again close
 the panel. Swipes do what they do in Windows, with Hull's own Task View and switcher:
 
@@ -480,7 +483,7 @@ hull.exe --osd --for 60
 With RustyFiles' Dock on, leave `--tray-host`, `--alt-tab` and `--win-keys` off: RustyFiles also hosts the tray and
 hooks those keys, and the two fight over them.
 
-Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+R (search), Win+A (control centre),
+Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+S (search), Win+A (control centre),
 Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+1..9 (dock apps), Win+arrows (snap).
 While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
@@ -499,7 +502,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | Command | What it proves |
 |---|---|
 | `hull selftest tray` | Programs' `Shell_NotifyIcon` calls reach Hull (icon, tip, picture), a click reaches the program, removal works; an icon its program sent before Hull started, and never again, is found; `--alone` answers without Explorer, as in Shell mode |
-| `hull selftest keys --edge` | Win, Win+R (and typing a search), Win+A, Win+N, Win+arrows, Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D, Win+E, drag-to-edge; a Win tap Hull did not hear still ends in Hull's search, and Ctrl+Esc in Windows' Start; no taken key reaches the app; no key left held |
+| `hull selftest keys --edge` | Win, Win+S (and typing a search), Win+R (Windows' Run box), Win+A, Win+N, Win+arrows, Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D, Win+E, drag-to-edge; a Win tap Hull did not hear still ends in Hull's search, and Ctrl+Esc in Windows' Start; no taken key reaches the app; no key left held |
 | `hull selftest launch` | A Store app, a desktop app from its shortcut and a Control Panel item start and show their windows |
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
@@ -741,7 +744,7 @@ Explorer keeps running hidden (Store apps need it on Windows Home). Beside it, t
 | Search (Win+S) | The search palette |
 | Alt+Tab | Hull's switcher, with live previews (DWM thumbnails). While it is open: letters narrow it, 1 to 9 go to a card, Delete closes the chosen window. What is typed goes nowhere else, not even to the log |
 
-Still Windows': Win+Shift chords (Win+Shift+S snips), Widgets (Win+W), virtual desktop switching itself, File Explorer windows.
+Still Windows': the Run box (Win+R), Win+Shift chords (Win+Shift+S snips), Widgets (Win+W), virtual desktop switching itself, File Explorer windows.
 
 ## The icon
 

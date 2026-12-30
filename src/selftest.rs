@@ -627,16 +627,30 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     tap(0x1B);
     std::thread::sleep(Duration::from_millis(500));
 
-    // Win+R, type, read the first result.
+    // Win+R is Windows' own: its Run box, and nothing of Hull's. (Explorer's: in Shell mode there is none.)
+    if explorer_is_shell() {
+        focus(dummy);
+        chord(WIN, 0x52);
+        let run = || util::class_name(fg()) == "#32770" && exe_of(fg()).eq_ignore_ascii_case("explorer.exe");
+        let opened = wait_until(3000, run);
+        std::thread::sleep(Duration::from_millis(500));
+        check("Win+R opens Windows' Run box (and not Hull's launcher)", opened && run() && !visible(w!("HullLauncher")), format!("in front: {}", exe_of(fg())));
+        if run() {
+            tap(0x1B);
+            wait_until(1500, || !run());
+        }
+    }
+
+    // Win+S, type, read the first result.
     focus(dummy);
-    chord(WIN, 0x52);
+    chord(WIN, 0x53);
     let ok = wait_until(2000, || visible(w!("HullLauncher")) && fg() == launcher);
     for vk in [0x43, 0x41, 0x4C, 0x43] {
         tap(vk);
     }
     std::thread::sleep(Duration::from_millis(400));
     let first = ui::launcher::FIRST_RESULT.lock().map(|s| s.clone()).unwrap_or_default();
-    check("Win+R opens the launcher; typing searches", ok && first.starts_with("Calculator"), format!("first result for \"calc\": \"{first}\""));
+    check("Win+S opens the launcher; typing searches", ok && first.starts_with("Calculator"), format!("first result for \"calc\": \"{first}\""));
     tap(0x1B);
     wait_until(1500, || !visible(w!("HullLauncher")));
 
@@ -764,7 +778,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
 
     // No key Hull took reached the app, and nothing is left held down.
     std::thread::sleep(Duration::from_millis(300));
-    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x41, 0x44, 0x45, 0x4E, 0x52, 0x5A];
+    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x41, 0x44, 0x45, 0x4E, 0x53, 0x5A];
     let got: Vec<usize> = dummy_out.lock().unwrap().iter().filter_map(|l| l.strip_prefix("key 0x")).filter_map(|h| usize::from_str_radix(h, 16).ok()).collect();
     let leaked: Vec<String> = got.iter().filter(|k| taken.contains(k)).map(|k| format!("{k:#x}")).collect();
     check("keys Hull takes never reach the app", leaked.is_empty(), if leaked.is_empty() { format!("the test window saw {} other key presses", got.len()) } else { format!("leaked {}", leaked.join(" ")) });

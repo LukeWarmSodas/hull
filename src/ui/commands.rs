@@ -37,7 +37,7 @@ const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
 pub const COMMANDS: [Command; 73] = [
-    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
+    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
     cmd(OPEN, "notifications", "Notifications", icon::BELL, &["Win+N"]),
@@ -225,6 +225,8 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
             with_app(|a| a.shown_desktop = done);
         }
         "snap" => super::snap_picker::open(fg),
+        // After Win+D the dock or the desktop is in front: not for the arrows to move.
+        id if id.starts_with("snap-") && !sys::snap::moves(fg) => {}
         "snap-left" => sys::snap::arrow(fg, sys::snap::Arrow::Left),
         "snap-right" => sys::snap::arrow(fg, sys::snap::Arrow::Right),
         "snap-up" => sys::snap::arrow(fg, sys::snap::Arrow::Up),
@@ -494,6 +496,26 @@ mod tests {
         for g in super::super::config::GESTURES.iter().filter(|g| g.0 != "none") {
             assert!(find(g.0).is_some(), "gesture {}", g.0);
         }
+    }
+
+    #[test]
+    fn win_r_is_windows_own_until_it_is_given_to_search() {
+        let r = parse_chord("Win+R").unwrap();
+        let on = |c: &Config, k: &str| bindings(c).iter().find(|b| b.0 == parse_chord(k).unwrap()).map(|b| b.1);
+        let mut c = Config::default();
+        assert_eq!((on(&c, "Win"), on(&c, "Win+S"), on(&c, "Win+R")), (Some("search"), Some("search"), None));
+        // Keys of one's own from when search came with Win+R: they stay as they are written.
+        let old = Config::parse("[keys]\nsearch = [\"Win\", \"Win+S\", \"Win+R\", \"Alt+Space\"]\n");
+        assert_eq!((on(&old, "Win+R"), on(&old, "Alt+Space")), (Some("search"), Some("search")));
+        // Own keys on another command do not bring it back.
+        assert_eq!(on(&Config::parse("[keys]\ncalendar = [\"Win+C\"]\n"), "Win+R"), None);
+        // Put on search, it is written down and read again. Search as it comes now is not.
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap(), r]);
+        let c = Config::parse(&c.to_toml());
+        assert_eq!((on(&c, "Win"), on(&c, "Win+R")), (Some("search"), Some("search")));
+        let mut c = c;
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap()]);
+        assert!(c.keys.is_empty() && on(&c, "Win+R").is_none());
     }
 
     #[test]
