@@ -23,7 +23,7 @@ pub struct Config {
     /// Font families ("" = Segoe UI Variable / JetBrains Mono).
     pub font: String,
     pub mono_font: String,
-    /// How round corners are: "sharp", "soft", "round".
+    /// How round corners are: "sharp", "soft", "round", "windows" (as Windows 11's own).
     pub corners: String,
     /// Text size in percent, 80..=130.
     pub text_size: u32,
@@ -877,7 +877,7 @@ impl Config {
         o += &format!("accent = \"#{:06x}\"\nbackground = \"#{:06x}\"\nforeground = \"#{:06x}\"\n", self.accent, self.background, self.foreground);
         o += &format!("icon_color = {}   # Hull's logo; \"\" = the accent\n", q(&self.icon_color.map(|c| format!("#{c:06x}")).unwrap_or_default()));
         o += &format!("font = {}        # \"\" = Segoe UI Variable\nmono_font = {}   # \"\" = JetBrains Mono\n", q(&self.font), q(&self.mono_font));
-        o += &format!("corners = {}   # sharp, soft, round\n", q(&self.corners));
+        o += &format!("corners = {}   # sharp, soft, round, windows (as Windows 11's own)\n", q(&self.corners));
         o += &format!("text_size = {}   # percent, 80..130\n", self.text_size);
         o += &format!("clock_24h = {}\nshow_app_name = {}\nreduce_motion = {}\n", b(self.clock_24h), b(self.show_app_name), b(self.reduce_motion));
         o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
@@ -1061,7 +1061,7 @@ impl Config {
                 ("look", "icon_color") => c.icon_color = hexv(&s),
                 ("look", "font") => c.font = s,
                 ("look", "mono_font") => c.mono_font = s,
-                ("look", "corners") if ["sharp", "soft", "round"].contains(&s.as_str()) => c.corners = s,
+                ("look", "corners") if super::looks::CORNERS.iter().any(|k| k.0 == s) => c.corners = s,
                 ("keys", id) if super::commands::find(id).is_some() => {
                     c.keys.retain(|x| x.0 != id);
                     c.keys.push((id.to_string(), arr().iter().filter_map(|x| super::commands::parse_chord(x)).map(super::commands::chord_name).collect()));
