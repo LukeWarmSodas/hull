@@ -2123,6 +2123,31 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     finger(&[(60, 300)], 40);
     wait_until(1500, || !visible(notes));
 
+    // Start comes; after it `then` happens. Whether it came, whether it went again, whether the search was ever there.
+    let start_comes = |then: &dyn Fn()| {
+        let asked = open_start();
+        let came = asked && wait_until(3000, start_in_front);
+        then();
+        let mut search = false;
+        let end = Instant::now() + Duration::from_millis(6000);
+        let mut quiet = Instant::now();
+        while Instant::now() < end && quiet.elapsed() < Duration::from_millis(900) {
+            search |= visible(launcher);
+            if start_in_front() {
+                quiet = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (came, !start_in_front(), search)
+    };
+
+    // Over an ordinary window, where the dock is there anyway: such a Start brings nothing either.
+    focus(dummy);
+    std::thread::sleep(Duration::from_millis(2700));
+    finger(&[(600, 500)], 40);
+    let r = start_comes(&|| ());
+    check("a swipe over an ordinary window opens no search", r == (true, true, false) && visible(dock), format!("came, went, search: {r:?}"));
+
     // The dock over a game: swiped in, on top, the game keeps the keyboard; and away again.
     let screen = ui::gdi::monitor_of(dummy);
     let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
@@ -2169,23 +2194,6 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
         ask(move || touch::on_screen(sys::touchscreen::Heard::Landed(screen.left + 300, screen.top + 300), screen));
         wait_until(1500, || !visible(dock) && fg() == dummy);
         std::thread::sleep(Duration::from_millis(2700));
-    };
-    // Start comes; after it `then` happens. Whether it came, whether it went again, whether the search was ever there.
-    let start_comes = |then: &dyn Fn()| {
-        let asked = open_start();
-        let came = asked && wait_until(3000, start_in_front);
-        then();
-        let mut search = false;
-        let end = Instant::now() + Duration::from_millis(6000);
-        let mut quiet = Instant::now();
-        while Instant::now() < end && quiet.elapsed() < Duration::from_millis(900) {
-            search |= visible(launcher);
-            if start_in_front() {
-                quiet = Instant::now();
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        (came, !start_in_front(), search)
     };
     put_away();
     finger(&[(screen.left + 300, screen.top + 300)], 40);
@@ -2241,13 +2249,6 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
     std::thread::sleep(Duration::from_millis(1500));
     check("the dock is back after the window", wait_until(5000, || visible(dock)), "");
-
-    // Over an ordinary window, where the dock is there anyway: such a Start brings nothing either.
-    focus(dummy);
-    std::thread::sleep(Duration::from_millis(2700));
-    finger(&[(600, 500)], 40);
-    let r = start_comes(&|| ());
-    check("a swipe over an ordinary window opens no search", r == (true, true, false) && visible(dock), format!("came, went, search: {r:?}"));
 }
 
 /// Where one of Hull's own windows is, whatever is drawn in it.
