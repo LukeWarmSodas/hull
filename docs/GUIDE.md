@@ -479,7 +479,7 @@ same, ignoring the settings). `hull stop` stops it; everything it changed is und
 
 `hull selftest takeover` checks it: Explorer's taskbar hidden, Hull's taskbar shown, maximized windows stop
 at Hull's taskbar, Win opens Hull's launcher (not Start), tray icons go to Hull rather than Explorer, a Store app starts,
-and Explorer's taskbar is as before when Hull stops. 8/8 pass. This is the approach RustyFiles' dock and Seelen UI use.
+and Explorer's taskbar is as before when Hull stops. 10/10 pass. This is the approach RustyFiles' dock and Seelen UI use.
 Explorer's memory is not saved this way (it still runs), only its surfaces are replaced.
 
 ## Two modes
