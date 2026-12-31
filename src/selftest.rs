@@ -23,7 +23,7 @@
 //! - `fullscreen`: a test window covers the screen as games do; the dock, the bar and the island hide, stay hidden, and come
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `touch`: with fingers Windows makes for it, taps, holds and scrolling on the dock, the search and the notifications; and
-//!   the dock swiped in over a test window that covers the screen as games do. About 40 s.
+//!   the dock swiped in over a test window that covers the screen as games do. About 60 s.
 //! - `controller`: with a controller that is only made up inside the test, the dock is called over a test window that covers
 //!   the screen as games do, everything that opens from it is gone through, and the window has the front again after it.
 //!   What is pressed while that window is in front does nothing. About 60 s.
@@ -531,6 +531,34 @@ fn key(vk: u16, up: bool) {
 fn tap_unheard(vk: u16) {
     press(vk, false, 0);
     press(vk, true, 0);
+}
+
+/// Opens Windows' Start as its own swipe does: with no key at all.
+fn open_start() -> bool {
+    let (mut h, mut n) = (HWND::default(), 0);
+    while n < 20 {
+        // Hull has a window of this class too.
+        h = unsafe { FindWindowExW(None, Some(h), w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
+        if h.is_invalid() {
+            return false;
+        }
+        if exe_of(h).eq_ignore_ascii_case("explorer.exe") {
+            return unsafe { PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_TASKLIST as usize), LPARAM(0)) }.is_ok();
+        }
+        n += 1;
+    }
+    false
+}
+
+/// The mouse is used: a little to the side, and back.
+fn nudge_mouse() {
+    for d in [3, -3] {
+        let i = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: d, dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } };
+        unsafe {
+            SendInput(&[i], std::mem::size_of::<INPUT>() as i32);
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
 }
 
 fn press(vk: u16, up: bool, mark: usize) {
@@ -1957,7 +1985,7 @@ fn touch() {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     });
-    ui::run(ui::Options { win_keys: true, no_startup: true, quit_after: Some(120), sample_notes: 14, ..Default::default() });
+    ui::run(ui::Options { win_keys: true, no_startup: true, quit_after: Some(180), sample_notes: 14, ..Default::default() });
     let _ = driver.join();
     let _ = dummy_proc.kill();
     sys::keys::accept_test_input(false);
@@ -2099,6 +2127,31 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     finger(&[(60, 300)], 40);
     wait_until(1500, || !visible(notes));
 
+    // Start comes; after it `then` happens. Whether it came, whether it went again, whether the search was ever there.
+    let start_comes = |then: &dyn Fn()| {
+        let asked = open_start();
+        let came = asked && wait_until(3000, start_in_front);
+        then();
+        let mut search = false;
+        let end = Instant::now() + Duration::from_millis(6000);
+        let mut quiet = Instant::now();
+        while Instant::now() < end && quiet.elapsed() < Duration::from_millis(900) {
+            search |= visible(launcher);
+            if start_in_front() {
+                quiet = Instant::now();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (came, !start_in_front(), search)
+    };
+
+    // Over an ordinary window, where the dock is there anyway: such a Start brings nothing either.
+    focus(dummy);
+    std::thread::sleep(Duration::from_millis(2700));
+    finger(&[(600, 500)], 40);
+    let r = start_comes(&|| ());
+    check("a swipe over an ordinary window opens no search", r == (true, true, false) && visible(dock), format!("came, went, search: {r:?}"));
+
     // The dock over a game: swiped in, on top, the game keeps the keyboard; and away again.
     let screen = ui::gdi::monitor_of(dummy);
     let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
@@ -2138,6 +2191,64 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(500));
     check("Start, which comes for the same swipe, goes again", again && back && fg() == dummy && !visible(launcher), format!("it came {came}, the window is in front {}, Hull's search {}", fg() == dummy, visible(launcher)));
     check("and the dock is still there", visible(dock) && on_top(), "");
+
+    // The same, with the swipe heard late or never. What Hull's search did is looked at all the while, not only at the end.
+    let last = || sys::touchscreen::used_last();
+    let put_away = || {
+        ask(move || touch::on_screen(sys::touchscreen::Heard::Landed(screen.left + 300, screen.top + 300), screen));
+        wait_until(1500, || !visible(dock) && fg() == dummy);
+        std::thread::sleep(Duration::from_millis(2700));
+    };
+    put_away();
+    finger(&[(screen.left + 300, screen.top + 300)], 40);
+    let by_finger = last();
+    let r = start_comes(&|| ());
+    check("Start by a swipe nobody heard: it goes, the search stays away, the dock comes", by_finger && r == (true, true, false) && fg() == dummy && visible(dock), format!("a finger was last {by_finger}; came, went, search: {r:?}; the dock {}, the window in front {}", visible(dock), fg() == dummy));
+    put_away();
+    nudge_mouse();
+    let by_mouse = !last();
+    let r = start_comes(&|| _ = ask(move || touch::swiped(sys::touchscreen::Side::Bottom, screen)));
+    check("Start before its swipe is heard: the same", by_mouse && r == (true, true, false) && fg() == dummy && visible(dock), format!("the mouse was last {by_mouse}; came, went, search: {r:?}; the dock {}, the window in front {}", visible(dock), fg() == dummy));
+    put_away();
+    nudge_mouse();
+    let r = start_comes(&|| ask(move || touch::on_screen(sys::touchscreen::Heard::Landed((screen.left + screen.right) / 2, screen.bottom - 3), screen)).unwrap_or_default());
+    check("Start with only a finger at the edge heard: the same", r == (true, true, false) && fg() == dummy && visible(dock), format!("came, went, search: {r:?}; the dock {}, the window in front {}", visible(dock), fg() == dummy));
+    // What a key asks for still comes, whoever pressed it.
+    put_away();
+    finger(&[(screen.left + 300, screen.top + 300)], 40);
+    tap_unheard(WIN);
+    let opened = wait_until(6000, || visible(launcher));
+    check("a Windows key after a finger, such as the touch keyboard's, still opens the search", opened, "");
+    ask(ui::launcher::close);
+    wait_until(1500, || !visible(launcher));
+    focus(dummy);
+    put_away();
+    nudge_mouse();
+    let r = start_comes(&|| ());
+    check("Start with no finger anywhere: Hull's search still takes its place", r == (true, true, true), format!("came, went, search: {r:?}"));
+    ask(ui::launcher::close);
+    wait_until(1500, || !visible(launcher));
+    focus(dummy);
+    put_away();
+    // The whole of it: Windows opens Start by itself for a made finger too, and the screen's raw input says nothing of it.
+    let look = std::thread::spawn(|| {
+        let mut seen = (false, false);
+        let end = Instant::now() + Duration::from_millis(3500);
+        while Instant::now() < end {
+            seen.0 |= start_in_front();
+            seen.1 |= visible(w!("HullLauncher"));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        seen
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    finger(&way((screen.left + 400, screen.bottom - 1), (screen.left + 400, screen.bottom - 420)), 0);
+    let (start, search) = look.join().unwrap_or_default();
+    check("a real swipe from the edge brings the dock and never the search", !search && !start_in_front() && (visible(dock) || !start) && fg() == dummy, format!("Windows opened Start for it: {start}, the dock came: {}, the search: {search}", visible(dock)));
+    put_away();
+    let back = swipe() && wait_until(1000, || visible(dock));
+    std::thread::sleep(Duration::from_millis(450));
+    check("the dock comes again after all that", back && on_top(), "");
     // From there an app: the test window's own tile puts it away.
     if let Some(t) = tile() {
         finger(&[t], 40);
