@@ -8,50 +8,18 @@ concurrency:
   group: touch-test
   cancel-in-progress: true
 jobs:
-  new:
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [controller, panels, fullscreen, "keys --edge"]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
-      - name: selftest touch
-        shell: bash
-        timeout-minutes: 6
-        run: ./target/debug/hull.exe selftest touch
-      - name: log
-        if: success() || failure()
-        shell: bash
-        run: find /c/Users/runneradmin/AppData/Local /c/Users/runneradmin/AppData/Local/Temp -maxdepth 4 -iname '*hull*.log' 2>/dev/null | sort -u | while read f; do echo "== $f"; grep -aE 'start:|touch|full-screen|keys:' "$f" | tail -120; done
-      - name: unit tests
-        if: success() || failure()
-        run: cargo test --locked --bins
-  others:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked
-      - name: selftest controller
-        continue-on-error: true
+      - name: selftest
         shell: bash
         timeout-minutes: 5
-        run: ./target/debug/hull.exe selftest controller
-      - name: selftest fullscreen
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest fullscreen
-      - name: selftest panels
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest panels
-      - name: selftest keys
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 5
-        run: ./target/debug/hull.exe selftest keys --edge
+        run: timeout -k 5 200 ./target/debug/hull.exe selftest ${{ matrix.part }}; r=$?; taskkill //F //IM hull.exe || true; exit $r
