@@ -76,6 +76,13 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Where updates are asked for
+        shell: pwsh
+        run: |
+          $said = & target\release\hull-cli.exe probe update 2>&1 | Out-String
+          $said
+          $global:LASTEXITCODE = 0
+
       - name: Starts without the Visual C++ runtime
         shell: pwsh
         run: |
