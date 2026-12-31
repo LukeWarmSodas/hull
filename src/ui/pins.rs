@@ -51,9 +51,17 @@ pub fn app_of(exe: Option<&str>, app_id: Option<&str>) -> Option<String> {
     }
 }
 
-/// A Store app's ID (else a program's path). Pure.
+/// A Store app's ID (else a program's path, or another name of "All apps"). Pure.
 pub fn is_store(pin: &str) -> bool {
     matches!(apps::classify(pin), Target::Packaged(_))
+}
+
+/// A file's path: a program, mostly. What is neither this nor a Store app is something else of "All apps", kept by the
+/// name the shell has for it: a game's shortcut from Steam (`steam://rungameid/1`), a console, a help file. Such a pin
+/// starts its app; the app's windows have a program of their own and stand beside it. A program on another PC
+/// (`\\nas\tools\app.exe`) is a program too. Pure.
+pub fn is_program(pin: &str) -> bool {
+    pin.starts_with(r"\\") || matches!(apps::classify(pin), Target::Path(_))
 }
 
 /// What pinning a window keeps: its Store app's ID for a Store app, else its program's path. None for Hull's own windows
@@ -109,7 +117,7 @@ pub fn name(pin: &str, index: &[Entry]) -> String {
             && match &e.target {
                 Target::Packaged(id) => id.eq_ignore_ascii_case(pin),
                 Target::Path(p) => p.eq_ignore_ascii_case(pin),
-                Target::Shell(_) => e.link.as_ref().is_some_and(|(prog, _)| prog.eq_ignore_ascii_case(pin)),
+                Target::Shell(s) => s.eq_ignore_ascii_case(pin) || e.link.as_ref().is_some_and(|(prog, _)| prog.eq_ignore_ascii_case(pin)),
             }
     });
     if let Some(e) = listed {
@@ -138,12 +146,12 @@ pub fn fallback_name(pin: &str) -> String {
 
 /// The app's logo, from the shell.
 pub fn picture(pin: &str) -> Option<Picture> {
-    if is_store(pin) { tasks::file_picture(&format!("shell:AppsFolder\\{pin}"), 96) } else { tasks::file_picture(pin, 96) }
+    if is_program(pin) { tasks::file_picture(pin, 96) } else { tasks::file_picture(&format!("shell:AppsFolder\\{pin}"), 96) }
 }
 
 /// Starts the app, with files to open when given (a program only: Store apps start without them).
 pub fn launch(pin: &str, files: &[String]) {
-    if is_store(pin) {
+    if !is_program(pin) {
         super::opening::target(apps::classify(pin));
     } else {
         super::opening::program(pin.to_string(), files.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(" "));
@@ -152,7 +160,7 @@ pub fn launch(pin: &str, files: &[String]) {
 
 /// Opens the program's folder with it selected (programs only).
 pub fn show_in_folder(pin: &str) {
-    if is_store(pin) {
+    if !is_program(pin) {
         return;
     }
     let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{pin}")).spawn();
@@ -200,6 +208,22 @@ mod tests {
         let host = Some(r"C:\Windows\System32\ApplicationFrameHost.exe");
         assert_ne!(app_of(host, Some("Calc_8!App")), app_of(host, Some("Photos_8!App")));
         assert_eq!(app_of(host, None), None);
+    }
+
+    #[test]
+    fn an_app_without_a_program_is_kept_by_its_name_in_all_apps() {
+        let game = "steam://rungameid/1";
+        assert!(!is_store(game) && !is_program(game));
+        assert!(is_program(r"C:\Windows\notepad.exe") && !is_program("Calc_8!App") && is_store("Calc_8!App"));
+        assert!(is_program(r"\\nas\tools\app.exe"), "one on another PC is started by its path");
+        assert!(!is_program(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe"), "the shell's own name for one");
+        let index = vec![
+            Entry { name: "A game".into(), target: apps::classify(game), is_app: true, link: None },
+            Entry { name: "Notes".into(), target: apps::classify(r"{6D80}\Notes\notes.exe"), is_app: true, link: Some((r"C:\Notes\notes.exe".into(), String::new())) },
+        ];
+        assert_eq!([name(game, &index), name(r"c:\notes\NOTES.exe", &index)], ["A game", "Notes"]);
+        // Its windows have a program of their own: none is taken for the pin's.
+        assert!(!matches(game, Some(r"C:\Steam\steamapps\common\Game\game.exe"), None));
     }
 
     #[test]

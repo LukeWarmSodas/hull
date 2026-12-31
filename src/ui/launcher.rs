@@ -719,10 +719,14 @@ fn menu_for(i: usize, at: (i32, i32)) {
         _ => None,
     };
     let runs = program.as_ref().is_some_and(|(p, _)| [".exe", ".bat", ".cmd", ".msi", ".com"].iter().any(|x| p.to_lowercase().ends_with(x)));
-    // What the dock keeps: a Store app's ID, or the program.
+    // What the dock keeps: a Store app's ID, or the program; of an app that has neither (a game's shortcut from Steam, a
+    // console), the name "All apps" has for it (see `pins::is_program`).
     let pin = match (&e.target, &program) {
         (apps::Target::Packaged(id), _) => Some(id.clone()),
         (_, Some((p, _))) if p.to_lowercase().ends_with(".exe") => Some(p.clone()),
+        _ if e.is_app => Some(match &e.target {
+            apps::Target::Packaged(s) | apps::Target::Path(s) | apps::Target::Shell(s) => s.clone(),
+        }),
         _ => None,
     };
     let pinned = pin.as_ref().is_some_and(|p| config::get().dock_pinned.iter().any(|x| x.eq_ignore_ascii_case(p)));
