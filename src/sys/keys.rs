@@ -398,6 +398,8 @@ thread_local! {
 /// When the Windows key was tapped last, and when Ctrl+Esc was pressed (Windows' message clock; 0: never).
 static TAPPED: AtomicU32 = AtomicU32::new(0);
 static ASKED: AtomicU32 = AtomicU32::new(0);
+/// When the hook last saw a Windows key at all, also one that another program sent (0: never).
+static SEEN: AtomicU32 = AtomicU32::new(0);
 /// Windows refused the mask key since that was asked last.
 static UNMASKED: AtomicBool = AtomicBool::new(false);
 
@@ -408,6 +410,11 @@ pub fn tapped_at() -> u32 {
 /// When Ctrl+Esc last asked for Windows' Start.
 pub fn start_asked() -> Option<u32> {
     Some(ASKED.load(Ordering::Relaxed)).filter(|t| *t != 0)
+}
+
+/// When a Windows key last moved, whoever pressed it: the touch keyboard's too, which Hull does not take for a tap.
+pub fn win_seen() -> Option<u32> {
+    Some(SEEN.load(Ordering::Relaxed)).filter(|t| *t != 0)
 }
 
 pub fn mask_failed() -> bool {
@@ -534,6 +541,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             && !(ACCEPT_TEST.load(Ordering::Relaxed) && kb.dwExtraInfo == TEST_MARK && kb.vkCode != MASK_KEY as u32);
         if kb.time.wrapping_sub(LAST.with(|l| l.replace(kb.time))) > QUIET {
             check();
+        }
+        if is_win(kb.vkCode) {
+            SEEN.store(kb.time.max(1), Ordering::Relaxed);
         }
         let held = |vk: u32| unsafe { GetAsyncKeyState(vk as i32) } < 0;
         if down && !injected && is_win(kb.vkCode) {
