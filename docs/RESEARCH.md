@@ -79,7 +79,10 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   being shown (`EVENT_OBJECT_SHOW`) and hides it at once, on every screen and after Explorer restarts, and still looks once
   a second. A thread of its own listens: Hull's UI thread hears nothing while it is busy, and starting keeps it busy for
   seconds (the taskbar was back meanwhile, on 31 December). The hiding is queued in Explorer's thread, so a hung Explorer
-  cannot hang Hull; a frame may be drawn before Explorer gets to it.
+  cannot hang Hull. But Explorer can be busy for seconds: it took 2.2 s to answer `ABM_SETPOS` for one bar and `ABM_REMOVE`
+  as Hull stopped, and showed its taskbar several times before it got to the hiding. So the taskbar is made fully
+  transparent as well (`WS_EX_LAYERED`, alpha 0), which Windows does itself. The window property `HullClear` marks it, so
+  that Hull, its guard or `hull --restore` takes the transparency off again.
 
 **Difficulty:** medium. Jump lists are separate and hard (RustyFiles parses the `.automaticDestinations-ms` compound files);
 they are not part of the first pass.
