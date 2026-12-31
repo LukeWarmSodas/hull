@@ -454,10 +454,32 @@ the safe assumption.
   and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
+- **Windows says when a window changes screens.** The shell hook has `HSHELL_MONITORCHANGED` (16) for it, with the window,
+  however it got there. Documented for `RegisterShellHookWindow`, not seen here (one screen), so Hull
+  also looks again at the end of every window drag, and every third second as before.
+- **Past an edge there can be another screen.** A bar that hides by sliding past its edge lands on the screen that
+  begins there (issue 43). With more than one screen, only the part on its own screen is handed to Windows, with
+  `pptSrc` of `UpdateLayeredWindowIndirect`. Hidden, one pixel is left of it, wholly transparent: `WindowFromPoint` goes
+  through that to the strip that wakes the bar (seen on a desktop of the test's own).
+- **`WM_DPICHANGED` can come while Hull draws.** Moving a window onto a screen with another scaling sends it, not posts
+  it. Hull's state is in use just then, and placing the dock without it put a hidden dock back in its resting place with
+  nothing to draw it again. It is placed afterwards now. Read from the code, not seen (one screen): it needs a dock that
+  slides onto, or nearest to, a screen with another scaling. Only the main dock and bar did this.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it
   is Hull's own, so it shows in the dock and Alt+Tab. Its header drags it (`HTCAPTION` outside the controls).
+- **Windows snaps only what can be resized.** Without `WS_THICKFRAME` and `WS_MAXIMIZEBOX` neither the screen's edges nor
+  Win+arrows do anything with a window (issue 48). Settings has both, and no frame: `WM_NCCALCSIZE` and `WM_NCPAINT`
+  answer 0. Tried on a desktop of a test's own:
+  - Maximized it would lie 12 pixels past every edge (at 200%), for the frame it does not have. `WM_GETMINMAXINFO` says the
+    work area instead.
+  - Its extended frame bounds are its window rectangle: a place given to it is filled to the pixel, with no invisible
+    border to add back. So the margin for its shadow goes while it is there.
+  - `SW_RESTORE` brings it back to where `UpdateLayeredWindowIndirect` had put it, as after `SetWindowPos`. Minimized from a
+    half it comes back to that half.
+  - Windows does not know of the places Hull's layouts give. So Hull brings the earlier size back itself, for every place,
+    before the drag begins (`DragDetect`, then the press goes on to `DefWindowProc`).
 - **Settings file.** Plain TOML (a small reader, no crate), at `%APPDATA%\Hull\hull.toml`. Hull checks its modification
   time once a second and applies a change live; take-over parts apply on restart.
 - **Where the file lands.** Processes started by the Claude desktop app may see a private copy of `%APPDATA%` and of

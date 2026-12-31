@@ -322,6 +322,8 @@ pub struct Taskbar {
     pub hwnd: HWND,
     pub shell: bool,
     pub tasks: Vec<Task>,
+    /// The screen each of them was on when they were last read, while each dock shows only its own screen's; else empty.
+    places: Vec<RECT>,
     /// One per screen with a dock; the main one first.
     pub views: Vec<DockView>,
     /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
@@ -381,6 +383,7 @@ impl Taskbar {
             hwnd,
             shell,
             tasks: Vec::new(),
+            places: Vec::new(),
             views: vec![DockView::new(hwnd, gdi::screen())],
             away: None,
             icons: HashMap::new(),
@@ -462,10 +465,11 @@ pub fn start(hwnd: HWND) {
 
 pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let edge = super::config::get().dock_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
     let main = with_app(|a| a.taskbar.hwnd == hwnd).unwrap_or(true);
     let s = if main { gdi::screen() } else { with_app(|a| a.taskbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
-    let s = super::beside_other(s, true, hwnd);
+    // By its screen's scaling: a new one is not there yet.
+    let t = gdi::px_on(&s, thickness() as i32);
+    let s = super::beside_other(s, true);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         // Nobody answers appbar messages without Explorer: take the strip and set the work area ourselves (the main
@@ -494,7 +498,7 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
 /// The main dock is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
 pub fn first_look(hwnd: HWND) {
     refresh_tasks();
-    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true, hwnd), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
     if !put(hwnd, strip, false) {
         with_app(render);
         draw::show(hwnd, true, false);
@@ -504,23 +508,24 @@ pub fn first_look(hwnd: HWND) {
 /// Moves a dock to its strip. Whether a full-screen app covers it.
 fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     let edge = super::config::get().dock_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
+    let t = if edge.vertical() { rc.right - rc.left } else { rc.bottom - rc.top };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let ((x, y), covered) = with_app(|a| {
-        let covered = a.taskbar.view(hwnd).is_some_and(|v| {
+    let (to, covered) = with_app(|a| {
+        let main = a.taskbar.hwnd == hwnd;
+        let (covered, s) = a.taskbar.view(hwnd).map_or((false, gdi::screen()), |v| {
             v.rest = rc;
-            v.hidden_for_fullscreen
+            (v.hidden_for_fullscreen, if main { gdi::screen() } else { v.monitor })
         });
         a.taskbar.away = None;
-        (a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
+        (super::screens::put_at(rc, a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), covered)
     })
-    .unwrap_or(((rc.left, rc.top), false));
+    .unwrap_or((rc, false));
     if work_area {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE);
     }
     covered
 }
@@ -651,6 +656,24 @@ fn same_tiles(old: &[Task], new: &[Task]) -> bool {
     old.len() == new.len() && old.iter().zip(new).all(|(o, n)| o.hwnd == n.hwnd && o.minimized == n.minimized)
 }
 
+/// Whether each dock shows only the windows on its own screen.
+fn each_its_own() -> bool {
+    let c = super::config::get();
+    c.dock_all_monitors && c.dock_windows == "here"
+}
+
+/// The same for the docks of several screens, with the screen each window is on (empty: every dock shows them all). Pure.
+fn same_docks(old: (&[Task], &[RECT]), new: (&[Task], &[RECT])) -> bool {
+    same_tiles(old.0, new.0) && old.1 == new.1
+}
+
+/// A window was let go of, or went to another screen: its tile goes to that screen's dock.
+pub fn window_moved() {
+    if each_its_own() {
+        refresh_tasks_soon();
+    }
+}
+
 pub fn refresh_tasks() {
     let mut list = sys::tasks::list();
     let mut ask: Vec<(isize, Option<String>)> = Vec::new();
@@ -689,7 +712,9 @@ pub fn refresh_tasks() {
         FIRST_TASK.store(list.first().map(|t| t.hwnd.0 as isize).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         // Drawn again only when something the dock shows changed (this runs every few seconds as a fallback). Titles are not on
         // it, and some programs change theirs all the time; menus and previews read them from the list.
-        let same = same_tiles(&a.taskbar.tasks, &list);
+        let places: Vec<RECT> = if each_its_own() { list.iter().map(|t| gdi::monitor_of(t.hwnd)).collect() } else { Vec::new() };
+        let same = same_docks((&a.taskbar.tasks, &a.taskbar.places), (&list, &places));
+        a.taskbar.places = places;
         let fg = sys::tasks::front().0 as isize;
         let fg_changed = LAST_FG.with(|l| l.replace(fg) != fg);
         a.taskbar.tasks = list;
@@ -1304,6 +1329,7 @@ fn render_view(a: &mut App, vi: usize) {
     if !v.hidden_for_fullscreen {
         let off = ((1.0 - reveal) * (thickness() + 4.0) * v.surf.scale) as i32;
         let (x, y) = super::topbar::slid(rest_px, edge, off);
+        v.surf.keep_on(super::screens::bounds(if vi == 0 { gdi::screen() } else { monitor }, off));
         v.surf.present(x - grown.0, y - grown.1, 1.0);
     }
     if moving {
@@ -1383,7 +1409,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
     with_app(|a| {
         let v = a.taskbar.view(hwnd)?;
-        let (dx, dy) = v.surf.dip(x, y);
+        let (dx, dy) = v.surf.spot(x, y);
         v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| *h)
     })
     .flatten()
@@ -1725,6 +1751,8 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
     const HSHELL_GETMINRECT: usize = 5;
     const HSHELL_REDRAW: usize = 6;
     const HSHELL_APPCOMMAND: usize = 12;
+    /// A window is on another screen now, however it got there: dragged, by Win+Shift+arrows, or by its program.
+    const HSHELL_MONITORCHANGED: usize = 16;
     const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
     const HSHELL_FLASH: usize = 0x8006;
     let h = HWND(lparam.0 as *mut _);
@@ -1767,6 +1795,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
             }
         }
         HSHELL_WINDOWDESTROYED | HSHELL_REDRAW => refresh_tasks_soon(),
+        HSHELL_MONITORCHANGED => window_moved(),
         HSHELL_APPCOMMAND => {
             // Only reaches us when no other shell took the key (Shell mode): the media and volume keys.
             let cmd = (util::hiword(lparam.0 as usize) & 0x0FFF) as u32;
@@ -2220,6 +2249,16 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        // On its screen, or that screen's scaling is another one now.
+        WM_DPICHANGED => {
+            let fits = with_app(|a| {
+                let v = a.taskbar.view(hwnd)?;
+                let t = if super::config::get().dock_edge.vertical() { v.rest.right - v.rest.left } else { v.rest.bottom - v.rest.top };
+                Some(t == gdi::px_on(&v.monitor, thickness() as i32))
+            });
+            if fits == Some(Some(true)) { gdi::invalidate(hwnd) } else { super::ui_call(super::place_bars) }
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -2390,6 +2429,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             LRESULT(1)
         }
+        // In the middle of a drawing, by which it moved: what is asked of the app now is not answered, and the dock would be put
+        // back where it shows, and stay there.
+        WM_DPICHANGED if with_app(|_| ()).is_none() => {
+            super::ui_call(super::place_bars);
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
             place(hwnd, shell, false);
@@ -2495,6 +2540,21 @@ mod gesture_tests {
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn a_window_on_another_screen_changes_docks() {
+        let t = |n: usize| Task { hwnd: HWND(n as *mut _), title: String::new(), pid: 1, exe: None, minimized: false };
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let main = r(0, 0, 1920, 1080);
+        let list = [t(1), t(2)];
+        // Beside, below, above, to the left; larger ones too.
+        for other in [r(1920, 0, 4480, 1440), r(0, 1080, 1920, 2160), r(-300, -1440, 2260, 0), r(-1080, -400, 0, 1520)] {
+            assert!(!same_docks((&list, &[main, main]), (&list, &[main, other])) && !same_docks((&list, &[main, other]), (&list, &[main, main])));
+            assert!(same_docks((&list, &[main, other]), (&list, &[main, other])));
+        }
+        assert!(same_docks((&list, &[]), (&list, &[])), "every dock shows them all");
+        assert!(!same_docks((&list, &[]), (&list, &[main, main])), "from now on each its own");
     }
 
     #[test]

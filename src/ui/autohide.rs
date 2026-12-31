@@ -281,7 +281,7 @@ pub fn poll() {
         let host = super::screens::host().filter(|_| panel);
         let mut held = false;
         if a.dock_reveal.enabled {
-            let t = gdi::px(a.taskbar.hwnd, super::taskbar::thickness() as i32);
+            let t = gdi::px_on(&ds, super::taskbar::thickness() as i32);
             let shown = a.dock_reveal.t.target() > 0.5;
             let over = at_edge(&ds, cfg.dock_edge, &pt, 2) || (shown && at_edge(&ds, cfg.dock_edge, &pt, t));
             let keep = a.launcher.open || a.peek.showing() || host == Some(Host::Dock) || (shown && menu);
@@ -291,7 +291,7 @@ pub fn poll() {
             }
         }
         if a.bar_reveal.enabled {
-            let t = gdi::px(a.topbar.hwnd, super::topbar::thickness() as i32);
+            let t = gdi::px_on(&bs, super::topbar::thickness() as i32);
             let shown = a.bar_reveal.t.target() > 0.5;
             let over = at_edge(&bs, cfg.bar_edge, &pt, 2) || (shown && at_edge(&bs, cfg.bar_edge, &pt, t));
             let keep = host == Some(Host::Bar) || (shown && menu);

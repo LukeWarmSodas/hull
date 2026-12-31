@@ -178,6 +178,7 @@ pub fn run(part: &str, args: &[String]) {
         "panels" => panels(),
         "glass" => glass(),
         "fullscreen" => fullscreen(),
+        "settings" => settings(),
         "speed" => speed(),
         "frames" => frames(),
         "commands" => commands(),
@@ -199,7 +200,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1914,19 +1915,22 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(1500));
     check("an ordinary maximized window hides none", shown() == all, format!("{} of {all} show", shown()));
     small();
-    ask(|| {
-        ui::with_app(|a| {
-            // Out as if just reached for, with the whole of their delay before them.
-            for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
-                *r = ui::autohide::Reveal::new();
-                r.enabled = true;
-            }
-            ui::gdi::invalidate(a.taskbar.hwnd);
-            ui::gdi::invalidate(a.topbar.hwnd);
+    // Out as if just reached for, with the whole of their delay before them.
+    let come_out = || {
+        ask(|| {
+            ui::with_app(|a| {
+                for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
+                    *r = ui::autohide::Reveal::new();
+                    r.enabled = true;
+                }
+                ui::gdi::invalidate(a.taskbar.hwnd);
+                ui::gdi::invalidate(a.topbar.hwnd);
+            });
+            ui::autohide::wake();
         });
-        ui::autohide::wake();
-    });
-    std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    come_out();
     let out = places();
     wear(WS_POPUP, screen);
     let hid = wait_until(2000, || shown() == 0);
@@ -1936,6 +1940,169 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(300));
     let at = |r: [RECT; 2]| r.map(|r| r.top);
     check("auto-hidden and out when covered: away after it", out[0].top < away[0].top - 20 && out[1].top > away[1].top + 20 && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
+
+    // Hidden as on a PC with several screens: past the edge there could be another one.
+    ui::screens::TRYING.store(true, std::sync::atomic::Ordering::SeqCst);
+    ask(ui::place_bars);
+    std::thread::sleep(Duration::from_millis(500));
+    let kept = places();
+    let inside = |r: &RECT| r.left >= screen.left && r.top >= screen.top && r.right <= screen.right && r.bottom <= screen.bottom;
+    let speck = |r: &RECT| r.right - r.left == 1 && r.bottom - r.top == 1;
+    check("beside other screens: hidden within its own", kept.iter().chain([&frame_of(w!("HullIsland"))]).all(|r| inside(r) && speck(r)), format!("dock {}, bar {}, island {}", fmt(kept[0]), fmt(kept[1]), fmt(frame_of(w!("HullIsland")))));
+    // Its strip is under the pointer there, not the dock or the bar.
+    let under = |x: i32, y: i32| util::class_name(unsafe { WindowFromPoint(POINT { x, y }) });
+    let ends = [(screen.left, screen.bottom - 1), ((screen.left + screen.right) / 2, screen.bottom - 1), (screen.left, screen.top), ((screen.left + screen.right) / 2, screen.top)].map(|(x, y)| under(x, y));
+    check("the edge can be touched all along", ends.iter().all(|c| c == "HullEdge"), format!("{ends:?}"));
+    come_out();
+    let again = places();
+    check("out as ever", again == out, format!("dock {} and bar {}, were {} and {}", fmt(again[0]), fmt(again[1]), fmt(out[0]), fmt(out[1])));
+    std::thread::sleep(Duration::from_millis(3500));
+    let gone = places();
+    check("and hidden within it again after sliding", gone == kept, format!("dock {}, bar {}", fmt(gone[0]), fmt(gone[1])));
+    ui::screens::TRYING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Hull's own Settings is snapped and maximized as any other window: dragged with the real mouse, and with Win+arrows.
+fn settings() {
+    let driver = std::thread::spawn(|| {
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        settings_checks();
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(120), ..Default::default() });
+    let _ = driver.join();
+    finish();
+}
+
+fn settings_checks() {
+    use sys::snap::{Zone, work_area, zone_rect};
+    if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+        check("setup", false, "Hull did not start");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    // Its layouts, without the rest of what Hull takes over. Beside Explorer the edges are Windows' own.
+    ui::DRAGS.store(true, std::sync::atomic::Ordering::SeqCst);
+    // A new one each time: in the middle, with its own size.
+    let open = || {
+        ask(ui::settings::close);
+        wait_until(2000, || !visible(w!("HullSettings")));
+        ask(|| ui::settings::open_at("dock"));
+        let h = ours(w!("HullSettings"));
+        wait_until(2000, || visible(w!("HullSettings")) && fg() == h);
+        std::thread::sleep(Duration::from_millis(500));
+        h
+    };
+    let h = open();
+    let own = frame(h);
+    let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
+    let work = work_area(h);
+    if !check("setup", visible(w!("HullSettings")) && fg() == h, format!("Settings in front, {} of {}", fmt(own), fmt(work))) {
+        return;
+    }
+    // A bare part of its header, where nothing lies over it.
+    let grab = || {
+        let r = frame(h);
+        let at = |x: i32, y: i32| unsafe { SendMessageW(h, WM_NCHITTEST, None, Some(LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize))).0 == HTCAPTION as isize && GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == h };
+        (r.top..r.top + (r.bottom - r.top) / 3).step_by(12).find_map(|y| (3..8).map(|i| r.left + (r.right - r.left) * i / 10).find(|x| at(*x, y) && at(*x, y + 8)).map(|x| (x, y + 4)))
+    };
+    // By its header along `way`, and let go at the end of it.
+    let drag = |way: &[(i32, i32)]| {
+        let Some(mut from) = grab() else { return false };
+        point(from.0, from.1, Default::default());
+        std::thread::sleep(Duration::from_millis(100));
+        point(from.0, from.1, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(100));
+        for to in way {
+            for i in 1..=12 {
+                point(from.0 + (to.0 - from.0) * i / 12, from.1 + (to.1 - from.1) * i / 12, Default::default());
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            from = *to;
+        }
+        point(from.0, from.1, MOUSEEVENTF_LEFTUP);
+        true
+    };
+    let whole = || ask(ui::settings::whole).unwrap_or_default();
+    let there = |name: &str, want: RECT, zoomed: bool| {
+        let ok = wait_until(2500, || near(frame(h), want) && unsafe { IsZoomed(h) }.as_bool() == zoomed);
+        std::thread::sleep(Duration::from_millis(300));
+        let (fits, zoom) = whole();
+        check(name, ok && fits, format!("window {} want {}, maximized {}; drawn as large as that {fits}, at {:.0}%", fmt(frame(h)), fmt(want), unsafe { IsZoomed(h) }.as_bool(), zoom * 100.0));
+    };
+    let (middle, half) = (((work.left + work.right) / 2, (work.top + work.bottom) / 2), |x: f32| zone_rect(work, Zone(x, 0.0, 0.5, 1.0)));
+    let away = |name: &str| {
+        let dragged = drag(&[middle]);
+        let back = wait_until(2500, || size(frame(h)) == size(own));
+        std::thread::sleep(Duration::from_millis(300));
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        let r = frame(h);
+        let held = p.x > r.left && p.x < r.right && p.y > r.top && p.y < (r.top + r.bottom) / 2;
+        check(name, dragged && back && held && whole() == (true, 1.0), format!("window {}, it was {}; the pointer on it {held}", fmt(r), fmt(own)));
+    };
+    for (edge, to, want, zoomed) in [("left", (work.left, middle.1), half(0.0), false), ("right", (work.right - 1, middle.1), half(0.5), false), ("top", (middle.0, work.top), work, true)] {
+        let h = open();
+        let dragged = drag(&[to]);
+        there(&format!("dragged to the {edge}"), want, zoomed);
+        if !dragged {
+            check("its header can be grabbed", false, format!("nothing to hold in {}", fmt(frame(h))));
+        }
+        away(&format!("dragged away from the {edge}: its own size again"));
+    }
+
+    // Hull's layouts at the top: the upper left quarter of the fifth.
+    open();
+    let top = (middle.0, work.top + ui::gdi::px(h, 30));
+    if let Some(from) = grab() {
+        point(from.0, from.1, Default::default());
+        std::thread::sleep(Duration::from_millis(100));
+        point(from.0, from.1, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(100));
+        let glide = |a: (i32, i32), b: (i32, i32)| {
+            for i in 1..=12 {
+                point(a.0 + (b.0 - a.0) * i / 12, a.1 + (b.1 - a.1) * i / 12, Default::default());
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        glide(from, top);
+        let offered = wait_until(1500, || visible(w!("HullSnap")));
+        std::thread::sleep(Duration::from_millis(300));
+        let p = ask(|| ui::snap_picker::zone_middle(4, 0)).flatten().unwrap_or(top);
+        glide(top, p);
+        std::thread::sleep(Duration::from_millis(300));
+        point(p.0, p.1, MOUSEEVENTF_LEFTUP);
+        check("dragged to the top it is offered the layouts", offered, format!("the picker shows {offered}, the quarter at {p:?}"));
+        there("let go on one of their places", zone_rect(work, Zone(0.0, 0.0, 0.5, 0.5)), false);
+        away("dragged away from there: its own size again");
+    } else {
+        check("dragged to the top it is offered the layouts", false, "nothing of its header to hold");
+    }
+
+    for (vk, name, want, zoomed) in [(0x25u16, "Win+Left", half(0.0), false), (0x27, "Win+Right", half(0.5), false), (0x26, "Win+Up", work, true)] {
+        open();
+        // In Shell mode they are Hull's own, which this test does not turn on.
+        if explorer_is_shell() {
+            chord(WIN, vk);
+            there(name, want, zoomed);
+        }
+    }
+    if explorer_is_shell() {
+        chord(WIN, 0x28);
+        let back = wait_until(2500, || size(frame(h)) == size(own));
+        std::thread::sleep(Duration::from_millis(300));
+        check("Win+Down after it: its own size again", back && whole() == (true, 1.0), format!("window {}, it was {}", fmt(frame(h)), fmt(own)));
+    }
+    ask(ui::settings::close);
 }
 
 /// Where one of Hull's own windows is, whatever is drawn in it.

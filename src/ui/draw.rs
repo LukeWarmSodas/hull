@@ -1339,6 +1339,9 @@ pub struct Surface {
     grounds: Vec<Ground>,
     /// Where on the screen it was handed over last, and how much of it is seen.
     shown: Option<(i32, i32, f32)>,
+    /// The screen it is cut off at (see `screens::keep_on`), and the corner of the picture that is seen then.
+    within: Option<RECT>,
+    from: (i32, i32),
 }
 
 impl Surface {
@@ -1358,7 +1361,14 @@ impl Surface {
             drew: std::time::Instant::now(),
             grounds: Vec::new(),
             shown: None,
+            within: None,
+            from: (0, 0),
         }
+    }
+
+    /// From the next `present` on, nothing of it is seen outside `screen` (None: it may be anywhere).
+    pub fn keep_on(&mut self, screen: Option<RECT>) {
+        self.within = screen;
     }
 
     pub fn set_zoom(&mut self, zoom: f32) {
@@ -1522,8 +1532,15 @@ impl Surface {
     /// Hands the picture over where it is, or only the pixels in `part`: Windows has the rest.
     fn hand(&mut self, part: Option<RECT>) {
         let Some((x, y, alpha)) = self.shown else { return };
+        let kept = self.within.map(|s| super::screens::keep_on(RECT { left: x, top: y, right: x + self.w, bottom: y + self.h }, s));
+        let (at, size, from, alpha) = match kept {
+            Some(k) => (POINT { x: k.window.left, y: k.window.top }, SIZE { cx: k.window.right - k.window.left, cy: k.window.bottom - k.window.top }, POINT { x: k.from.0, y: k.from.1 }, if k.seen { alpha } else { 0.0 }),
+            None => (POINT { x, y }, SIZE { cx: self.w, cy: self.h }, POINT::default(), alpha),
+        };
+        self.from = (from.x, from.y);
+        // All of it is new where another part of it is seen.
+        let part = part.filter(|_| kept.is_none());
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
-        let (at, size, from) = (POINT { x, y }, SIZE { cx: self.w, cy: self.h }, POINT::default());
         let how = UPDATELAYEREDWINDOWINFO {
             cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             pptDst: &at,
@@ -1538,7 +1555,12 @@ impl Surface {
         unsafe {
             let _ = UpdateLayeredWindowIndirect(self.hwnd, &how);
         }
-        super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
+        if from == POINT::default() {
+            super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
+        } else {
+            let there: Vec<Ground> = self.grounds.iter().map(|g| Ground { x: g.x - from.x as f32, y: g.y - from.y as f32, ..*g }).collect();
+            super::glass::follow(self.hwnd, &there, alpha.clamp(0.0, 1.0));
+        }
         if super::film::on() {
             super::film::drew(self.hwnd, x, y, alpha);
         }
@@ -1561,6 +1583,11 @@ impl Surface {
         if super::film::on() {
             super::film::drew(self.hwnd, x, y, alpha);
         }
+    }
+
+    /// Mouse pixels to DIPs of the picture, also while only a part of it is seen (see `keep_on`).
+    pub fn spot(&self, x: i32, y: i32) -> (f32, f32) {
+        self.dip(x + self.from.0, y + self.from.1)
     }
 
     /// Mouse pixels to DIPs.

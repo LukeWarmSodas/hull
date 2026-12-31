@@ -420,10 +420,11 @@ pub fn start(hwnd: HWND) {
 pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let cfg = config::get();
     let edge = cfg.bar_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
     let main = with_app(|a| a.topbar.hwnd == hwnd).unwrap_or(true);
     let s = if main { gdi::screen() } else { with_app(|a| a.topbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
-    let s = super::beside_other(s, false, hwnd);
+    // By its screen's scaling: a new one is not there yet.
+    let t = gdi::px_on(&s, thickness() as i32);
+    let s = super::beside_other(s, false);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         strip
@@ -446,7 +447,7 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
 /// The main bar is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
 pub fn first_look(hwnd: HWND) {
     refresh();
-    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), false, hwnd), config::get().bar_edge, gdi::px(hwnd, thickness() as i32));
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), false), config::get().bar_edge, gdi::px(hwnd, thickness() as i32));
     if !put(hwnd, strip, false) {
         with_app(render);
         draw::show(hwnd, true, false);
@@ -456,23 +457,24 @@ pub fn first_look(hwnd: HWND) {
 /// Moves a bar to its strip. Whether a full-screen app covers it.
 fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     let edge = config::get().bar_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
+    let t = if edge.vertical() { rc.right - rc.left } else { rc.bottom - rc.top };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let ((x, y), covered) = with_app(|a| {
-        let covered = a.topbar.view(hwnd).is_some_and(|v| {
+    let (to, covered) = with_app(|a| {
+        let main = a.topbar.hwnd == hwnd;
+        let (covered, s) = a.topbar.view(hwnd).map_or((false, gdi::screen()), |v| {
             v.rest = rc;
-            v.hidden_for_fullscreen
+            (v.hidden_for_fullscreen, if main { gdi::screen() } else { v.monitor })
         });
         a.topbar.away = None;
-        (a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
+        (super::screens::put_at(rc, a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), covered)
     })
-    .unwrap_or(((rc.left, rc.top), false));
+    .unwrap_or((rc, false));
     if work_area {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE);
     }
     covered
 }
@@ -1648,6 +1650,7 @@ fn render_view(a: &mut App, vi: usize) {
     let off = ((1.0 - reveal) * (total + 4.0) * scale) as i32;
     if !v.hidden_for_fullscreen {
         let (x, y) = slid(rest, edge, off);
+        v.surf.keep_on(super::screens::bounds(if main { gdi::screen() } else { v.monitor }, off));
         v.surf.present(x - v.surf.px(edges.0), y - v.surf.px(edges.1), 1.0);
     }
     if moving {
@@ -1933,7 +1936,7 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
 fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
     with_app(|a| {
         let v = a.topbar.view(hwnd)?;
-        let (dx, dy) = v.surf.dip(x, y);
+        let (dx, dy) = v.surf.spot(x, y);
         v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(r, h)| (*h, *r))
     })
     .flatten()
@@ -2636,6 +2639,16 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        // On its screen, or that screen's scaling is another one now.
+        WM_DPICHANGED => {
+            let fits = with_app(|a| {
+                let v = a.topbar.view(hwnd)?;
+                let t = if config::get().bar_edge.vertical() { v.rest.right - v.rest.left } else { v.rest.bottom - v.rest.top };
+                Some(t == gdi::px_on(&v.monitor, thickness() as i32))
+            });
+            if fits == Some(Some(true)) { gdi::invalidate(hwnd) } else { super::ui_call(super::place_bars) }
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -2658,6 +2671,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             if wparam.0 == 1 {
                 place(hwnd, false, false);
             }
+            LRESULT(0)
+        }
+        // See the dock's.
+        WM_DPICHANGED if with_app(|_| ()).is_none() => {
+            super::ui_call(super::place_bars);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {

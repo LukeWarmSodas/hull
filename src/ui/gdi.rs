@@ -17,6 +17,17 @@ pub fn px(hwnd: HWND, v: i32) -> i32 {
     v * dpi(hwnd) / 96
 }
 
+/// `v` device-independent pixels at the scaling of screen `s`: for a window that may not be on it yet.
+pub fn px_on(s: &RECT, v: i32) -> i32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (0u32, 0u32);
+    unsafe {
+        let m = MonitorFromRect(s, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    v * if x == 0 { 96 } else { x as i32 } / 96
+}
+
 /// A window's rectangle on screen (pixels).
 pub fn window_rect(h: HWND) -> RECT {
     let mut r = RECT::default();
