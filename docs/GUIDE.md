@@ -184,6 +184,13 @@ The Settings window has eleven pages:
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
 
+**Start when I sign in** (Settings > System) makes a task in Windows' Task Scheduler (`Hull_` and your account's number), which
+starts Hull as soon as you sign in. Windows starts the apps in Task Manager's "Startup apps" list only many seconds later, so
+Hull is not in that list: switch it off in Hull's Settings. An older Hull's entry in that list is moved to the task once the new
+Hull has run for two minutes, unless you had switched it off there: then it stays off. Where Windows does not let Hull make
+the task, the entry in the list does the work. `hull probe sign-in` says which of the two is there. Should Hull ever not come
+up, `Get-ScheduledTask Hull_* | Unregister-ScheduledTask` in PowerShell takes the task away.
+
 **Updates** (Settings > Updates and about; `[updates] automatic`) are off at first, and Hull then goes online only when you
 press Check. The other two choices ask GitHub once a day for a newer release:
 
@@ -520,7 +527,7 @@ While a window that runs as administrator is in front, Windows tells Hull of no 
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
 Other commands: `hull selftest <part>` (see below), `hull probe <part>` (tries one part with no UI: mode, tasks, apps, search, audio, brightness, status,
-notify, startup, taskbars, tray, update, limits, pins, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
+notify, startup, sign-in, taskbars, tray, update, limits, pins, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
 `hull settings`, `hull stop`, `hull --restore` (brings Explorer's taskbar back if anything went wrong), `hull --shots <folder>` (saves a picture of each
 window and quits; nothing is taken over). `--shots <folder> use-clipboard`, run twice with `LOCALAPPDATA` naming a folder with `hull-test` in its path, tells whether
 saved clipboard entries come back. `--shots <folder> use-settings` tries the Settings window out, only with
