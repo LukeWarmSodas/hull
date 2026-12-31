@@ -1863,6 +1863,15 @@ fn rect_of(which: Act) -> Option<R> {
     with_app(|a| a.quick.hits.iter().find(|(_, h)| *h == which).map(|(r, _)| *r)).flatten()
 }
 
+/// The next page of controls, or the one before (the controller's shoulder buttons), the mark on its first control.
+pub fn turn(d: i32) {
+    let Some((detail, page)) = with_app(|a| (a.quick.detail, a.quick.page)) else { return };
+    if detail.is_none() {
+        go_page(page as i32 + d, false);
+        with_app(|a| (a.quick.key, a.quick.going) = (None, Some(Go::First)));
+    }
+}
+
 /// Tab, an arrow, Home or End: to another control, along a slider, or to another page.
 fn go(to: Go) {
     let Some((hits, key, detail, page)) = with_app(|a| (a.quick.hits.clone(), key_of(&a.quick), a.quick.detail, a.quick.page)) else { return };

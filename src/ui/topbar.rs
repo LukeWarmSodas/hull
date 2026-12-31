@@ -2382,6 +2382,24 @@ pub fn feel(hwnd: HWND, x: i32, y: i32) -> Option<super::touch::Feel> {
     })
 }
 
+/// What there is to press on every bar that shows, for the controller. (A slider has its item beside it.)
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let views = a.topbar.views.iter().filter(|v| gdi::visible(v.hwnd) && !v.hidden_for_fullscreen);
+    views
+        .flat_map(|v| {
+            let corner = (v.rest.left - v.surf.px(v.lead.0), v.rest.top - v.surf.px(v.lead.1));
+            v.hits.iter().filter(|h| !matches!(h.1, Hit::Slide(_))).map(move |(r, h)| super::pad::Spot::new(v.hwnd, corner, v.surf.scale, *r, h))
+        })
+        .collect()
+}
+
+/// The icons in the tray's panel, for the controller.
+pub fn tray_spots(a: &App) -> Vec<super::pad::Spot> {
+    let f = &a.topbar.flyout;
+    let w = gdi::window_rect(f.hwnd);
+    f.hits.iter().map(|(r, i)| super::pad::Spot::new(f.hwnd, (w.left, w.top), f.surf.scale, *r, i)).collect()
+}
+
 pub fn on(hwnd: HWND, x: i32, y: i32) -> bool {
     hit_at(hwnd, x, y).is_some()
 }

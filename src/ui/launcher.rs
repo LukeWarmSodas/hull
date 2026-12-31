@@ -1346,6 +1346,11 @@ pub fn scrolled() -> f32 {
     with_app(|a| a.launcher.scroll.target()).unwrap_or(0.0)
 }
 
+/// What is in the box (read by the self-test).
+pub fn words() -> String {
+    with_app(|a| a.launcher.line.text.clone()).unwrap_or_default()
+}
+
 /// The touch keyboard has come over the lower half of the screen: the panel goes to the top, with its rows under the box.
 pub fn over_keyboard() {
     with_app(|a| {

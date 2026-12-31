@@ -500,6 +500,14 @@ fn render(a: &mut App) {
     }
 }
 
+/// What there is to press, for the controller: the day that is chosen first.
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let c = &a.calendar;
+    let mut v: Vec<_> = c.hits.iter().collect();
+    v.sort_by_key(|h| !matches!(h.1, Hit::Day(k) if day_number(c.shown, k.rem_euclid(100) as u32, if k < 0 { -1 } else { k / 100 }) == c.day));
+    v.into_iter().map(|(r, h)| super::pad::Spot::new(c.hwnd, c.origin, c.surf.scale, *r, h)).collect()
+}
+
 fn hit_at(x: i32, y: i32) -> Option<Hit> {
     with_app(|a| {
         let (dx, dy) = a.calendar.surf.dip(x, y);

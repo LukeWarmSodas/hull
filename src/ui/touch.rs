@@ -446,11 +446,13 @@ const MADE_OF_TOUCH: usize = 0xFF51_5700;
 pub fn pre_translate(m: &MSG) -> bool {
     match m.message {
         WM_MOUSEMOVE | WM_NCMOUSEMOVE => {
+            // A mouse that lies still says nothing while the controller is used.
+            let lies = super::pad::live() && !mouse_went();
             mouse_moved();
-            false
+            lies
         }
-        // The mouse is not on the window a finger is on, and Windows says so.
-        LEAVE => FINGER.with(|f| f.borrow().as_ref().is_some_and(|f| f.hwnd == m.hwnd)),
+        // The mouse is not on the window a finger is on (or the controller), and Windows says so.
+        LEAVE => super::pad::rests_on(m.hwnd) || FINGER.with(|f| f.borrow().as_ref().is_some_and(|f| f.hwnd == m.hwnd)),
         WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => pointer(m.hwnd, m.message, m.wParam.0, util::lparam_point(m.lParam)),
         _ => false,
     }
@@ -533,8 +535,34 @@ fn point(x: i32, y: i32) -> LPARAM {
     LPARAM(util::makelong(x as i16 as u16, y as i16 as u16) as i32 as isize)
 }
 
+// The controller (see `pad`) is a pointer of the same kind: it is said to be somewhere, and the mouse stays where it is.
+
+/// The controller is used, and the pointer said to be here, until the mouse moves.
+pub fn by_pad(at: (i32, i32)) {
+    remember_mouse();
+    AT.set(Some(at));
+}
+
+/// Nothing is said to be anywhere any more.
+pub fn forget() {
+    AT.set(None);
+}
+
+/// Whether the mouse moved since it was looked at last.
+pub fn mouse_went() -> bool {
+    MOUSE.get() != mouse()
+}
+
+/// Sends a window what a mouse would have. `local`: the same place in the window, which may still be on its way there.
+pub fn say(hwnd: HWND, msg: u32, at: (i32, i32), local: (i32, i32)) {
+    AT.set(Some(at));
+    unsafe {
+        SendMessageW(hwnd, msg, Some(WPARAM(0)), Some(point(local.0, local.1)));
+    }
+}
+
 /// Nothing is under the pointer any more.
-fn leave(hwnd: HWND) {
+pub fn leave(hwnd: HWND) {
     unsafe {
         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(0)), Some(point(-1, -1)));
         SendMessageW(hwnd, LEAVE, None, None);
@@ -715,7 +743,7 @@ fn steps(by: f32, rest: &mut f32) -> i32 {
     whole
 }
 
-fn wheel(hwnd: HWND, across: bool, by: i32, at: (i32, i32)) {
+pub fn wheel(hwnd: HWND, across: bool, by: i32, at: (i32, i32)) {
     SCROLLS.set(true);
     unsafe {
         SendMessageW(hwnd, if across { WM_MOUSEHWHEEL } else { WM_MOUSEWHEEL }, Some(WPARAM((util::makelong(0, by.clamp(-32000, 32000) as i16 as u16)) as usize)), Some(point(at.0, at.1)));

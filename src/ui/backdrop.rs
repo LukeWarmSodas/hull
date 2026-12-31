@@ -8,8 +8,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::gdi;
 
+pub const CLASS: &str = "HullBackdrop";
+
 pub fn create() -> HWND {
-    let h = gdi::popup(gdi::register_class("HullBackdrop", Some(proc_)), Default::default());
+    let h = gdi::popup(gdi::register_class(CLASS, Some(proc_)), Default::default());
     place(h);
     h
 }

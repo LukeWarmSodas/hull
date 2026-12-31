@@ -36,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 85] = [
+pub const COMMANDS: [Command; 86] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -45,6 +45,7 @@ pub const COMMANDS: [Command; 85] = [
     cmd(OPEN, "clipboard", "Clipboard history", icon::CLIPBOARD, &["Win+V"]),
     cmd(OPEN, "shelf", "Shelf", icon::SHELF, &[]),
     cmd(OPEN, "overview", "Task View", icon::GRID, &["Win+Tab"]),
+    cmd(OPEN, "dock", "Go to the dock", icon::DOCK, &[]),
     cmd(OPEN, "files", "File manager", icon::FOLDER, &["Win+E"]),
     cmd(OPEN, "wifi-networks", "Wi-Fi networks", icon::WIFI, &[]),
     cmd(OPEN, "bluetooth-devices", "Bluetooth devices", icon::BLUETOOTH, &[]),
@@ -192,6 +193,7 @@ pub fn is_open(id: &str) -> Option<bool> {
             "color-picker" => a.picker.open || a.picker.picking(),
             "overview" => a.overview.open,
             "power-menu" => a.power.open,
+            "dock" => super::pad::is_open(),
             _ => return None,
         })
     })
@@ -226,6 +228,7 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
         "shelf" => super::shelf::toggle(),
         "color-picker" => super::picker::toggle(),
         "overview" => super::overview::toggle(),
+        "dock" => super::pad::by_command(),
         "files" => super::opening::start("the file manager", Default::default(), || {
             sys::apps::open_file_manager();
             Ok(())

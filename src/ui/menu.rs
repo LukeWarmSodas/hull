@@ -213,6 +213,11 @@ pub fn warm(a: &mut App) {
     render(a);
 }
 
+/// Whether a row is chosen.
+pub fn chosen() -> bool {
+    with_app(|a| a.menu.sel.is_some()).unwrap_or(false)
+}
+
 /// Closes it (the close animation runs; `closed` runs now).
 pub fn close() {
     let closed = with_app(|a| {
