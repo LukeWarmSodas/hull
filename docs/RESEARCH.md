@@ -145,6 +145,28 @@ parses the documented part only and never drops a message it cannot parse: it re
 **Known limits:** a normal window belongs to one virtual desktop, so on a second virtual desktop the user would see Explorer's
 desktop (RustyFiles' finding). Showing on every desktop needs an undocumented interface.
 
+**A menu of Hull's own on Explorer's desktop** (`sys::desk_click`, build 26300). Without a DLL in Explorer only a low-level mouse
+hook can take the right click. What was found:
+
+- `WindowFromPoint` tells the desktop from what covers it, in about 2 µs, also when the window there belongs to a program that
+  hangs: safe in the hook. Over the desktop it gives the `SysListView32`, and the `SHELLDLL_DefView` around it while the icons are
+  hidden (the list is then an invisible window, and still knows its icons).
+- Where the icons are comes from outside through `IAccessible` on that list, names included: about 0.2 ms for each icon
+  (UI Automation took 6 ms for the same ten). `accHitTest` answers for one point in at most 0.9 ms. Compared at each 24th pixel of the
+  screen, no icon was outside its rectangle. All of this waits for Explorer, so none of it is done in the hook.
+- **Explorer does not tell when icons move.** A list view of the same `comctl32` sends WinEvents when an item is added, deleted or
+  selected, none when one is moved, arranged, or given other spacing. So the places are read again when the pointer comes to
+  the desktop, after a button or the wheel was used there, and once a second while the pointer moves on it. Before that
+  is done, the click is Windows'.
+- **Press and release belong together.** The decision has to be there as the button goes down: Explorer waits for the release of a
+  press it has seen. To take every press and hand it on when an icon is under it would break dragging with the right button.
+  It is done only when Explorer names an icon at a point Hull had taken for free, which needs one to come there unheard.
+- "Show more options" is the click sent again, with Shift, which has Windows 11 show the long menu at once.
+- What the menu does is not Explorer's own background menu: that would load the other programs' menu entries into Hull. A folder is made in the
+  known folder, and Explorer's `ShellFolderView` is asked to open its name for typing; files are pasted with `IFileOperation`.
+- Windows takes a hook away with its process, so nothing has to be given back when Hull dies. While it is there every movement
+  of the mouse passes through Hull's thread, which is why it is there only while the setting is on.
+
 **Difficulty:** medium (easy for a first version; icon positions, drag and drop and context menus take the time).
 
 ### 4. Start, launcher and search

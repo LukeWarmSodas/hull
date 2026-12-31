@@ -20,7 +20,8 @@ layered window, so corners are rounded, shadows are soft and clicks pass through
 | Hull Settings | An app window of its own, in the dock and Alt+Tab, that can be resized. Six pages (Layout, Look, Control centre, Notifications, Shortcuts, System), a search over every setting, a picture of the screen to arrange the dock and the top bar in, a colour picker, a mark on what was changed, and Undo. See Settings below |
 | Alt+Tab | A grid of cards with each program's icon; the light flows from card to card. Alt+` does the same with only the windows of the app in front |
 
-The desktop is Windows' own: Hull covers nothing of it. (In Shell mode, where Explorer does not run, Hull shows only the
+The desktop is Windows' own: Hull covers nothing of it, and takes a right click on it only when you ask for that (see
+"A menu of Hull's own on the desktop"). (In Shell mode, where Explorer does not run, Hull shows only the
 wallpaper.)
 
 Hull draws on the processor, not the graphics card: that takes less memory and is faster here (see `ON_THE_CPU` in
@@ -123,6 +124,9 @@ off = []                 # accounts taken away
 [popups]
 dnd = false              # do not disturb: notifications go quietly to the panel
 
+[desktop]
+menu = false             # true: a right click on the empty desktop opens Hull's own menu
+
 [clipboard]
 history = true           # Win+V lists what was copied
 max_entries = 200        # 10 to 1000; pinned ones do not count
@@ -173,7 +177,7 @@ The Settings window has eleven pages:
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
-| System | What Hull replaces, starting at sign-in, the `hull` command, restart and quit |
+| System | What Hull replaces, its own menu on the desktop, starting at sign-in, the `hull` command, restart and quit |
 | Updates and about | Updates, and the settings file |
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
@@ -564,6 +568,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
 | `hull selftest desktops [--five]` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. One step and several at once end where asked, and how long each takes is said; `--five` opens what is missing of five desktops for that, and closes it again. Takes nothing over; needs two desktops, and changes between them for about half a minute (with `--five`, a minute) |
+| `hull selftest desktop-menu` | With the real mouse: a right click on the empty desktop opens Hull's menu alone; "Show more options", Shift, a file or folder (when one shows) and the setting switched off open Windows'; how long each takes to be there. Minimizes every window for about half a minute and brings them back; changes no files |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
 | `hull selftest panels` | With 14 sample notifications: Win+N opens the panel, the wheel scrolls it, Clear all empties it (Windows' real list is not touched); Win+A and Esc open and close the control centre; Settings opens, is listed as an app, and closes |
@@ -740,6 +745,22 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   out onto the bar or the dock stays in the control centre too. A control on the bar dragged into the control
   centre leaves the bar. Round toggles go four to a row, wide ones two to a row, sliders and the rest across. Each is
   saved to `[control_centre] controls`, and `[dock] left` / `right` hold the dock's ends.
+
+## A menu of Hull's own on the desktop
+
+Off at first; Settings > System > "Hull's menu on the desktop" (`[desktop] menu`) switches it on. A right click on an empty part
+of the desktop then opens a short menu that is there at once: New folder, Paste (while files are on the clipboard), Display
+settings, Personalise, Hull settings.
+
+- **Windows' full menu**, with what other programs add to it, is the last row, "Show more options". Shift with the right click
+  opens it straight away.
+- **Files and folders** on the desktop keep Windows' menu, and so does the menu key. So does a click right after the pointer
+  has come to the desktop or an icon was moved: Hull takes a click only once it knows where the icons are (a moment), and leaves
+  Windows any it is not sure of.
+- **New folder** has Explorer ask for its name, as Windows' own does, but the folder goes to the next free place, not to the
+  pointer. **Paste** is for files; Windows asks and shows the progress.
+- While it is on, Hull hears the mouse (a hook that only looks at right clicks, and at whether the pointer is on the desktop).
+  Off, or once Hull has ended, however it ended, there is none, and the desktop is as it always was.
 
 ## Windows' volume and brightness pop-up
 
