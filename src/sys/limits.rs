@@ -744,7 +744,9 @@ mod tests {
     #[test]
     fn claude_code_is_connected_without_touching_the_rest() {
         let line = status_line();
-        assert!(line.ends_with("hull.com limits claude\"}") && !line.contains('\\'), "{line}");
+        // Built in a folder with a space in its name, the program's path stands in quotes.
+        let bare = line.replace("\\\"", "");
+        assert!(bare.ends_with("hull.com limits claude\"}") && !bare.contains('\\'), "{line}");
         for old in [None, Some(""), Some("{}"), Some("{ }"), Some("{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n"), Some("\u{feff}{\"a\":1}")] {
             assert_eq!(link_in(old), Link::Can);
             let new = with_line(old, &line).unwrap();
