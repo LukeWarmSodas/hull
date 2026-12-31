@@ -3318,6 +3318,38 @@ fn dock() {
             std::thread::sleep(Duration::from_millis(500));
             check("with two windows, a click minimizes the one in front", one, format!("{one}, the other is left {}; in front before: {before}", !iconic(dummy)));
         }
+        // A tile for every window: each is its own window's.
+        let own = ask(|| (*ui::config::get()).clone()).unwrap_or_default();
+        ask(|| {
+            let c = ui::config::Config { dock_separate_windows: true, dock_hide_minimized: false, ..(*ui::config::get()).clone() };
+            ui::config::preview(&c);
+        });
+        point(700, 100, Default::default());
+        std::thread::sleep(Duration::from_millis(900));
+        let of = |h: HWND| {
+            let h = h.0 as isize;
+            ask(move || ui::taskbar::tile_of_window(h)).flatten()
+        };
+        match (of(dummy), of(second)) {
+            (Some(a), Some(b)) => {
+                for h in [dummy, second] {
+                    focus(h);
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                click(b);
+                let away = wait_until(1500, || iconic(second)) && !iconic(dummy);
+                std::thread::sleep(Duration::from_millis(500));
+                click(b);
+                let back = wait_until(1500, || !iconic(second) && fg() == second);
+                std::thread::sleep(Duration::from_millis(500));
+                click(a);
+                let other = wait_until(1500, || fg() == dummy) && !iconic(second);
+                check("with a tile for every window, a click is for its own window", a != b && away && back && other, format!("two tiles {}, minimized {away}, back {back}, the other to the front {other}", a != b));
+            }
+            _ => _ = check("with a tile for every window, a click is for its own window", false, "no tile for a test window"),
+        }
+        ask(move || ui::config::preview(&own));
+        std::thread::sleep(Duration::from_millis(600));
         let _ = second_proc.kill();
 
         // Started from the dock and from search.

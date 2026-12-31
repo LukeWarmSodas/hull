@@ -173,6 +173,16 @@ fn tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Til
 
 /// As `tiles`, with the minimized windows whatever the settings say (pinned apps not running show on every dock).
 fn all_tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Tile> {
+    let slots = |s| if super::config::get().dock_separate_windows { super::pins::apart(s) } else { s };
+    laid(tb, pins, keep, slots)
+}
+
+/// One tile for each app, also where every window has its own: its first window's.
+fn apps(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Tile> {
+    laid(tb, pins, keep, |s| s)
+}
+
+fn laid(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool, slots: impl Fn(Vec<super::pins::Slot>) -> Vec<super::pins::Slot>) -> Vec<Tile> {
     let windows: Vec<&Task> = tb.tasks.iter().filter(|t| keep(t)).collect();
     let of: Vec<(Option<usize>, Option<String>)> = windows
         .iter()
@@ -181,7 +191,7 @@ fn all_tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec
             (super::pins::pin_of(pins, t, id), super::pins::app_of(t.exe.as_deref(), id))
         })
         .collect();
-    super::pins::arrange(pins.len(), &of)
+    slots(super::pins::arrange(pins.len(), &of))
         .into_iter()
         .map(|slot| match slot {
             super::pins::Slot::Pin(i) => Tile { hit: Hit::Pin(i), task: None, windows: Vec::new(), pin: Some(i) },
@@ -214,8 +224,9 @@ pub struct DockView {
     /// A tile being dragged to a new place: the tile, where the press began (pixels along), the pointer now (DIPs along),
     /// moved far enough to count.
     drag: Option<(Hit, i32, f32, bool)>,
-    /// The tile the dragged one would land in front of (none: at the end).
+    /// The tile the dragged one would land in front of (none: at the end), and the one it would land behind.
     drop_before: Option<Hit>,
+    drop_after: Option<Hit>,
     /// The items on it: (zone 3 to 6, place in the zone, rectangle); and the apps' pill (DIPs; empty when there is none).
     slots: Vec<(usize, usize, R)>,
     pill: R,
@@ -241,6 +252,12 @@ const PILL_END: isize = -1002;
 const START: isize = -1003;
 const LEFT: isize = -1004;
 const RIGHT: isize = -1005;
+
+/// What each tile is to the glide. Of a pin's several tiles (one for every window) the first is the pin's.
+fn glide_keys(shown: &[Tile], pins: &[String]) -> Vec<isize> {
+    let first = |i: usize| i == 0 || shown[i].pin.is_none() || shown[i - 1].pin != shown[i].pin;
+    shown.iter().enumerate().map(|(i, t)| if first(i) { glide_key(t, pins) } else { tile_key(t.hit) }).collect()
+}
 
 /// What a tile is to the glide: its pin, by name (starting its app, or another order of the pins, does not make it another
 /// tile), or its window.
@@ -334,6 +351,7 @@ impl DockView {
             last_x: 0.0,
             drag: None,
             drop_before: None,
+            drop_after: None,
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
@@ -809,15 +827,21 @@ pub fn refresh_badges(a: &mut App) {
 
 /// The windows of a tile on this dock, in their order.
 fn windows_of(a: &App, dock: HWND, hit: Hit) -> Vec<HWND> {
+    windows_in(a, dock, hit, false)
+}
+
+/// The same, or (`app`) those of its whole app, also where each has a tile of its own.
+fn windows_in(a: &App, dock: HWND, hit: Hit, app: bool) -> Vec<HWND> {
     let c = super::config::get();
     let here = a.taskbar.views.iter().find(|v| v.hwnd == dock).map(|v| v.monitor).filter(|_| c.dock_all_monitors && c.dock_windows == "here");
-    let all = tiles(&a.taskbar, &c.dock_pinned, |t| here.is_none_or(|m| same(&gdi::monitor_of(t.hwnd), &m)));
+    let keep = |t: &Task| !hidden(t) && here.is_none_or(|m| same(&gdi::monitor_of(t.hwnd), &m));
+    let all = if app { apps(&a.taskbar, &c.dock_pinned, keep) } else { all_tiles(&a.taskbar, &c.dock_pinned, keep) };
     all.into_iter().find(|t| t.is(hit)).map(|t| t.windows.iter().map(|w| w.hwnd).collect()).unwrap_or_default()
 }
 
 /// All the windows of a tile's app, on every screen, hidden ones too.
 fn all_windows_of(a: &App, hit: Hit) -> Vec<HWND> {
-    let all = all_tiles(&a.taskbar, &super::config::get().dock_pinned, |_| true);
+    let all = apps(&a.taskbar, &super::config::get().dock_pinned, |_| true);
     all.into_iter().find(|t| t.is(hit)).map(|t| t.windows.iter().map(|w| w.hwnd).collect()).unwrap_or_default()
 }
 
@@ -826,23 +850,28 @@ fn latest(windows: &[HWND], mru: &[HWND]) -> Option<HWND> {
     mru.iter().find(|h| windows.contains(h)).or(windows.first()).copied()
 }
 
-/// The window a tile stands for now: the one of its app that was used last.
+/// The window a tile stands for now: the one of its app that was used last (its own, where every window has a tile).
 pub fn latest_of(h: HWND) -> HWND {
     with_app(|a| latest(&windows_of(a, a.taskbar.hwnd, Hit::Task(h)), &a.mru)).flatten().unwrap_or(h)
 }
 
-/// Win+1..9 and 0: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
-/// app's windows.
+/// The window of this one's app that was used last.
+pub fn latest_of_app(h: HWND) -> HWND {
+    with_app(|a| latest(&windows_in(a, a.taskbar.hwnd, Hit::Task(h), true), &a.mru)).flatten().unwrap_or(h)
+}
+
+/// Win+1..9 and 0: the nth app after the start button (a pinned one not running starts). Again and again, it goes through the
+/// app's windows, also where each has a tile of its own (as Windows' taskbar counts them).
 pub fn activate_nth(n: usize) {
     let pins = super::config::get().dock_pinned.clone();
-    let hit = with_app(|a| tiles(&a.taskbar, &pins, |_| true).get(n).map(|t| t.hit)).flatten();
+    let hit = with_app(|a| apps(&a.taskbar, &pins, |t| !hidden(t)).get(n).map(|t| t.hit)).flatten();
     match hit {
         Some(Hit::Task(h)) => {
-            let w = with_app(|a| windows_of(a, a.taskbar.hwnd, Hit::Task(h))).unwrap_or_default();
+            let w = with_app(|a| windows_in(a, a.taskbar.hwnd, Hit::Task(h), true)).unwrap_or_default();
             match w.iter().position(|w| sys::tasks::is_foreground(*w)) {
                 _ if w.len() < 2 => click_task(h),
                 Some(i) => sys::tasks::activate(w[(i + 1) % w.len()]),
-                None => sys::tasks::activate(latest_of(h)),
+                None => sys::tasks::activate(latest_of_app(h)),
             }
         }
         Some(Hit::Pin(i)) => open_pin(i),
@@ -1008,6 +1037,7 @@ fn render_view(a: &mut App, vi: usize) {
     };
     let drop_at = drag.map(|(_, _, x, _)| landing(&order.iter().map(|i| rest[i + 1]).collect::<Vec<_>>(), x)).unwrap_or(0);
     v.drop_before = order.get(drop_at).map(|i| shown[*i].hit);
+    v.drop_after = drop_at.checked_sub(1).and_then(|k| order.get(k)).map(|i| shown[*i].hit);
     // Sizes (grown), then places, kept centred.
     let sizes: Vec<f32> = std::iter::once(grow(0, tile_max)).chain((0..n).map(|i| grow(i + 1, tile))).collect();
     let mut slots: Vec<(usize, f32)> = Vec::new(); // (task index, width), in drawing order along the dock
@@ -1031,7 +1061,7 @@ fn render_view(a: &mut App, vi: usize) {
         tile_u.push((*i, u, *w));
         u += w + GAP;
     }
-    let keys: Vec<isize> = shown.iter().map(|t| glide_key(t, &cfg.dock_pinned)).collect();
+    let keys: Vec<isize> = glide_keys(&shown, &cfg.dock_pinned);
     {
         let mut all = vec![(PILL_START, pu), (PILL_END, pu + inner + 12.0), (START, iu + at[1]), (LEFT, iu + at[0]), (RIGHT, iu + at[3])];
         let mut order = vec![start_w as isize, (lw > 0.0) as isize, (rw > 0.0) as isize];
@@ -1628,8 +1658,9 @@ fn tile_menu(dock: HWND, hit: Hit) {
     let own = super::pins::own_exe();
     let Some((key, pinned, window, windows, name, logo)) = with_app(|a| {
         let tb = &a.taskbar;
-        // The app's hidden minimized windows too: they can be brought back from here.
-        let all = all_tiles(tb, &pins, |_| true);
+        // The app's hidden minimized windows too: they can be brought back from here (from its pin, where every window has
+        // a tile of its own).
+        let all = if matches!(hit, Hit::Pin(_)) { apps(tb, &pins, |_| true) } else { all_tiles(tb, &pins, |_| true) };
         let tile = all.iter().find(|t| t.is(hit) || matches!(hit, Hit::Pin(i) if t.pin == Some(i)))?.clone();
         let id_of = |t: &Task| tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
         let key = tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| tile.task.as_ref().and_then(|t| super::pins::key_of(t.exe.as_deref(), id_of(t).as_deref(), &own)));
@@ -1648,7 +1679,11 @@ fn tile_menu(dock: HWND, hit: Hit) {
         return;
     };
     let n = windows.len();
+    // Pictures never show a window's title.
+    let separate = super::config::get().dock_separate_windows && !super::shots::active();
     let line = match (pinned, n) {
+        // Which of the app's windows it is.
+        (_, 1) if separate && !windows[0].title.is_empty() && windows[0].title != name => windows[0].title.clone(),
         (true, 0) => "Pinned · not open".to_string(),
         (true, 1) => "Pinned · 1 window".to_string(),
         (true, n) => format!("Pinned · {n} windows"),
@@ -1957,9 +1992,37 @@ fn on_mail() {
     }
 }
 
-/// A tile dropped in front of another (none: at the end). A pinned app's tile moves its pin among the pins; another
-/// window moves among the windows.
-fn move_tile(h: Hit, before: Option<Hit>) {
+/// Puts `w` in front of `before`, or behind `after`, where one of them is among `mine`; false when neither is: it leaves
+/// them. Pure.
+fn put_beside(tasks: &mut Vec<Task>, mine: &[HWND], w: HWND, before: Option<HWND>, after: Option<HWND>) -> bool {
+    let near = |h: Option<HWND>| h.filter(|h| *h != w && mine.contains(h));
+    let (next, last) = (near(before), near(after));
+    let Some(from) = tasks.iter().position(|t| t.hwnd == w).filter(|_| next.is_some() || last.is_some()) else { return false };
+    let t = tasks.remove(from);
+    let at = |h: Option<HWND>| tasks.iter().position(|t| Some(t.hwnd) == h);
+    let to = at(next).or(at(last).map(|i| i + 1)).unwrap_or(from);
+    tasks.insert(to, t);
+    true
+}
+
+/// A tile dropped between two others (before none: at the end). A pinned app's tile moves its pin among the pins; another
+/// window moves among the windows. Where every window has a tile, one dropped beside another of its app changes places with
+/// those only; anywhere else its app's tiles go together, as on Windows' taskbar.
+fn move_tile(h: Hit, before: Option<Hit>, after: Option<Hit>) {
+    if let (true, Hit::Task(w)) = (super::config::get().dock_separate_windows, h) {
+        let window = |h: Option<Hit>| if let Some(Hit::Task(w)) = h { Some(w) } else { None };
+        let stays = with_app(|a| {
+            let mine = all_windows_of(a, h);
+            let stays = put_beside(&mut a.taskbar.tasks, &mine, w, window(before), window(after));
+            for v in a.taskbar.views.iter().filter(|_| stays) {
+                gdi::invalidate(v.hwnd);
+            }
+            stays
+        });
+        if stays == Some(true) {
+            return;
+        }
+    }
     let pins = super::config::get().dock_pinned.clone();
     let pin_of_hit = |a: &App, h: Hit| -> Option<usize> {
         match h {
@@ -2085,12 +2148,12 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             let dropped = with_app(|a| {
                 let Some(v) = a.taskbar.views.iter_mut().find(|v| v.hwnd == hwnd) else { return None };
                 match v.drag.take() {
-                    Some((h, _, _, true)) => Some((h, v.drop_before)),
+                    Some((h, _, _, true)) => Some((h, v.drop_before, v.drop_after)),
                     _ => None,
                 }
             })
             .flatten()
-            .map(|(h, before)| move_tile(h, before))
+            .map(|(h, before, after)| move_tile(h, before, after))
             .is_some();
             if dropped {
                 super::ghost::unwatch();
@@ -2208,7 +2271,7 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
     let (text, command) = with_app(|a| {
         // Win+1 to Win+0 go by the main dock's order.
         let nth = || {
-            let n = tiles(&a.taskbar, &c.dock_pinned, |_| true).iter().position(|t| t.is(hit) || t.hit == hit)?;
+            let n = apps(&a.taskbar, &c.dock_pinned, |t| !hidden(t)).iter().position(|t| t.is(hit) || t.hit == hit)?;
             super::commands::find(&format!("app-{}", n + 1)).map(|c| c.id)
         };
         Some(match hit {
@@ -2217,6 +2280,8 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
             Hit::Item(x) => super::topbar::say(a, x),
             Hit::Pin(i) => (super::pins::name(c.dock_pinned.get(i)?, &a.index), nth().unwrap_or("")),
             Hit::Task(_) if c.dock_previews => return None,
+            // Which of the app's windows it is.
+            Hit::Task(h) if c.dock_separate_windows => (a.taskbar.tasks.iter().find(|t| t.hwnd == h)?.title.clone(), nth().unwrap_or("")),
             Hit::Task(h) => {
                 let t = a.taskbar.tasks.iter().find(|t| t.hwnd == h)?;
                 let id = a.taskbar.app_ids.get(&(h.0 as isize)).cloned().flatten();
@@ -2470,6 +2535,14 @@ pub fn tile_of(exe: &str) -> Option<(i32, i32)> {
     Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
 }
 
+/// The same for one window's (it may be one tile with others of its app).
+pub fn tile_of_window(w: isize) -> Option<(i32, i32)> {
+    let hit = Hit::Task(HWND(w as *mut _));
+    let hit = with_app(|a| tiles(&a.taskbar, &super::config::get().dock_pinned, |_| true).into_iter().find(|t| t.is(hit)).map(|t| (a.taskbar.hwnd, t.hit))).flatten()?;
+    let r = tile_rect(hit.0, hit.1)?;
+    Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+}
+
 /// Draws it now, for what needs to know where things are on it (and `selftest speed`).
 pub fn draw_now() {
     with_app(|a| a.taskbar.away = None);
@@ -2581,6 +2654,33 @@ mod gesture_tests {
         assert_eq!(latest(&[w(1), w(2), w(3)], &[w(9), w(3), w(1)]), Some(w(3)));
         assert_eq!(latest(&[w(1), w(2)], &[]), Some(w(1)));
         assert_eq!(latest(&[], &[w(1)]), None);
+    }
+
+    #[test]
+    fn a_window_changes_places_with_its_own_apps() {
+        let w = |n: usize| HWND(n as *mut _);
+        // 1, 2 and 4 are one app's, 3 and 5 others'.
+        let mine = [w(1), w(2), w(4)];
+        let put = |n: usize, before: Option<usize>, after: Option<usize>| {
+            let mut tasks: Vec<Task> = (1..=5).map(|n| Task { hwnd: w(n), title: String::new(), pid: 1, exe: None, minimized: false }).collect();
+            let stays = put_beside(&mut tasks, &mine, w(n), before.map(w), after.map(w));
+            (stays, tasks.iter().map(|t| t.hwnd.0 as usize).collect::<Vec<_>>())
+        };
+        assert_eq!(put(4, Some(1), None), (true, vec![4, 1, 2, 3, 5]));
+        assert_eq!(put(4, Some(2), Some(1)), (true, vec![1, 4, 2, 3, 5]));
+        assert_eq!(put(1, Some(3), Some(4)), (true, vec![2, 3, 4, 1, 5]), "behind its app's last");
+        assert_eq!(put(1, None, Some(5)), (false, vec![1, 2, 3, 4, 5]), "away from them: the app moves");
+        assert_eq!(put(1, Some(3), Some(5)), (false, vec![1, 2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn several_tiles_of_a_pin_glide_apart() {
+        let t = |n: usize, pin| Tile { hit: Hit::Task(HWND(n as *mut _)), task: None, windows: Vec::new(), pin };
+        let pins = ["a.exe".to_string(), "b.exe".to_string()];
+        let k = glide_keys(&[t(1, Some(0)), t(2, Some(0)), t(3, Some(1)), t(4, None), t(5, None)], &pins);
+        assert!((0..5).all(|i| k[..i].iter().all(|o| *o != k[i])), "{k:?}");
+        // The first keeps the pin's, which it had before the app was started.
+        assert_eq!(k[0], glide_keys(&[Tile { hit: Hit::Pin(0), ..t(1, Some(0)) }], &pins)[0]);
     }
 
     #[test]

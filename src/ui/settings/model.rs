@@ -242,6 +242,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_preview_minimized" => c.dock_preview_minimized,
         "dock_apps" => c.dock_apps,
         "dock_hide_minimized" => c.dock_hide_minimized,
+        "dock_separate_windows" => c.dock_separate_windows,
         "dock_shelf_keep" => c.dock_shelf_keep,
         "dock_all_monitors" => c.dock_all_monitors,
         "bar_all_monitors" => c.bar_all_monitors,
@@ -274,6 +275,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_preview_minimized" => &mut c.dock_preview_minimized,
         "dock_apps" => &mut c.dock_apps,
         "dock_hide_minimized" => &mut c.dock_hide_minimized,
+        "dock_separate_windows" => &mut c.dock_separate_windows,
         "dock_shelf_keep" => &mut c.dock_shelf_keep,
         "dock_all_monitors" => &mut c.dock_all_monitors,
         "bar_all_monitors" => &mut c.bar_all_monitors,
@@ -603,6 +605,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     v.push(Row::Head("Apps"));
     v.push(toggle("dock_apps", "Show apps", "Pinned apps and open windows. Off: only the start button and the items.", "tiles taskbar"));
     if c.dock_apps {
+        v.push(toggle("dock_separate_windows", "A tile for every window", "An app with several windows has a tile for each, side by side. Off: one tile for each app.", "ungroup group combine never combine separate taskbar buttons individual"));
         v.push(toggle("dock_hide_minimized", "Hide minimized windows", "The dock shows only windows that are not minimized. Alt+Tab, Task View and a click on a pinned app bring the others back.", "minimised minimize taskbar windows shown"));
     }
     v.push(seg("dock_size", "Tile size", "How big the tiles are.", "icons small large"));
@@ -935,10 +938,10 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 79] = [
+    const SETTINGS: [&str; 80] = [
         "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
-        "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
+        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 

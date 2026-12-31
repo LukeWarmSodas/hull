@@ -62,6 +62,8 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   `HSHELL_WINDOWACTIVATED` / `HSHELL_RUDEAPPACTIVATED`, `HSHELL_REDRAW`, `HSHELL_FLASH`). In Shell mode also `SetTaskmanWindow`, so
   Windows treats us as the task manager window.
 - Grouping: by AppUserModelID (`SHGetPropertyStoreForWindow`, `PKEY_AppUserModel_ID`), else by program path.
+  Windows' "Never combine" keeps an app's buttons side by side, Win+1 to 9 still count apps, and dragging one takes its
+  app's others along; Hull's tile for every window does the same.
 - Icons: `WM_GETICON`, then `GetClassLongPtr(GCLP_HICON)`, then the program's icon via `SHGetFileInfo`.
 - Clicks: `SetForegroundWindow` (with the `AllowSetForegroundWindow` / `AttachThreadInput` workaround when Windows refuses),
   `ShowWindow(SW_RESTORE)`, `SW_MINIMIZE`.
