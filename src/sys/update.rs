@@ -14,7 +14,9 @@ use windows::core::{HSTRING, w};
 use super::web;
 use crate::cli::json::J;
 
-const REPO: &str = "vyeos/hull";
+/// The fork this Hull is built from. The original (vyeos/hull) numbers its own releases, and one of them would take this
+/// Hull's place. `scripts/install.ps1` and `installer/windows/hull.iss` name it too.
+const REPO: &str = "LukeWarmSodas/hull";
 const SETUP: &str = "hull-windows-x64-setup.exe";
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{F26EF57E-FAF4-4658-A169-3370183CFA95}_is1";
 /// No release of Hull is anywhere near this big.
@@ -213,6 +215,12 @@ mod tests {
         assert!(parse(env!("CARGO_PKG_VERSION")).is_some(), "Hull knows its own");
         assert_eq!(tag(r#"{"id": 1, "tag_name": "v1.2.3", "assets": [{"name": "a"}]}"#), Some((1, 2, 3)));
         assert_eq!(tag(r#"{"message": "Not Found"}"#), None);
+    }
+
+    #[test]
+    fn every_way_to_a_new_version_leads_to_the_same_releases() {
+        assert!(include_str!("../../scripts/install.ps1").contains(&format!("$repo = \"{REPO}\"")));
+        assert!(include_str!("../../installer/windows/hull.iss").contains(&format!("AppUpdatesURL=https://github.com/{REPO}/releases")));
     }
 
     #[test]
