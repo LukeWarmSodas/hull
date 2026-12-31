@@ -116,13 +116,15 @@ pub struct PowerMenu {
     slide: (f32, f32),
     /// Its rows, one after the other.
     arrive: Cascade,
+    /// The window that was in front, which has the keyboard again when it closes.
+    before: HWND,
 }
 
 impl PowerMenu {
     pub fn create() -> PowerMenu {
         let class = gdi::register_class("HullPowerMenu", Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
-        PowerMenu { hwnd, open: false, sel: None, pointer: (0, 0), sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW, t: Tween::new(0.0), from: (M, M), slide: (0.0, 0.0), arrive: Cascade::over() }
+        PowerMenu { hwnd, open: false, sel: None, pointer: (0, 0), sub: false, rows: Vec::new(), surf: Surface::new(hwnd), origin: (0, 0), row: ROW, t: Tween::new(0.0), from: (M, M), slide: (0.0, 0.0), arrive: Cascade::over(), before: HWND::default() }
     }
 }
 
@@ -150,9 +152,11 @@ pub fn toggle(sel: Option<usize>) {
     super::autohide::wake();
     let Some(hwnd) = with_app(|a| a.power.hwnd) else { return };
     super::close_popups_except(hwnd);
+    let before = super::start::before();
     let at = super::screens::panel_anchor(&["start"]);
     with_app(|a| {
         let p = &mut a.power;
+        p.before = before;
         p.row = row_height(at.room(p.surf.px(super::screens::GAP)) as f32 / p.surf.scale);
         let (x, y) = at.place(p.surf.px(W), p.surf.px(height(p.row)), p.surf.px(super::screens::GAP));
         p.origin = (x - p.surf.px(M), y - p.surf.px(M));
@@ -186,13 +190,33 @@ pub fn warm(a: &mut App) {
 
 /// Closes it: it goes back into the button, and nothing in it can be chosen any more.
 pub fn close() {
-    with_app(|a| {
-        if a.power.open {
-            a.power.open = false;
-            a.power.t.to(0.0, 110, Curve::Out);
-            gdi::invalidate(a.power.hwnd);
+    let Some(Some((hwnd, before))) = with_app(|a| {
+        let p = &mut a.power;
+        if !p.open {
+            return None;
         }
-    });
+        p.open = false;
+        p.t.to(0.0, 110, Curve::Out);
+        gdi::invalidate(p.hwnd);
+        Some((p.hwnd, p.before))
+    }) else {
+        return;
+    };
+    // The next key, and what is chosen here, are for the window that was there before, not for a menu on its way out.
+    let front = || unsafe { GetForegroundWindow() } == hwnd;
+    if front() {
+        if before != hwnd && unsafe { IsWindowVisible(before).as_bool() && !IsIconic(before).as_bool() } {
+            crate::sys::tasks::activate(before);
+        }
+        if front() {
+            // Nobody takes it: Windows finds one when this window goes.
+            with_app(|a| {
+                a.power.t.set(0.0);
+                gdi::hide(hwnd);
+                a.power.surf.rest();
+            });
+        }
+    }
 }
 
 fn render(a: &mut App) {
@@ -245,7 +269,7 @@ fn render(a: &mut App) {
                 if *item == Item::Session {
                     at = y;
                 }
-                let come = arrive.of(rows.len());
+                let come = arrive.of_many(rows.len(), ITEMS.len());
                 c.with_transform(1.0, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| {
                     c.veiled(come, |c| row(c, r, *item, label, *key, sel == Some((false, i)) || (sub && *item == Item::Session)))
                 });
