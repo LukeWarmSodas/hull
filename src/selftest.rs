@@ -1312,6 +1312,87 @@ fn taskbar_shown_again(bars: &[HWND]) {
 /// Hull with every part on beside Explorer (`--all`): Explorer stays the shell, so Store apps work, but none of its
 /// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, that
 /// Explorer's taskbar is hidden at once when it shows, and that it comes back when Hull stops.
+/// A maximized window fills what is left as the dock goes around the screen, and is never left under it.
+fn follows_the_dock(window: HWND) {
+    use ui::config::Edge;
+    let Some(own) = ask(|| (*ui::config::get()).clone()) else { return };
+    let area = || {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+        r
+    };
+    let seen = || {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32);
+        }
+        r
+    };
+    unsafe {
+        let _ = ShowWindow(window, SW_MAXIMIZE);
+    }
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let mut wrong = Vec::new();
+    for edge in [Edge::Top, Edge::Left, Edge::Right, Edge::Bottom] {
+        let mut c = ui::config::Config { dock_auto_hide: false, dock_reserve: true, bar_auto_hide: false, bar_reserve: true, ..own.clone() };
+        c.set_edge(true, edge);
+        ask(move || ui::config::preview(&c));
+        // Longer than Explorer needs, and than Hull waits before it puts the area right itself.
+        std::thread::sleep(Duration::from_millis(3000));
+        let (a, s) = (area(), seen());
+        let room = match edge {
+            Edge::Top => a.top,
+            Edge::Left => a.left,
+            Edge::Right => w - a.right,
+            Edge::Bottom => h - a.bottom,
+        };
+        let off = [s.left - a.left, s.top - a.top, s.right - a.right, s.bottom - a.bottom].map(i32::abs).into_iter().max().unwrap_or(0);
+        if room <= 0 || off > 2 {
+            wrong.push(format!("{}: area {},{} {},{}, window {},{} {},{}", edge.name(), a.left, a.top, a.right, a.bottom, s.left, s.top, s.right, s.bottom));
+        }
+    }
+    check("a maximized window follows the dock to every edge", wrong.is_empty(), wrong.join("; "));
+    unsafe {
+        let _ = ShowWindow(window, SW_RESTORE);
+    }
+
+    // Somebody sets another area, and Explorer leaves it so.
+    let right = area();
+    let mut all = RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut all as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let set = area() == all;
+    let since = Instant::now();
+    let put = wait_until(5000, || area() == right);
+    check("an area that stays wrong is put right", set && put, format!("set {set}, after {} ms", since.elapsed().as_millis()));
+
+    // Explorer's hidden taskbar takes its strip at the bottom again: the dock still goes to the very edge, not above it.
+    let to = |edge| {
+        let mut c = ui::config::Config { dock_auto_hide: false, dock_reserve: true, bar_auto_hide: false, bar_reserve: true, ..own.clone() };
+        c.set_edge(true, edge);
+        ask(move || ui::config::preview(&c));
+    };
+    to(Edge::Left);
+    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(tray) = sys::appbar::explorer_taskbars().into_iter().find(|t| util::class_name(*t) == "Shell_TrayWnd") {
+        use windows::Win32::UI::Shell::{ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
+        let mut d = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
+        unsafe {
+            SHAppBarMessage(ABM_SETSTATE, &mut d);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    to(Edge::Bottom);
+    std::thread::sleep(Duration::from_millis(300));
+    let dock = ask(|| ui::with_app(|a| ui::taskbar::rest(a))).flatten().unwrap_or_default();
+    check("the dock goes to the edge though Explorer took its strip back", dock.bottom == h, format!("dock ends at {}, screen at {h}", dock.bottom));
+    ask(move || ui::config::preview(&own));
+    std::thread::sleep(Duration::from_millis(1500));
+}
+
 fn takeover() {
     let bars_before = any_visible(&sys::appbar::explorer_taskbars());
     let starting = std::thread::spawn(seen_while_starting);
@@ -1356,8 +1437,10 @@ fn takeover() {
             if util::window_pid(tray_first) == std::process::id() { "Hull's tray is first in line".to_string() } else { format!("another dock holds the front ({front}); Hull leaves it there") },
         );
 
-        // Win alone: Hull's launcher, not Start.
         let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+        follows_the_dock(dummy);
+
+        // Win alone: Hull's launcher, not Start.
         focus(dummy);
         tap(WIN);
         let launcher = ours(w!("HullLauncher"));

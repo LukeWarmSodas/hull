@@ -446,7 +446,12 @@ the safe assumption.
   untouched, Explorer cannot open it, does nothing, and still answers 1. So Explorer kept the places from before the tray
   host started, or none, and each time it worked out the work area it moved windows behind the bar or cut the screen short
   (issue 13). `appbar_relay` makes the memory again for Explorer and copies the answer back (`hull selftest tray` asks one
-  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden.
+  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden, and
+  puts right only one that stayed wrong for a second: `SPI_SETWORKAREA` moves no window, and set before Explorer's own
+  it left a maximized window under a dock that went to another edge.
+- **Explorer's taskbar gives up its strip before the bars ask.** Asked while it still holds the bottom edge, the dock is
+  put above it, and Explorer moves every window off both strips until the next answer. So it is set to auto-hide first,
+  and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
