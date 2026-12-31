@@ -386,10 +386,15 @@ the safe assumption.
 - **Taskbar strip.** Hiding Explorer's taskbar does not give its strip back: maximized windows stopped above an empty
   band. Hull switches Explorer's taskbar to auto-hide while it runs (`ABM_SETSTATE`), and keeps the user's own setting in
   a marker file in `%TEMP%\hull`, so every exit and `hull --restore` puts it back.
-- **Work area with the tray host on.** With Hull's own `Shell_TrayWnd` first in line, the dock's appbar messages reach
-  Explorer through Hull's relay, and Explorer then does not recompute the work area when the dock moves. While Explorer's
-  taskbar is hidden, Hull checks it every second and sets it to end at the dock's top (`SPI_SETWORKAREA`, with a change
-  broadcast). Explorer works it out again by itself when Hull stops.
+- **Work area with the tray host on.** `SHAppBarMessage` puts the rectangle of `ABM_QUERYPOS`, `ABM_SETPOS` and
+  `ABM_GETTASKBARPOS` in memory shared with the process of the first `Shell_TrayWnd`, and the `dwData = 0` block only names
+  it (0x30: the memory, 0x38: the process). With Hull's own `Shell_TrayWnd` in front that process is Hull. Passed on
+  untouched, Explorer cannot open it, does nothing, and still answers 1. So Explorer kept the places from before the tray
+  host started, or none, and each time it worked out the work area it moved windows behind the bar or cut the screen short
+  (issue 13). `appbar_relay` makes the memory again for Explorer and copies the answer back (`hull selftest tray` asks one
+  such question). Hull still checks the main screen's work area every second while Explorer's taskbar is hidden.
+- **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
+  `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it

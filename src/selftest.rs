@@ -343,6 +343,21 @@ fn tray(alone: bool) {
             first += 1;
         }
     }
+    if !alone {
+        // A question that changes nothing: where Explorer's taskbar is. The answer comes back only if Explorer can read what
+        // Hull's tray passes on.
+        use windows::Win32::UI::Shell::{ABM_GETTASKBARPOS, APPBARDATA, SHAppBarMessage};
+        raise();
+        let mut abd = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, ..Default::default() };
+        let through = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).unwrap_or_default() } == ours;
+        let done = unsafe { SHAppBarMessage(ABM_GETTASKBARPOS, &mut abd) };
+        let r = abd.rc;
+        check(
+            "Explorer answers an appbar question sent through Hull's tray",
+            through && done != 0 && r.right > r.left && r.bottom > r.top,
+            format!("its taskbar is at {},{} {},{}; Hull's tray in front {through}", r.left, r.top, r.right, r.bottom),
+        );
+    }
     let (n, owners) = MODEL.with(|m| {
         let m = m.borrow();
         let mut names: Vec<String> = m.icons.iter().map(|i| exe_of(i.owner_hwnd())).collect();

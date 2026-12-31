@@ -872,21 +872,15 @@ fn hears_copies(c: &config::Config) -> bool {
 /// The main screen less the strips the dock and the bar keep for themselves.
 fn free_area() -> RECT {
     let c = config::get();
-    let mut r = gdi::screen();
-    let mut take = |edge: config::Edge, strip: RECT| match edge {
-        config::Edge::Top => r.top = strip.bottom,
-        config::Edge::Bottom => r.bottom = strip.top,
-        config::Edge::Left => r.left = strip.right,
-        config::Edge::Right => r.right = strip.left,
-    };
+    let mut strips = Vec::new();
     let (dock, bar) = with_app(|a| (taskbar::rest(a), topbar::rest(a))).unwrap_or_default();
     if c.dock_reserves() && dock.right > dock.left {
-        take(c.dock_edge, dock);
+        strips.push((c.dock_edge, dock));
     }
     if c.bar_reserves() && bar.right > bar.left {
-        take(c.bar_edge, bar);
+        strips.push((c.bar_edge, bar));
     }
-    r
+    sys::appbar::left_over(gdi::screen(), &strips)
 }
 
 /// Shell mode: the work area is the screen less the top bar and the dock (nobody answers appbar messages).
@@ -895,8 +889,8 @@ pub fn shell_work_area() {
 }
 
 /// With Explorer's taskbar hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
-/// or the screen's edge when it hides. Explorer does not always work it out again when the dock moves (its appbar messages
-/// reach it through Hull's own tray window), and maximized windows would stop at an empty strip: put it right.
+/// or the screen's edge when it hides. Explorer works it out from the strips it gave (`appbar`); while it is behind (its
+/// taskbar still held the bottom edge, or it did not answer), maximized windows would stop at an empty strip: put it right.
 pub fn beside_work_area() {
     if !sys::appbar::is_hidden() {
         return;
@@ -989,8 +983,8 @@ fn tell_work_area_changed() {
     }
 }
 
-/// Every dock and bar put in its place again (an edge, a size or what they reserve changed).
-fn place_bars() {
+/// Every dock and bar put in its place again (an edge, a size or what they reserve changed, or Explorer started again).
+pub fn place_bars() {
     with_app(|a| (a.taskbar.away, a.topbar.away) = (None, None));
     let (shell, top, dock) = with_app(|a| (a.mode == Mode::Shell, a.topbar.hwnd, a.taskbar.hwnd)).unwrap_or_default();
     // The one along the top or bottom first: one at the side goes beside it.
