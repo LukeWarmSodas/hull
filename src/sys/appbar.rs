@@ -67,13 +67,24 @@ fn appbar_data(hwnd: HWND, rc: RECT, callback: u32, edge: Edge) -> APPBARDATA {
     }
 }
 
+/// Says something to Explorer about appbars, and waits for its answer. The log tells of slow ones: Hull stands still meanwhile.
+unsafe fn say(message: u32, abd: &mut APPBARDATA) -> usize {
+    let asked = std::time::Instant::now();
+    let answer = unsafe { SHAppBarMessage(message, abd) };
+    let ms = asked.elapsed().as_millis();
+    if ms >= 100 {
+        crate::log!("appbar: Explorer took {ms} ms to answer message {message}");
+    }
+    answer
+}
+
 /// Registers `hwnd` as an appbar of `size` on an edge of one screen (`monitor`, pixels) and returns its rectangle.
 pub fn register_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, monitor: RECT) -> RECT {
     // Registered afresh: its strip is set again.
     GIVEN.with(|g| g.borrow_mut().remove(&(hwnd.0 as isize)));
     unsafe {
         let mut abd = appbar_data(hwnd, RECT::default(), callback, edge);
-        SHAppBarMessage(ABM_NEW, &mut abd);
+        say(ABM_NEW, &mut abd);
     }
     place_on(hwnd, edge, size, callback, monitor)
 }
@@ -89,7 +100,7 @@ pub fn place_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, m: RECT) -> RE
     let last = GIVEN.with(|g| g.borrow().get(&key).copied());
     let (rc, given) = settle(edge, size, m, last, |message, rc| unsafe {
         let mut abd = appbar_data(hwnd, *rc, callback, edge);
-        let done = SHAppBarMessage(message, &mut abd) != 0;
+        let done = say(message, &mut abd) != 0;
         *rc = abd.rc;
         done
     });
@@ -119,7 +130,7 @@ pub fn unregister(hwnd: HWND) {
     GIVEN.with(|g| g.borrow_mut().remove(&(hwnd.0 as isize)));
     unsafe {
         let mut abd = appbar_data(hwnd, RECT::default(), 0, Edge::Bottom);
-        SHAppBarMessage(ABM_REMOVE, &mut abd);
+        say(ABM_REMOVE, &mut abd);
     }
 }
 
@@ -163,10 +174,10 @@ fn explorer_state(set: Option<isize>) -> Option<isize> {
         match set {
             Some(v) => {
                 abd.lParam = LPARAM(v);
-                SHAppBarMessage(ABM_SETSTATE, &mut abd);
+                say(ABM_SETSTATE, &mut abd);
                 Some(v)
             }
-            None => Some(SHAppBarMessage(ABM_GETSTATE, &mut abd) as isize),
+            None => Some(say(ABM_GETSTATE, &mut abd) as isize),
         }
     }
 }
