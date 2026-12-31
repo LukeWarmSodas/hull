@@ -1897,7 +1897,9 @@ fn on_mail() {
             Mail::Quick(mut snap) => {
                 with_app(|a| {
                     snap.brightness = snap.brightness.or(a.taskbar.brightness);
-                    let new = a.quick.snapshot.as_ref() != Some(&snap) || a.taskbar.status.as_ref() != Some(&snap);
+                    // How long the battery lasts is another number each time, and nothing shows it but the open control centre.
+                    let same = |s: &Option<super::quick::Snapshot>| s.as_ref().is_some_and(|s| if a.quick.pres.open { *s == snap } else { s.looks_as(&snap) });
+                    let new = !same(&a.quick.snapshot) || !same(&a.taskbar.status);
                     a.taskbar.brightness = snap.brightness;
                     a.quick.snapshot = Some(snap.clone());
                     a.taskbar.status = Some(snap);

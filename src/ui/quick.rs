@@ -37,6 +37,14 @@ pub struct Snapshot {
     pub dark: bool,
 }
 
+impl Snapshot {
+    /// All but how long the battery lasts is the same. Pure.
+    pub fn looks_as(&self, other: &Snapshot) -> bool {
+        let of = |s: &Snapshot| Snapshot { battery: s.battery.map(|b| sys::status::Battery { left: None, ..b }), ..s.clone() };
+        of(self) == of(other)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
     /// A control's own press, by its id.
@@ -3148,6 +3156,13 @@ pub fn draw_now() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_alone_draws_nothing_again() {
+        let of = |percent, left| Snapshot { battery: Some(sys::status::Battery { percent: Some(percent), charging: false, on_ac: false, left }), ..Default::default() };
+        assert!(of(62, Some(190)).looks_as(&of(62, Some(184))) && of(62, Some(190)) != of(62, Some(184)));
+        assert!(!of(62, Some(190)).looks_as(&of(61, Some(190))));
+    }
 
     #[test]
     fn only_levels_scroll_the_other_way() {

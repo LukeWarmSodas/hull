@@ -81,6 +81,29 @@ pub struct Battery {
     pub percent: Option<u8>,
     pub charging: bool,
     pub on_ac: bool,
+    /// The minutes it lasts, as Windows reckons, while it runs down and Windows knows.
+    pub left: Option<u32>,
+}
+
+/// What Windows says of the time a battery lasts (seconds, or -1), in minutes: None while it does not know, plugged in, and for
+/// a number that is no forecast (after days of sleep there have been such). Pure.
+fn minutes_left(seconds: u32, on_ac: bool, charging: bool) -> Option<u32> {
+    const MOST: u32 = 100 * 60;
+    if on_ac || charging || seconds == 0 { None } else { Some((seconds / 60).max(1)).filter(|m| *m < MOST) }
+}
+
+impl Battery {
+    /// "3 h 10 min left". Pure.
+    pub fn left_said(&self) -> Option<String> {
+        self.left.map(|m| format!("{} left", super::when::length_said(m as u64 * 60)))
+    }
+
+    /// "Battery 62%, 3 h 10 min left". Pure.
+    pub fn said(&self) -> String {
+        let Some(p) = self.percent else { return "Battery".into() };
+        let how = if self.charging { Some("charging".into()) } else if self.on_ac { Some("plugged in".into()) } else { self.left_said() };
+        format!("Battery {p}%{}", how.map(|h| format!(", {h}")).unwrap_or_default())
+    }
 }
 
 pub fn battery() -> Option<Battery> {
@@ -90,10 +113,12 @@ pub fn battery() -> Option<Battery> {
     if s.BatteryFlag & 128 != 0 {
         return None;
     }
+    let (charging, on_ac) = (s.BatteryFlag & 8 != 0, s.ACLineStatus == 1);
     Some(Battery {
         percent: (s.BatteryLifePercent != 255).then_some(s.BatteryLifePercent),
-        charging: s.BatteryFlag & 8 != 0,
-        on_ac: s.ACLineStatus == 1,
+        charging,
+        on_ac,
+        left: minutes_left(s.BatteryLifeTime, on_ac, charging),
     })
 }
 
@@ -133,5 +158,25 @@ pub fn set_dark_mode(dark: bool) {
         let s = crate::util::wide("ImmersiveColorSet");
         let mut res = 0usize;
         let _ = SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(s.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, Some(&mut res));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_left_is_said_only_while_it_is_known() {
+        let on = |seconds, on_ac, charging| Battery { percent: Some(62), charging, on_ac, left: minutes_left(seconds, on_ac, charging) }.said();
+        assert_eq!(on(11_400, false, false), "Battery 62%, 3 h 10 min left");
+        assert_eq!(on(11_459, false, false), "Battery 62%, 3 h 10 min left", "whole minutes");
+        assert_eq!([on(7200, false, false), on(2700, false, false), on(20, false, false)], ["Battery 62%, 2 h left", "Battery 62%, 45 min left", "Battery 62%, 1 min left"]);
+        assert_eq!(on(26 * 3600 + 300, false, false), "Battery 62%, 26 h 5 min left");
+        // Just unplugged: -1. And what no battery lasts.
+        for s in [u32::MAX, 0, 100 * 3600, u32::MAX - 1] {
+            assert_eq!(on(s, false, false), "Battery 62%", "{s}");
+        }
+        assert_eq!([on(11_400, true, true), on(11_400, true, false)], ["Battery 62%, charging", "Battery 62%, plugged in"]);
+        assert_eq!(Battery { percent: None, charging: false, on_ac: false, left: Some(60) }.said(), "Battery");
     }
 }

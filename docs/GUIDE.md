@@ -640,7 +640,9 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   card and its window moves to where you let go, on another screen too; Esc gives up.
 - **An app that wants your attention** (`[dock] attention`) has its tile lit in amber until you go to it.
 - **The battery** (the bar's and the dock's button, the control centre) is green while plugged in, with a bolt while it
-  charges; on battery it is white above 20%, yellow from 20% to 10% and red below.
+  charges; on battery it is white above 20%, yellow from 20% to 10% and red below. Rest on it to read how long it lasts:
+  "Battery 62%, 3 h 10 min left". The control centre says it too, at its foot and in its battery control when that is
+  medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's

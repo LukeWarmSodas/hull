@@ -208,7 +208,7 @@ opens or advances our switcher; releasing Alt activates the chosen window; Esc c
 | External monitor brightness | DDC/CI: `GetPhysicalMonitorsFromHMONITOR` + `SetMonitorBrightness` (dxva2) | none |
 | Wi-Fi / Bluetooth on-off | WinRT `Windows.Devices.Radios.Radio` (`GetRadiosAsync`, `SetStateAsync`) | `Radio.StateChanged` |
 | Network name and status | WinRT `NetworkInformation.GetInternetConnectionProfile` | `NetworkStatusChanged` |
-| Battery | `GetSystemPowerStatus` | `RegisterPowerSettingNotification` |
+| Battery | `GetSystemPowerStatus` (`BatteryLifeTime`: seconds left; -1 while plugged in and while Windows does not know yet, as just after unplugging) | `RegisterPowerSettingNotification` |
 | Dark mode | `HKCU\...\Themes\Personalize\AppsUseLightTheme` / `SystemUsesLightTheme` + `WM_SETTINGCHANGE("ImmersiveColorSet")` broadcast | registry watch |
 | Night light, airplane mode, cast | no public API: open the Settings page (`ms-settings:nightlight`, ...) | - |
 

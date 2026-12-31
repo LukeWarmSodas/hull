@@ -1822,11 +1822,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Awake => ("Keep awake".into(), "awake"),
         Hit::Net => (a.taskbar.status.as_ref().and_then(|s| s.network.as_ref()).map(|n| if n.internet { n.name.clone() } else { format!("{}\nNo internet", n.name) }).unwrap_or_else(|| "Not connected".into()), "control"),
         Hit::Sound => (volume_said(a.taskbar.volume), "control"),
-        Hit::Battery => {
-            let b = a.taskbar.status.as_ref().and_then(|s| s.battery);
-            let said = b.and_then(|b| b.percent.map(|p| format!("Battery {p}%{}", if b.charging { ", charging" } else if b.on_ac { ", plugged in" } else { "" })));
-            (said.unwrap_or_else(|| "Battery".into()), "control")
-        }
+        Hit::Battery => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
         Hit::Search => ("Search".into(), "search"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
@@ -2718,10 +2714,10 @@ mod tests {
 
     #[test]
     fn what_a_charge_means() {
-        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false });
+        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false, left: None });
         assert_eq!([100, 21, 20, 10, 9, 0].map(on_battery), [Charge::Plenty, Charge::Plenty, Charge::Low, Charge::Low, Charge::Empty, Charge::Empty]);
-        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true }), Charge::Plugged);
-        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true }), Charge::Plugged, "held at a limit");
+        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true, left: None }), Charge::Plugged);
+        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true, left: None }), Charge::Plugged, "held at a limit");
     }
 
     #[test]
