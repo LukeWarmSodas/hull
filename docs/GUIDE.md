@@ -199,7 +199,7 @@ the task, the entry in the list does the work. `hull probe sign-in` says which o
 up, `Get-ScheduledTask Hull_* | Unregister-ScheduledTask` in PowerShell takes the task away.
 
 **Updates** (Settings > Updates and about; `[updates] automatic`) are off at first, and Hull then goes online only when you
-press Check. The other two choices ask GitHub once a day for a newer release:
+press Check. The other two choices ask GitHub once a day for a newer release of this fork:
 
 - **Tell me** (`tell`): a card under the bar says once for each version that it is out, with what is new, Later and Update.
   It waits while Do not disturb is on, something is full-screen or nobody is at the PC, and goes by itself after 20 seconds.

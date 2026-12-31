@@ -6,7 +6,7 @@
 A dock, a top bar, one search box, a control centre, notifications and Task View, in place of the taskbar and Start.</p>
 
 <p align="center">
-  <a href="https://github.com/vyeos/hull/releases/latest"><img src="https://img.shields.io/github/v/release/vyeos/hull?label=download&color=7c8cff" alt="Download the latest release"></a>
+  <a href="https://github.com/LukeWarmSodas/hull/releases/latest"><img src="https://img.shields.io/github/v/release/LukeWarmSodas/hull?label=download&color=7c8cff" alt="Download the latest release"></a>
   <a href="https://github.com/vyeos/hull/actions/workflows/ci.yml"><img src="https://github.com/vyeos/hull/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/vyeos/hull?color=7c8cff" alt="MIT license"></a>
 </p>
@@ -24,22 +24,25 @@ A dock, a top bar, one search box, a control centre, notifications and Task View
 
 ## Install
 
-Download [**hull-windows-x64-setup.exe**](https://github.com/vyeos/hull/releases/latest/download/hull-windows-x64-setup.exe)
+Download [**hull-windows-x64-setup.exe**](https://github.com/LukeWarmSodas/hull/releases/latest/download/hull-windows-x64-setup.exe)
 and run it. It needs Windows 11 on an x64 PC, and no administrator rights.
 
 To update, press **Check** in Settings > Updates and about, or set **Automatic updates** there to *Tell me* or *Install while I'm away* (it is off at first).
 
+This is a fork of [vyeos/hull](https://github.com/vyeos/hull) with touch controls. From 3.2.0 on its updates come from this
+fork's own releases. Hull 3.1.0 and before ask the original, so install 3.2.0 or later by hand once.
+
 Or install from a terminal (run it again to update):
 
 ```powershell
-irm https://raw.githubusercontent.com/vyeos/hull/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/LukeWarmSodas/hull/main/scripts/install.ps1 | iex
 ```
 
-There is also a [portable zip](https://github.com/vyeos/hull/releases/latest/download/hull-windows-x64.zip).
+There is also a [portable zip](https://github.com/LukeWarmSodas/hull/releases/latest/download/hull-windows-x64.zip).
 
 > [!NOTE]
 > Hull is not code-signed yet, so Windows may say it "protected your PC". Choose **More info**, then **Run anyway**.
-> Each release lists its checksums in `SHA256SUMS`, and is built from its tag by [this workflow](.github/workflows/release.yml).
+> Each release lists its checksums in `SHA256SUMS`, and is built by [this workflow](.github/workflows/release.yml).
 
 **To leave Hull:** right-click the start button and choose **Quit Hull**, or press <kbd>Win</kbd> and type `quit`. Or run
 `hull stop`. If anything ever stays hidden, `hull --restore` brings it back. Uninstall it from Windows' Settings > Apps.
