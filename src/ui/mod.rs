@@ -617,6 +617,8 @@ fn install_drag_hook(edge: bool) -> windows::Win32::UI::Accessibility::HWINEVENT
         if event != EVENT_SYSTEM_MOVESIZEEND {
             return;
         }
+        // It may have been let go of on another screen.
+        taskbar::window_moved();
         if snap_picker::drag_end(hwnd) {
             crate::log!("drag snap: placed in a layout zone");
             return;

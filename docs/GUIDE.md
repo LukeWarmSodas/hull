@@ -762,7 +762,8 @@ Written, not yet tried on a second screen (this machine has one).
 
 - **Every screen** (`[dock] all_monitors`, `[topbar] all_monitors`, off by default): a dock at the bottom and a bar at
   the top of each screen. Screens that come or go are followed.
-- **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen.
+- **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen. A
+  window taken to another screen (dragged, with Win+Shift+arrows, or by its preview) changes docks at once.
 - The island and the pop-ups stay on the main screen. The other screens' bars show the date and time
   in its place.
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one

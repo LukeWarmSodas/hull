@@ -454,6 +454,9 @@ the safe assumption.
   and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
+- **Windows says when a window changes screens.** The shell hook has `HSHELL_MONITORCHANGED` (16) for it, with the window,
+  however it got there. Documented for `RegisterShellHookWindow`, not seen here (one screen), so Hull
+  also looks again at the end of every window drag, and every third second as before.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it

@@ -322,6 +322,8 @@ pub struct Taskbar {
     pub hwnd: HWND,
     pub shell: bool,
     pub tasks: Vec<Task>,
+    /// The screen each of them was on when they were last read, while each dock shows only its own screen's; else empty.
+    places: Vec<RECT>,
     /// One per screen with a dock; the main one first.
     pub views: Vec<DockView>,
     /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
@@ -381,6 +383,7 @@ impl Taskbar {
             hwnd,
             shell,
             tasks: Vec::new(),
+            places: Vec::new(),
             views: vec![DockView::new(hwnd, gdi::screen())],
             away: None,
             icons: HashMap::new(),
@@ -651,6 +654,24 @@ fn same_tiles(old: &[Task], new: &[Task]) -> bool {
     old.len() == new.len() && old.iter().zip(new).all(|(o, n)| o.hwnd == n.hwnd && o.minimized == n.minimized)
 }
 
+/// Whether each dock shows only the windows on its own screen.
+fn each_its_own() -> bool {
+    let c = super::config::get();
+    c.dock_all_monitors && c.dock_windows == "here"
+}
+
+/// The same for the docks of several screens, with the screen each window is on (empty: every dock shows them all). Pure.
+fn same_docks(old: (&[Task], &[RECT]), new: (&[Task], &[RECT])) -> bool {
+    same_tiles(old.0, new.0) && old.1 == new.1
+}
+
+/// A window was let go of, or went to another screen: its tile goes to that screen's dock.
+pub fn window_moved() {
+    if each_its_own() {
+        refresh_tasks_soon();
+    }
+}
+
 pub fn refresh_tasks() {
     let mut list = sys::tasks::list();
     let mut ask: Vec<(isize, Option<String>)> = Vec::new();
@@ -689,7 +710,9 @@ pub fn refresh_tasks() {
         FIRST_TASK.store(list.first().map(|t| t.hwnd.0 as isize).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         // Drawn again only when something the dock shows changed (this runs every few seconds as a fallback). Titles are not on
         // it, and some programs change theirs all the time; menus and previews read them from the list.
-        let same = same_tiles(&a.taskbar.tasks, &list);
+        let places: Vec<RECT> = if each_its_own() { list.iter().map(|t| gdi::monitor_of(t.hwnd)).collect() } else { Vec::new() };
+        let same = same_docks((&a.taskbar.tasks, &a.taskbar.places), (&list, &places));
+        a.taskbar.places = places;
         let fg = sys::tasks::front().0 as isize;
         let fg_changed = LAST_FG.with(|l| l.replace(fg) != fg);
         a.taskbar.tasks = list;
@@ -1725,6 +1748,8 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
     const HSHELL_GETMINRECT: usize = 5;
     const HSHELL_REDRAW: usize = 6;
     const HSHELL_APPCOMMAND: usize = 12;
+    /// A window is on another screen now, however it got there: dragged, by Win+Shift+arrows, or by its program.
+    const HSHELL_MONITORCHANGED: usize = 16;
     const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
     const HSHELL_FLASH: usize = 0x8006;
     let h = HWND(lparam.0 as *mut _);
@@ -1767,6 +1792,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
             }
         }
         HSHELL_WINDOWDESTROYED | HSHELL_REDRAW => refresh_tasks_soon(),
+        HSHELL_MONITORCHANGED => window_moved(),
         HSHELL_APPCOMMAND => {
             // Only reaches us when no other shell took the key (Shell mode): the media and volume keys.
             let cmd = (util::hiword(lparam.0 as usize) & 0x0FFF) as u32;
@@ -2495,6 +2521,21 @@ mod gesture_tests {
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn a_window_on_another_screen_changes_docks() {
+        let t = |n: usize| Task { hwnd: HWND(n as *mut _), title: String::new(), pid: 1, exe: None, minimized: false };
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let main = r(0, 0, 1920, 1080);
+        let list = [t(1), t(2)];
+        // Beside, below, above, to the left; larger ones too.
+        for other in [r(1920, 0, 4480, 1440), r(0, 1080, 1920, 2160), r(-300, -1440, 2260, 0), r(-1080, -400, 0, 1520)] {
+            assert!(!same_docks((&list, &[main, main]), (&list, &[main, other])) && !same_docks((&list, &[main, other]), (&list, &[main, main])));
+            assert!(same_docks((&list, &[main, other]), (&list, &[main, other])));
+        }
+        assert!(same_docks((&list, &[]), (&list, &[])), "every dock shows them all");
+        assert!(!same_docks((&list, &[]), (&list, &[main, main])), "from now on each its own");
     }
 
     #[test]
