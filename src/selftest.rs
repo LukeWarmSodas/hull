@@ -23,7 +23,10 @@
 //! - `fullscreen`: a test window covers the screen as games do; the dock, the bar and the island hide, stay hidden, and come
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `touch`: with fingers Windows makes for it, taps, holds and scrolling on the dock, the search and the notifications; and
-//!   the dock swiped in over a test window that covers the screen as games do. About 40 s.
+//!   the dock swiped in over a test window that covers the screen as games do. About 60 s.
+//! - `controller`: with a controller that is only made up inside the test, the dock is called over a test window that covers
+//!   the screen as games do, everything that opens from it is gone through, and the window has the front again after it.
+//!   What is pressed while that window is in front does nothing. About 60 s.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
@@ -181,6 +184,7 @@ pub fn run(part: &str, args: &[String]) {
         "glass" => glass(),
         "fullscreen" => fullscreen(),
         "touch" => touch(),
+        "controller" => controller(),
         "speed" => speed(),
         "frames" => frames(),
         "commands" => commands(),
@@ -202,7 +206,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | touch | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | touch | controller | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -2254,6 +2258,246 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
     std::thread::sleep(Duration::from_millis(1500));
     check("the dock is back after the window", wait_until(5000, || visible(dock)), "");
+}
+
+/// A controller, made up inside this process: Hull's own part that reads XInput is told where its buttons are.
+fn controller() {
+    sys::keys::accept_test_input(true);
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        drive_controller(&dummy_out);
+        sys::gamepad::pretend(None);
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { win_keys: true, no_startup: true, quit_after: Some(150), sample_notes: 14, ..Default::default() });
+    let _ = driver.join();
+    let _ = dummy_proc.kill();
+    sys::keys::accept_test_input(false);
+    finish();
+}
+
+/// How much of the processor this process has used, in milliseconds.
+fn used_ms() -> f64 {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut t = [FILETIME::default(); 4];
+    let [c, e, k, u] = &mut t;
+    unsafe {
+        let _ = GetProcessTimes(GetCurrentProcess(), c, e, k, u);
+    }
+    [k, u].iter().map(|t| (((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64) as f64 / 10_000.0).sum()
+}
+
+fn drive_controller(dummy_out: &Arc<Mutex<Vec<String>>>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use sys::gamepad::{self as pad, State};
+    use ui::pad::{Place, at, state};
+    let ready = wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) && wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
+    if !check("setup", ready, "Hull and the test window") {
+        return;
+    }
+    let known = pad::known();
+    check("Windows has XInput", known.is_some(), format!("controllers there: {known:?}"));
+    let with = |c: ui::config::Config| {
+        ask(move || {
+            ui::config::preview(&c);
+            ui::pad::follow(&c);
+        })
+    };
+    with(ui::config::Config::default());
+    pad::pretend(Some(State::default()));
+    std::thread::sleep(Duration::from_millis(3000));
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    let (dock, launcher, quick, notes, menu, settings) = (w!("HullTaskbar"), w!("HullLauncher"), w!("HullQuick"), w!("HullNotifPanel"), w!("HullMenu"), w!("HullSettings"));
+    let hold = |s: State, ms: u64| {
+        pad::pretend(Some(s));
+        std::thread::sleep(Duration::from_millis(ms));
+        pad::pretend(Some(State::default()));
+        std::thread::sleep(Duration::from_millis(180));
+    };
+    let b = |buttons: u16| State { buttons, ..Default::default() };
+    let tap = |buttons: u16| hold(b(buttons), 80);
+    let call = || hold(b(pad::VIEW | pad::MENU), 750);
+    let place = || ask(at).flatten();
+    let there = |p: Place| wait_until(2000, || place() == Some(p));
+    let ring = || ask(state).and_then(|s| s.0);
+    let shown = || ask(state).is_some_and(|s| s.0.is_some() || s.1 || s.2);
+    let on = |r: Option<RECT>| r.map(|r| ((r.left + r.right) / 2, (r.top + r.bottom) / 2));
+    let keys_up = || ask(state).is_some_and(|s| s.2);
+    let screen = ui::gdi::monitor_of(dummy);
+    let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
+        SetWindowLongW(dummy, GWL_STYLE, (style | WS_VISIBLE).0 as i32);
+        let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    };
+
+    // A game in front: everything on the controller is its own.
+    focus(dummy);
+    wear(WS_POPUP, screen);
+    check("a full-screen window hides the dock", wait_until(2500, || !visible(dock)), "");
+    let before = used_ms();
+    for k in [pad::A, pad::B, pad::X, pad::Y, pad::UP, pad::DOWN, pad::LEFT, pad::RIGHT, pad::LB, pad::RB, pad::VIEW, pad::MENU, pad::LB | pad::RB, pad::VIEW | pad::DOWN, 0x0040 | 0x0080] {
+        hold(b(k), 300);
+    }
+    hold(State { lx: 32767, ry: -32768, lt: 255, rt: 255, ..Default::default() }, 600);
+    hold(b(pad::VIEW | pad::MENU), 160);
+    let spent = used_ms() - before;
+    check("in a game its buttons do nothing in Hull", fg() == dummy && !shown() && !visible(dock) && !visible(launcher), format!("in front {}, ring or words {}, dock {}", fg() == dummy, shown(), visible(dock)));
+    crate::log!("controller: {spent:.0} ms of the processor in the 8 s of that");
+
+    // Called: the dock comes over it, and has the front.
+    call();
+    let out = wait_until(1500, || visible(dock));
+    std::thread::sleep(Duration::from_millis(600));
+    let (r, words, _) = ask(state).unwrap_or_default();
+    check("held together, View and Menu bring the dock over it", out && fg() == ours(dock) && r.is_some() && words, format!("dock {out}, in front {}, ring {}, words {words}", exe_of(fg()), r.map(fmt).unwrap_or_default()));
+    let me = ui::pins::own_exe();
+    let tile = ask(move || ui::taskbar::tile_of(&me)).flatten();
+    check("it begins on the tile of the window that was in front", on(r).zip(tile).is_some_and(|(a, b)| (a.0 - b.0).abs() < 8 && (a.1 - b.1).abs() < 8), format!("ring at {:?}, tile at {tile:?}", on(r)));
+    tap(pad::LEFT);
+    let left = ring();
+    hold(State { lx: 32767, ..Default::default() }, 80);
+    let back = ring();
+    check("the D-pad and the stick move the ring", on(left).zip(on(r)).is_some_and(|(a, b)| a.0 < b.0) && back == r, format!("{:?}, {:?}, {:?}", on(r), on(left), on(back)));
+    tap(pad::UP);
+    let up = ring();
+    check("up goes to the top bar", on(up).is_some_and(|u| u.1 < screen.top + 80), format!("{:?}", on(up)));
+    tap(pad::DOWN);
+    tap(pad::B);
+    let gone = wait_until(2500, || !visible(dock));
+    check("B gives the front back, and the dock goes", gone && fg() == dummy && !shown(), format!("dock gone {gone}, in front {}", exe_of(fg())));
+    call();
+    let out = wait_until(1500, || visible(dock)) && fg() == ours(dock);
+    call();
+    check("and so does calling it again", out && wait_until(2500, || !visible(dock)) && fg() == dummy, format!("it had come {out}"));
+
+    // The search, with letters.
+    call();
+    tap(pad::Y);
+    let opened = there(Place::Launcher) && wait_until(1000, keys_up);
+    std::thread::sleep(Duration::from_millis(500));
+    // From the G: up is the T, and round from there.
+    for k in [pad::A, pad::UP, pad::A, pad::X, pad::LEFT, pad::A] {
+        tap(k);
+    }
+    let typed = ask(ui::launcher::words).unwrap_or_default();
+    check("the search opens with keys to type on", opened && typed == "gr", format!("open {opened}, typed {typed:?}"));
+    tap(pad::B);
+    let first = !keys_up() && visible(launcher);
+    tap(pad::B);
+    let closed = wait_until(1500, || !visible(launcher)) && there(Place::Bars);
+    check("B closes the keys, then the search, and the dock has the front", first && closed && fg() == ours(dock), format!("keys first {first}, closed {closed}, in front {}", exe_of(fg())));
+
+    // The control centre.
+    tap(pad::MENU);
+    let opened = there(Place::Quick) && wait_until(1500, || visible(quick));
+    std::thread::sleep(Duration::from_millis(500));
+    tap(pad::RIGHT);
+    tap(pad::RB);
+    tap(pad::LB);
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::B);
+    let closed = wait_until(1500, || !visible(quick)) && there(Place::Bars);
+    check("Menu opens the control centre, B closes it", opened && closed && fg() == ours(dock), format!("opened {opened}, closed {closed}, in front {}", exe_of(fg())));
+
+    // The notifications.
+    ask(|| ui::commands::run("notifications"));
+    let opened = there(Place::Notif) && wait_until(1500, || visible(notes));
+    std::thread::sleep(Duration::from_millis(500));
+    let count = ui::notif::ITEM_COUNT.load(SeqCst);
+    let first = ring();
+    tap(pad::X);
+    let gone = wait_until(1500, || ui::notif::ITEM_COUNT.load(SeqCst) + 1 == count);
+    check("X takes a notification off the list", opened && first.is_some() && gone, format!("open {opened}, ring {:?}, {count} then {}", on(first), ui::notif::ITEM_COUNT.load(SeqCst)));
+    hold(b(pad::DOWN), 1600);
+    let (far, r, p) = (ui::notif::SCROLL_Y.load(SeqCst), ring(), frame_of(notes));
+    check("held down, the list goes on under the ring", far > 100 && on(r).is_some_and(|r| r.1 > p.top && r.1 < p.bottom), format!("scrolled {far}, ring {:?} in {}", on(r), fmt(p)));
+    hold(b(pad::UP), 2200);
+    check("and back up to its buttons", ui::notif::SCROLL_Y.load(SeqCst) == 0 && on(ring()).is_some_and(|r| r.1 < p.top + (p.bottom - p.top) / 4), format!("scrolled {}, ring {:?}", ui::notif::SCROLL_Y.load(SeqCst), on(ring())));
+    hold(State { ry: -32768, ..Default::default() }, 500);
+    check("the right stick scrolls", ui::notif::SCROLL_Y.load(SeqCst) > 40, format!("{}", ui::notif::SCROLL_Y.load(SeqCst)));
+    tap(pad::B);
+    let closed = wait_until(1500, || !visible(notes)) && there(Place::Bars);
+    check("B closes them", closed && fg() == ours(dock), format!("closed {closed}, in front {}", exe_of(fg())));
+
+    // The calendar, Task View and Settings.
+    ask(|| ui::commands::run("calendar"));
+    let opened = there(Place::Calendar);
+    std::thread::sleep(Duration::from_millis(400));
+    let a = ring();
+    tap(pad::RIGHT);
+    let moved = a.is_some() && ring() != a;
+    tap(pad::RB);
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::B);
+    check("the calendar goes from day to day", opened && moved && there(Place::Bars), format!("open {opened}, moved {moved}"));
+    tap(pad::VIEW);
+    let opened = there(Place::Overview);
+    std::thread::sleep(Duration::from_millis(600));
+    tap(pad::B);
+    check("View opens Task View, B closes it", opened && there(Place::Bars) && fg() == ours(dock), format!("opened {opened}, in front {}", exe_of(fg())));
+    ask(|| ui::commands::run("settings"));
+    let opened = there(Place::Settings) && wait_until(1500, || visible(settings));
+    std::thread::sleep(Duration::from_millis(500));
+    tap(pad::DOWN);
+    tap(pad::RB);
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::Y);
+    let typing = keys_up() && ask(ui::settings::typing) == Some(true);
+    tap(pad::A);
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::B);
+    for _ in 0..3 {
+        if visible(settings) {
+            tap(pad::B);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    let closed = wait_until(1500, || !visible(settings));
+    check("Settings can be gone through, searched and closed", opened && typing && closed && there(Place::Bars), format!("opened {opened}, typing {typing}, closed {closed}"));
+
+    // A tile: its menu, and its window.
+    ask(|| ui::pad::toggle());
+    wait_until(2500, || !visible(dock));
+    focus(dummy);
+    call();
+    wait_until(1500, || visible(dock));
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::X);
+    let opened = there(Place::Menu) && wait_until(1500, || visible(menu));
+    std::thread::sleep(Duration::from_millis(400));
+    tap(pad::DOWN);
+    tap(pad::B);
+    let closed = wait_until(1500, || !visible(menu)) && there(Place::Bars);
+    check("X opens a tile's menu, B closes it", opened && closed, format!("opened {opened}, closed {closed}"));
+    tap(pad::A);
+    let front = wait_until(2500, || fg() == dummy);
+    check("A brings the tile's window to the front, and Hull is out of the way", front && wait_until(2500, || !visible(dock) && !shown()), format!("in front {front}, dock {}, ring or words {}", visible(dock), shown()));
+    tap(pad::A);
+    tap(pad::Y);
+    check("where the buttons are its own again", fg() == dummy && !visible(launcher) && !shown(), "");
+
+    // The mouse is used meanwhile, and the switch.
+    call();
+    wait_until(1500, || visible(dock));
+    std::thread::sleep(Duration::from_millis(700));
+    let had = ring().is_some();
+    unsafe {
+        let _ = SetCursorPos(screen.left + 333, screen.top + 333);
+    }
+    let hid = wait_until(1000, || ring().is_none());
+    tap(pad::LEFT);
+    check("the ring goes with the mouse, and is back with the controller", had && hid && ring().is_some(), format!("there {had}, gone {hid}, back {}", ring().is_some()));
+    tap(pad::B);
+    wait_until(2500, || !visible(dock));
+    with(ui::config::Config { controller: false, ..Default::default() });
+    call();
+    std::thread::sleep(Duration::from_millis(500));
+    check("switched off, it does nothing", !visible(dock) && !shown() && fg() == dummy, "");
+    let keys = dummy_out.lock().unwrap().iter().filter(|l| l.starts_with("key")).count();
+    check("the window heard of none of it", keys == 0, format!("{keys} keys"));
+    wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
 }
 
 /// Where one of Hull's own windows is, whatever is drawn in it.

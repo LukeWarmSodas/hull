@@ -10,6 +10,7 @@ pub mod brightness;
 pub mod bt;
 pub mod extra;
 pub mod files;
+pub mod gamepad;
 pub mod find;
 pub mod guard;
 pub mod ics;

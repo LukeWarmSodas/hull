@@ -216,6 +216,11 @@ pub fn warm(a: &mut App) {
     render(a);
 }
 
+/// Whether a row is chosen.
+pub fn chosen() -> bool {
+    with_app(|a| a.power.sel.is_some()).unwrap_or(false)
+}
+
 /// Closes it: it goes back into the button, and nothing in it can be chosen any more.
 pub fn close() {
     let Some(Some((hwnd, before))) = with_app(|a| {

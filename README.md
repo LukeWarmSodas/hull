@@ -29,7 +29,7 @@ and run it. It needs Windows 11 on an x64 PC, and no administrator rights.
 
 To update, press **Check** in Settings > Updates and about, or set **Automatic updates** there to *Tell me* or *Install while I'm away* (it is off at first).
 
-This is a fork of [vyeos/hull](https://github.com/vyeos/hull) with touch controls. From 3.2.0 on its updates come from this
+This is a fork of [vyeos/hull](https://github.com/vyeos/hull) with touch and controller support. From 3.2.0 on its updates come from this
 fork's own releases. Hull 3.1.0 and before ask the original, so install 3.2.0 or later by hand once.
 
 Or install from a terminal (run it again to update):
@@ -105,6 +105,7 @@ you want them.
 | **Coding agents** | The island says when Claude Code or Codex is done or waits for you |
 | **Trackpad** | Three-finger tap for search, four for notifications. Swipe up for Task View, three fingers sideways to switch windows, four to switch desktops |
 | **Touch** | Tap, hold for the menu, scroll with a finger. Swipe up from the bottom edge and the dock comes, over a full-screen game too |
+| **Game controller** | Hold View and Menu for the dock, over a full-screen game too. Stick, A and B go through it, the search and every panel; in a game the rest of the controller is the game's |
 
 <p>
 <img src="docs/screenshots/task-view.webp" width="445" alt="Task View with four windows and four desktops">

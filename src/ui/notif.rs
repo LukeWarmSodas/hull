@@ -492,6 +492,32 @@ fn card_at(x: i32, y: i32) -> Option<u32> {
     .flatten()
 }
 
+/// What there is to press, for the controller: the buttons, and the cards that show whole.
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let n = &a.notif;
+    let spot = |r: R, what: &str| super::pad::Spot::new(n.panel, n.origin, n.surf.scale, r, &what);
+    let end = M + HEAD + n.list.1 + 1.0;
+    // It begins on the newest one.
+    let cards = n.cards.iter().filter(|c| c.0.bottom() <= end).map(|c| spot(c.0, &format!("card {}", c.2)));
+    cards.chain([(n.dnd, "dnd"), (n.clear, "clear")].into_iter().filter(|b| b.0.w > 0.0).map(|b| spot(b.0, b.1))).collect()
+}
+
+/// Whether the list goes on past what shows, up or down, and that is what comes next: from the card at `was` there is none
+/// at `to` (places in the window, pixels).
+pub fn goes_on(a: &App, was: Option<(i32, i32)>, to: Option<(i32, i32)>, down: bool) -> bool {
+    let n = &a.notif;
+    let card = |p: Option<(i32, i32)>| p.is_some_and(|p| n.cards.iter().any(|c| { let (x, y) = n.surf.dip(p.0, p.1); c.0.contains(x, y) }));
+    let more = if down { n.scroll < n.list.0 - n.list.1 - 0.5 } else { n.scroll > 0.5 };
+    more && card(was) && !card(to)
+}
+
+/// The one there goes off the list.
+pub fn dismiss_at(at: (i32, i32)) {
+    if let Some(id) = card_at(at.0, at.1) {
+        dismiss(Some(id));
+    }
+}
+
 /// What a finger does at a place of the panel.
 pub fn feel(x: i32, y: i32) -> super::touch::Feel {
     use super::touch::{Does, Feel, Hold};

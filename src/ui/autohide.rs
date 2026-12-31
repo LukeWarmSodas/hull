@@ -278,6 +278,7 @@ pub fn poll() {
     let ds = if cfg.dock_all_monitors { here } else { gdi::screen() };
     let bs = if cfg.bar_all_monitors { here } else { gdi::screen() };
     let menu = super::trayhold::showing() || foreign_menu();
+    let pad = super::pad::holds();
     with_app(|a| {
         let dragging = dragging || a.topbar.dragging();
         // The bar an open panel belongs to stays as long as the panel.
@@ -288,7 +289,7 @@ pub fn poll() {
             let t = gdi::px(a.taskbar.hwnd, super::taskbar::thickness() as i32);
             let shown = a.dock_reveal.t.target() > 0.5;
             let over = at_edge(&ds, cfg.dock_edge, &pt, 2) || (shown && at_edge(&ds, cfg.dock_edge, &pt, t));
-            let keep = a.launcher.open || a.peek.showing() || host == Some(Host::Dock) || (shown && menu);
+            let keep = pad || a.launcher.open || a.peek.showing() || host == Some(Host::Dock) || (shown && menu);
             held |= dragging || (!dock_empty && keep);
             if a.dock_reveal.want(dragging || (!dock_empty && (over || keep)), cfg.dock_hide_delay, cfg.dock_instant) {
                 gdi::invalidate(a.taskbar.hwnd);
@@ -298,7 +299,7 @@ pub fn poll() {
             let t = gdi::px(a.topbar.hwnd, super::topbar::thickness() as i32);
             let shown = a.bar_reveal.t.target() > 0.5;
             let over = at_edge(&bs, cfg.bar_edge, &pt, 2) || (shown && at_edge(&bs, cfg.bar_edge, &pt, t));
-            let keep = host == Some(Host::Bar) || (shown && menu);
+            let keep = pad || host == Some(Host::Bar) || (shown && menu);
             held |= dragging || (!bar_empty && keep);
             if a.bar_reveal.want(dragging || (!bar_empty && (over || keep)), cfg.bar_hide_delay, cfg.bar_instant) {
                 gdi::invalidate(a.topbar.hwnd);
