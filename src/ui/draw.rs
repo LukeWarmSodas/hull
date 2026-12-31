@@ -1224,6 +1224,9 @@ fn shade(d: f32) -> f32 {
     0.36 * t * t * t
 }
 
+/// Pictures of shadows kept: a panel that grows can have another radius every frame.
+const SHADOWS: usize = 12;
+
 /// Pictures of shadows, by the corner's radius and the scale: two corners across and one pixel between them, to stretch.
 #[derive(Default)]
 struct Shadows(HashMap<(u32, u32), (ID2D1Bitmap, u32)>);
@@ -1235,8 +1238,7 @@ impl Shadows {
         if let Some(b) = self.0.get(&key) {
             return Some(b.clone());
         }
-        // A panel that grows has another radius every frame: they are small, but not kept for ever.
-        if self.0.len() >= 12 {
+        if self.0.len() >= SHADOWS {
             self.0.clear();
         }
         let (cut, n, bits) = shadow_picture(radius, SHADOW_REACH * px);
@@ -2835,5 +2837,26 @@ mod tests {
         let before = all();
         line(&"somebody's page ".repeat(20), 100.0);
         assert_eq!(all(), before, "a long text is not kept");
+    }
+
+    #[test]
+    fn shadows_kept_have_a_limit() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let mut px = [0u8; 64];
+        let rt = unsafe { target_on(px.as_mut_ptr(), 4, 4, 1.0) }.unwrap();
+        let mut s = Shadows::default();
+        let of = |s: &mut Shadows, radius: u32, scale: f32| s.get(&rt, radius, scale).map(|(b, cut)| (b.as_raw(), cut)).unwrap();
+        // One picture for one corner, however often it is drawn; another for another scale, whose shadow reaches further.
+        let one = of(&mut s, 30, 1.0);
+        assert_eq!(of(&mut s, 30, 1.0), one);
+        assert_ne!(of(&mut s, 30, 1.5).1, one.1);
+        assert_eq!(s.0.len(), 2);
+        // A panel that grows and shrinks on screens of all scales.
+        for i in 0..400 {
+            of(&mut s, i % 90, [1.0, 1.25, 1.5, 2.0, 3.0][i as usize % 5]);
+            assert!(s.0.len() <= SHADOWS, "{} are kept", s.0.len());
+        }
     }
 }
