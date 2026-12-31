@@ -422,6 +422,15 @@ the safe assumption.
   a new tab in an existing window instead of a new window.
 - **Hull's own cost** (release build, taskbar, desktop, pop-ups, search index, notification polling): 11 MB private
   memory, 49 MB working set (mostly shared system DLLs and the wallpaper), 18 threads, a 583 KB program.
+- **The processor's speed** is not what `CallNtPowerInformation(ProcessorInformation)` calls `CurrentMhz`: on this PC that
+  stays at the 2000 MHz it is made for while it runs at 4200. Task Manager's number is two performance counters
+  multiplied, `\Processor Information(_Total)\% Processor Performance` (above 100% when it goes beyond) and `Processor
+  Frequency`; it agrees with Windows' `Actual Frequency` for the same seconds. `PdhAddEnglishCounterW` takes these
+  names in every language. Opening them takes 0.1 s once, a reading 0.2 to 0.5 ms, so they are open only while the
+  processor's item or page shows. Reading and writing speed of the disks (`\PhysicalDisk(_Total)\Disk Read Bytes/sec`)
+  would come the same way; Hull does not show it.
+- **Free memory** is `ullAvailPhys`, the same as the counter `\Memory\Available Bytes` and Task Manager's "Available": what
+  Windows keeps of files there counts as free.
 
 ### Found while building Settings and fixing the first live run (11 Dec)
 

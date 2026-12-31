@@ -25,7 +25,8 @@
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
-//!   round; the battery has its place, says what Windows does and opens the control centre. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
+//!   round; the battery has its place, says what Windows does and opens the control centre; the
+//!   processor's speed is read while its page or its item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
 //!   and changes between them for some seconds.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
@@ -2061,6 +2062,7 @@ fn items() {
         std::thread::sleep(Duration::from_secs(4));
         items_scrolled();
         items_battery();
+        items_load();
         unsafe {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -2180,6 +2182,36 @@ fn items_battery() {
         check(&format!("the battery opens the control centre and closes it, {host}"), opened && closed, format!("opened {opened}, closed {closed}"));
         std::thread::sleep(Duration::from_millis(400));
     }
+}
+
+fn items_load() {
+    let speed = || ask(|| ui::with_app(|a| a.extras.load.mhz)).flatten().flatten();
+    let only = |shown: Option<&'static str>| {
+        items_with(move |c| {
+            for i in ["cpu", "memory", "disk", "network"] {
+                c.set_zone(i, None);
+            }
+            c.set_zone(shown.unwrap_or("bell"), Some(2));
+        })
+    };
+    let page = || {
+        let _ = ask(|| ui::quick::toggle_detail("cpu"));
+    };
+    only(None);
+    // What was read for the user's own items, before.
+    let _ = ask(|| ui::with_app(|a| a.extras.load.mhz = None));
+    std::thread::sleep(Duration::from_secs(3));
+    let before = speed();
+    page();
+    let known = wait_until(9000, || speed().is_some());
+    let on_page = speed();
+    page();
+    check("the processor's speed is read for its page, and not before", before.is_none() && known && on_page.is_some_and(|m| (200..8000).contains(&m)), format!("before {before:?}, on the page {:?}", on_page.map(sys::load::ghz)));
+    only(Some("memory"));
+    let gone = wait_until(9000, || speed().is_none());
+    only(Some("cpu"));
+    let again = wait_until(9000, || speed().is_some());
+    check("the processor's speed is read for its item, and not for the memory's", gone && again, format!("not read for the memory {gone}, read for the processor {again}"));
 }
 
 /// How long a frame takes: what motion has to get done between two refreshes of the screen.

@@ -615,6 +615,11 @@ fn used_of(l: &sys::load::Load) -> String {
     format!("{used} of {all}")
 }
 
+/// "6.0 of 16.0 GB free". Pure.
+fn free_of(l: &sys::load::Load) -> String {
+    format!("{} free", used_of(&sys::load::Load { memory_used: l.memory_free(), ..l.clone() }))
+}
+
 /// How full something is, as a line.
 fn meter(c: &mut draw::Canvas, r: R, part: f32, col: draw::Color) {
     c.rrect(r.x, r.y, r.w, r.h, r.h / 2.0, theme::fill_sel().alpha(1.6));
@@ -1663,8 +1668,8 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         Row::Meter(i) => {
             let l = &v.load;
             let (ic, name, value, sub, part, g) = match i {
-                0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), String::new(), l.cpu, Some(v.graphs[0].clone())),
-                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), used_of(l), l.memory, Some(v.graphs[1].clone())),
+                0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), l.mhz.map(sys::load::ghz).unwrap_or_default(), l.cpu, Some(v.graphs[0].clone())),
+                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), free_of(l), l.memory, Some(v.graphs[1].clone())),
                 2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
                 n => {
                     let Some(d) = l.disks.get(n - 3) else { return };
@@ -1676,7 +1681,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             // All on one line: what it is, how much, its last minute, and the share.
             c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
             c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
-            c.text(&sub, r.x + 104.0, r.y, 100.0, r.h, &Text::new(11.0, theme::muted()).num());
+            fitted(c, &sub, R::new(r.x + 104.0, r.y, 100.0, r.h), Text::new(11.0, theme::muted()).num());
             c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
@@ -2052,6 +2057,12 @@ mod tests {
         assert!(draw::measure(&b(190), &state_text()) <= STATE_ROOM, "{} of {STATE_ROOM}", draw::measure(&b(190), &state_text()));
         let foot = draw::measure(&format!("62% · {}", b(1430)), &Text::new(12.0, theme::muted()).num());
         assert!(PAD + M + 32.0 + foot <= FOOT_BUTTONS, "{foot}");
+    }
+
+    #[test]
+    fn free_memory_is_said_with_all_of_it() {
+        let of = |used: u64, all: u64| free_of(&sys::load::Load { memory_used: used << 30, memory_total: all << 30, ..Default::default() });
+        assert_eq!([of(10, 16), of(129, 256)], ["6.0 of 16.0 GB free", "127 of 256 GB free"]);
     }
 
     #[test]
