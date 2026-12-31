@@ -1309,6 +1309,17 @@ fn first_stop() {
     }
 }
 
+/// The next page, or the one before.
+pub fn turn(d: i32) {
+    let p = with(|s| s.page).unwrap_or(0);
+    go((p as i32 + d).rem_euclid(PAGES.len() as i32) as usize, None);
+}
+
+/// Into the search.
+pub fn search() {
+    act(Ctl::Search);
+}
+
 /// A key while nothing is typed into. True when it was for this window.
 fn key(vk: u32) -> bool {
     let held = |k: i32| unsafe { GetKeyState(k) } < 0;

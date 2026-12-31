@@ -855,6 +855,12 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
 
 // --------------------------------------------------------------------------------------------------------------- input
 
+/// What there is to press, for the controller.
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let s = &a.shelf;
+    s.hits.iter().filter(|h| !matches!(h.1, Hit::Panel | Hit::Remove(_))).map(|(r, h)| super::pad::Spot::new(s.hwnd, s.origin, s.surf.scale, *r, h)).collect()
+}
+
 /// What is drawn later is on top.
 fn hit_at(x: i32, y: i32) -> Option<Hit> {
     with_app(|a| {

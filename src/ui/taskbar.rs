@@ -1484,6 +1484,20 @@ pub fn feel(hwnd: HWND, x: i32, y: i32) -> Option<super::touch::Feel> {
     })
 }
 
+/// What there is to press on every dock that shows, for the controller. (A slider has its item beside it.)
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let views = a.taskbar.views.iter().filter(|v| gdi::visible(v.hwnd) && !v.hidden_for_fullscreen);
+    views.flat_map(|v| v.hits.iter().filter(|h| !matches!(h.1, Hit::Item(super::topbar::Hit::Slide(_)))).map(|(r, h)| super::pad::Spot::new(v.hwnd, v.corner, v.surf.scale, *r, h))).collect()
+}
+
+/// Where the controller begins: the tile of the window that was in front, else the first app, else the first thing there is.
+pub fn first_spot(a: &App, front: HWND) -> Option<super::pad::Spot> {
+    let v = a.taskbar.views.first()?;
+    let of = |want: &dyn Fn(Hit) -> bool| v.hits.iter().find(|h| want(h.1));
+    let (r, h) = of(&|h| matches!(h, Hit::Task(_)) && windows_of(a, v.hwnd, h).contains(&front)).or_else(|| of(&|h| matches!(h, Hit::Task(_) | Hit::Pin(_)))).or(v.hits.first())?;
+    Some(super::pad::Spot::new(v.hwnd, v.corner, v.surf.scale, *r, h))
+}
+
 pub fn on(hwnd: HWND, x: i32, y: i32) -> bool {
     hit_at(hwnd, x, y).is_some()
 }
@@ -2353,6 +2367,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
+        }
+        // In front because the controller called it: the arrows work on it too.
+        WM_KEYDOWN if super::pad::key(wparam.0 as u32) => LRESULT(0),
+        // Something was plugged in, or went: a controller, maybe.
+        WM_DEVICECHANGE => {
+            sys::gamepad::look();
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         // WM_CLIPBOARDUPDATE: something was copied (clipboard history).
         0x031D => {

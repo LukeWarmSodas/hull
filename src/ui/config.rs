@@ -181,6 +181,11 @@ pub struct Config {
     pub touch_size: String,
     /// Windows' touch keyboard comes for a text field that was tapped.
     pub touch_keyboard: bool,
+    // [controller]
+    /// A game controller works Hull while Hull is in front, and calls it.
+    pub controller: bool,
+    /// The buttons that call it, held together (see `sys::gamepad::CALLS`).
+    pub controller_open: String,
     // [keys]
     /// Shortcuts that differ from the ones commands come with: command id, its chords (none: no shortcut).
     pub keys: Vec<(String, Vec<String>)>,
@@ -632,6 +637,8 @@ impl Default for Config {
             touch: true,
             touch_size: "touch".into(),
             touch_keyboard: true,
+            controller: true,
+            controller_open: "view-menu".into(),
             keys: Vec::new(),
             keep_awake: false,
             airplane: false,
@@ -742,6 +749,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.four_click = d.four_click;
             c.swipes = d.swipes;
             (c.touch, c.touch_size, c.touch_keyboard) = (d.touch, d.touch_size, d.touch_keyboard);
+            (c.controller, c.controller_open) = (d.controller, d.controller_open);
         }
         "notifications" => {
             c.dnd = d.dnd;
@@ -975,6 +983,9 @@ impl Config {
         o += &format!("gestures = {}   # taps, holds, scrolling and swipes from the edge a hidden dock or bar is on\n", b(self.touch));
         o += &format!("larger = {}   # panels are larger: touch (when a finger opens them), always, off\n", q(&self.touch_size));
         o += &format!("keyboard = {}   # tapping a text field brings Windows' touch keyboard\n", b(self.touch_keyboard));
+        o += "\n[controller]\n";
+        o += &format!("enabled = {}   # a game controller works Hull while Hull is in front; in a game only `open` does anything\n", b(self.controller));
+        o += &format!("open = {}   # held together they bring the dock, also over a game: {}\n", q(&self.controller_open), crate::sys::gamepad::CALLS.map(|c| c.0).join(", "));
         o += "\n[keys]\n# Only what differs: command = [\"Win+Shift+C\", ...], [] for none. `hull keys` lists the commands.\n";
         for (id, k) in &self.keys {
             o += &format!("{id} = {}\n", l(k));
@@ -1208,6 +1219,8 @@ impl Config {
                 ("touch", "gestures") => c.touch = flag(),
                 ("touch", "larger") if ["touch", "always", "off"].contains(&s.as_str()) => c.touch_size = s,
                 ("touch", "keyboard") => c.touch_keyboard = flag(),
+                ("controller", "enabled") => c.controller = flag(),
+                ("controller", "open") if crate::sys::gamepad::CALLS.iter().any(|x| x.0 == s) => c.controller_open = s,
                 _ => {}
             }
         }
@@ -1510,6 +1523,7 @@ mod tests {
         c.three_click = "control".into();
         c.swipes[3] = "volume-down".into();
         (c.touch, c.touch_size, c.touch_keyboard) = (false, "always".into(), false);
+        (c.controller, c.controller_open) = (false, "bumpers-down".into());
         c.corners = "round".into();
         c.keep_awake = true;
         c.airplane = true;
