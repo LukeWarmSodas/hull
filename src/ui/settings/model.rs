@@ -317,7 +317,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top middle", "Top right", "Bottom right"],
         "dock_delay" | "bar_delay" => &["Instant", "0.2 s", "0.5 s", "1 s", "2 s"],
-        "dock_size" | "bar_size" => &["Small", "Medium", "Large"],
+        "dock_size" | "bar_size" | "search_pin_size" => &["Small", "Medium", "Large"],
         "dock_shelf" => &["When needed", "Always", "Off"],
         "start_button" => &["Windows", "Search", "Hull", "Picture", "None"],
         "tray" => &["Windows' choice", "All"],
@@ -386,6 +386,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "text_size" => nearest(c.text_size, &SIZES),
         "search_web" => config::ENGINES.iter().position(|e| e.0 == c.search_web).map(|i| i + 1).unwrap_or(0),
         "search_pos" => of(&c.search_position, &SEARCH_POS, 0),
+        "search_pin_size" => of(&c.search_pinned_size, &DOCK_SIZE, 1),
         "fahrenheit" => c.fahrenheit as usize,
         "updates" => of(&c.updates, &config::UPDATES, 0),
         "remind" => nearest(c.remind, &REMIND),
@@ -421,6 +422,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "text_size" => c.text_size = SIZES[i.min(3)],
         "search_web" => c.search_web = if i == 0 { "off" } else { config::ENGINES[(i - 1).min(3)].0 }.into(),
         "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
+        "search_pin_size" => c.search_pinned_size = DOCK_SIZE[i.min(2)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
         "updates" => c.updates = config::UPDATES[i.min(2)].into(),
         "remind" => c.remind = REMIND[i.min(4)],
@@ -775,6 +777,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 toggle("search_everywhere", "Files on every disk", "Beside your own folders, everything Windows keeps an index of. More places are added in Windows' own settings, under Searching Windows.", "search find files drives index"),
                 seg("search_web", "Search the web with", "The last row of a search opens your browser with it. Nothing is sent before you choose it.", "search engine google duckduckgo bing brave internet"),
                 seg("search_pos", "Opens", "Where the search opens. Centre: in the middle of the screen. Follow icon: beside the search icon, or the start button when there is none, wherever you put it.", "search position place where centre center middle icon start button menu dock bar"),
+                seg("search_pin_size", "Pinned app size", "How big the apps pinned to the search are. To pin one, right-click it in the search.", "search pinned pin apps tiles icons size small large"),
                 Row::Head("Clipboard"),
                 toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
@@ -932,8 +935,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 78] = [
-        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 79] = [
+        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",

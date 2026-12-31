@@ -1124,6 +1124,25 @@ fn search_steps() -> Vec<Step> {
     v.push(step_(&[], || super::launcher::open_with("reboot")));
     v.push(step_(&[(Win::Launcher, "search-asks")], super::launcher::shot_enter));
     v.push(step_(&[], super::launcher::close));
+    // Pinned apps: a line of them, two, over an icon at the bottom, and one held over another place.
+    for (n, at, name) in [(4, "center", "search-pinned"), (9, "center", "search-pinned-more"), (9, "icon", "search-pinned-icon")] {
+        v.push(step_(&[], look(move |c| (c.search_pinned, c.search_position) = (super::launcher::shot_pins(n), at.into()))));
+        v.push(step_(&[], || super::launcher::open_with("")));
+        v.push(step_(&[(Win::Launcher, name)], || {}));
+        if n == 9 {
+            v.push(step_(&[(Win::Launcher, &format!("{name}-held"))], || super::launcher::shot_hold(3)));
+        }
+        v.push(step_(&[], super::launcher::close));
+    }
+    // In the other sizes, one line and two.
+    for size in ["small", "large"] {
+        for n in [4, 9] {
+            v.push(step_(&[], look(move |c| (c.search_pinned, c.search_pinned_size) = (super::launcher::shot_pins(n), size.into()))));
+            v.push(step_(&[], || super::launcher::open_with("")));
+            v.push(step_(&[(Win::Launcher, &format!("search-pinned-{size}-{n}"))], || {}));
+            v.push(step_(&[], super::launcher::close));
+        }
+    }
     v
 }
 
