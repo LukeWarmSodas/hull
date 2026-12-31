@@ -194,8 +194,13 @@ fn restore_strip() {
 /// Hides Explorer's taskbars. Remembered, so every exit path shows them again.
 pub fn hide_explorer_taskbar() {
     HIDDEN.store(true, Ordering::SeqCst);
-    release_strip();
     install_panic_restore();
+    // Before Explorer is asked anything: right after sign-in it can be slow to answer.
+    for h in explorer_taskbars() {
+        set_visible(h, false);
+    }
+    release_strip();
+    // Its new setting may have shown it again.
     keep_hidden();
     crate::log!("appbar: Explorer's taskbar hidden");
 }
