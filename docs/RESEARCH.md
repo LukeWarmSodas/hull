@@ -494,3 +494,16 @@ the safe assumption.
   Esc; for a moment it is the window in front, which must not be taken for the end of the full-screen app.
 - **Touches made by `InjectTouchInput` reach windows, not raw input**, so a self-test can tap and scroll but not swipe in from an
   edge the way a real screen reports it.
+
+### Game controllers (Dec 2026)
+
+- **XInput answers whoever asks**, whatever window is in front, and tells nobody of anything by itself. So Hull can hear the two
+  buttons that call it over a game, and has to ask for them: eight times a second, of the controllers that are there (asking for one
+  that is not takes much longer, so that waits for `WM_DEVICECHANGE`). Nothing keeps a press from the game: it hears the same two.
+- **Who else listens.** A game is meant to stop as it loses the front, and most engines do by themselves; that is all there is to go
+  by, so Hull takes the front when it is called instead of lying over the game as after a swipe.
+- **Which buttons.** Windows 11 has the Xbox button (the Game Bar, held Task View), Steam has it too. Both sticks pressed in are an
+  ultimate in Marvel Rivals and others, the bumpers are abilities, the D-pad speaks and marks. View and Menu are a scoreboard and a menu nearly
+  everywhere. The ROG Ally's two own buttons are its software's and its back buttons are modifiers, or keys given to them there.
+- **A panel's `WM_MOUSELEAVE` comes at once** for a pointer that is only said to be on it; it is not passed on while the
+  controller is, as with fingers.
