@@ -451,7 +451,7 @@ pub fn pre_translate(m: &MSG) -> bool {
         }
         // The mouse is not on the window a finger is on, and Windows says so.
         LEAVE => FINGER.with(|f| f.borrow().as_ref().is_some_and(|f| f.hwnd == m.hwnd)),
-        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => pointer(m.hwnd, m.message, (m.wParam.0 & 0xFFFF) as u32, util::lparam_point(m.lParam)),
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERCAPTURECHANGED => pointer(m.hwnd, m.message, m.wParam.0, util::lparam_point(m.lParam)),
         _ => false,
     }
 }
@@ -475,7 +475,18 @@ fn is_finger(id: u32) -> bool {
     unsafe { GetPointerType(id, &mut t) }.is_ok() && t == PT_TOUCH
 }
 
-fn pointer(hwnd: HWND, msg: u32, id: u32, at: (i32, i32)) -> bool {
+/// POINTER_MESSAGE_FLAG_PRIMARY: no other finger was down when this one landed.
+const PRIMARY: usize = 0x2000;
+
+fn pointer(hwnd: HWND, msg: u32, wparam: usize, at: (i32, i32)) -> bool {
+    let id = (wparam & 0xFFFF) as u32;
+    if msg == WM_POINTERDOWN && (wparam >> 16) & PRIMARY != 0 {
+        // One that was never told to have lifted (its window went meanwhile) is not waited for.
+        if FINGER.with(|f| f.borrow().is_some()) {
+            lost();
+        }
+        MORE.with(|m| m.borrow_mut().clear());
+    }
     let first = FINGER.with(|f| f.borrow().as_ref().map(|f| f.id));
     match msg {
         WM_POINTERDOWN => {
