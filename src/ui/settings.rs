@@ -1093,7 +1093,7 @@ fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send
                 Ok(()) => super::island::hint(icon::CHECK, done),
                 Err(e) => super::island::hint(icon::WARN, e),
             }
-            super::extras::ask_limits();
+            super::extras::limits_changed();
         });
     });
 }
