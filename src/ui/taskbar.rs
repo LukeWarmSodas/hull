@@ -1933,6 +1933,10 @@ fn on_mail() {
             Mail::StartImage(path, img) => with_app(|a| {
                 a.taskbar.start_image = img.map(|i| (path, i));
                 gdi::invalidate(a.taskbar.hwnd);
+                // The start button may be on the top bar.
+                for v in &a.topbar.views {
+                    gdi::invalidate(v.hwnd);
+                }
             })
             .unwrap_or(()),
             Mail::Media(m) => super::quick::on_media(m),
