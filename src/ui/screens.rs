@@ -12,7 +12,7 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, RECT};
 
 use super::config::Edge;
-use super::gdi;
+use super::{gdi, with_app};
 
 /// Between a bar (what is drawn of it) and anything opened from it, and between a panel and the screen's edges (DIPs).
 pub const GAP: f32 = 10.0;
@@ -255,6 +255,11 @@ pub fn free_top(s: RECT, scale: f32) -> i32 {
 
 /// Screens came or went, or the settings changed: one dock and bar on each screen that should have them.
 pub fn sync() {
+    // Slid away, the island is not drawn; but beside another screen it waits in another place.
+    with_app(|a| {
+        a.island.away = false;
+        gdi::invalidate(a.island.hwnd);
+    });
     super::taskbar::sync_screens();
     super::topbar::sync_screens();
     if let Some(m) = super::covered() {

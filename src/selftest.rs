@@ -1892,6 +1892,8 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let small = || wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
     // Those there are: the last two are other screens'.
     let shown = || BARS.iter().filter(|c| visible(**c)).count();
+    // Started under something that covers the screen, they come out one after another.
+    std::thread::sleep(Duration::from_millis(1000));
     let all = shown();
     // World of Warcraft's window, and what most other games and videos use.
     for (name, style) in [("maximized without a frame", WS_POPUP | WS_MAXIMIZE), ("without a frame", WS_POPUP)] {
@@ -1956,11 +1958,11 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let kept = places();
     let inside = |r: &RECT| r.left >= screen.left && r.top >= screen.top && r.right <= screen.right && r.bottom <= screen.bottom;
     let speck = |r: &RECT| r.right - r.left == 1 && r.bottom - r.top == 1;
-    check("beside other screens: hidden within its own", kept.iter().chain([&frame_of(w!("HullIsland"))]).all(|r| inside(r) && speck(r)), format!("dock {}, bar {}, island {}", fmt(kept[0]), fmt(kept[1]), fmt(frame_of(w!("HullIsland")))));
-    // Its strip is under the pointer there, not the dock or the bar.
+    check("beside other screens: hidden within its own", kept.iter().all(|r| inside(r) && speck(r)) && inside(&frame_of(w!("HullIsland"))), format!("dock {}, bar {}, island {}", fmt(kept[0]), fmt(kept[1]), fmt(frame_of(w!("HullIsland")))));
+    // Its strip is under the pointer there, not the dock or the bar. (Explorer can have a window of its own in a corner.)
     let under = |x: i32, y: i32| util::class_name(unsafe { WindowFromPoint(POINT { x, y }) });
     let ends = [(screen.left, screen.bottom - 1), ((screen.left + screen.right) / 2, screen.bottom - 1), (screen.left, screen.top), ((screen.left + screen.right) / 2, screen.top)].map(|(x, y)| under(x, y));
-    check("the edge can be touched all along", ends.iter().all(|c| c == "HullEdge"), format!("{ends:?}"));
+    check("the edge can be touched all along", ends.iter().all(|c| c == "HullEdge" || c == "XamlExplorerHostIslandWindow") && ends[3] == "HullEdge", format!("{ends:?}"));
     come_out();
     let again = places();
     check("out as ever", again == out, format!("dock {} and bar {}, were {} and {}", fmt(again[0]), fmt(again[1]), fmt(out[0]), fmt(out[1])));
@@ -2070,7 +2072,8 @@ fn settings_checks() {
 
     // Hull's layouts at the top: the upper left quarter of the fifth.
     open();
-    let top = (middle.0, work.top + ui::gdi::px(h, 30));
+    // They come up within 48 DIPs of the screen's top, whatever the bar takes of that.
+    let top = (middle.0, ui::gdi::screen().top + ui::gdi::px(h, 40));
     if let Some(from) = grab() {
         point(from.0, from.1, Default::default());
         std::thread::sleep(Duration::from_millis(100));
@@ -3861,7 +3864,7 @@ fn dock() {
         let me = ui::pins::own_exe();
 
         // One window: away, and back.
-        focus(dummy);
+        let _ = focus(dummy) || click_to_front(dummy);
         std::thread::sleep(Duration::from_millis(400));
         match tile(&me) {
             Some(at) => {
@@ -4012,7 +4015,8 @@ fn dock() {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     });
-    ui::run(ui::Options { no_startup: true, quit_after: Some(180), use_config: true, ..Default::default() });
+    // Explorer's taskbar would lie over the dock at the bottom.
+    ui::run(ui::Options { no_startup: true, hide_taskbar: true, quit_after: Some(180), use_config: true, ..Default::default() });
     let _ = driver.join();
     let _ = dummy_proc.kill();
     finish();

@@ -379,8 +379,10 @@ the safe assumption.
   Over several desktops each step is pressed once Windows has written the one before to that key (`RegNotifyChangeKeyValue`
   wakes the worker), not after a fixed time. Nothing answers a press, so one without a change within 0.8 s is pressed once
   more; since the first may only have been late, the desktop is looked at again at the end, and a step too many is taken
-  back. Windows writes the key before its slide ends, and how long after the press differs between PCs:
-  `hull selftest desktops --five` measures it, for one step and for four.
+  back. This loses no step, but is not faster: Windows does one desktop after another and keeps the presses that come
+  sooner. Measured with `hull selftest desktops --five` (build 26300, animations on, the middle of six): one step 217 ms,
+  four 1937 ms; with a fixed 180 ms between the presses 219 and 1962 ms. The first is written after about 0.2 s, each one
+  after it 0.55 to 0.6 s later. What Hull can do is show the desktop asked for at once.
 - Now playing: `GlobalSystemMediaTransportControlsSessionManager` on a worker, polled once a second while the control
   centre is open.
 - One UI thread owns every window, the shell hook and the keyboard hook, and runs the message loop. Slow work (search index,

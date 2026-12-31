@@ -557,7 +557,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes` and `settings` need what only one Hull can have, so it
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes`, `settings` and `dock` need what only one Hull can have, so it
 stops for them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
