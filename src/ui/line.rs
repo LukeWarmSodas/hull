@@ -10,6 +10,11 @@ use super::draw::{self, R, Text, theme};
 /// The longest it gets (letters).
 const MOST: usize = 200;
 
+/// Between two words: a space, and what parts an address, a path or a file's name.
+fn between(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\\' | '/' | '.' | '-')
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Line {
     pub text: String,
@@ -51,13 +56,13 @@ impl Line {
     /// The letter before the caret and the one after it, or the word.
     fn before(&self, word: bool) -> usize {
         let t = &self.text[..self.at];
-        if word { t.trim_end().rfind(char::is_whitespace).map_or(0, |i| i + t[i..].chars().next().map_or(1, char::len_utf8)) } else { t.char_indices().next_back().map_or(0, |c| c.0) }
+        if word { t.trim_end_matches(between).rfind(between).map_or(0, |i| i + t[i..].chars().next().map_or(1, char::len_utf8)) } else { t.char_indices().next_back().map_or(0, |c| c.0) }
     }
     fn after(&self, word: bool) -> usize {
         let t = &self.text[self.at..];
         let n = if word {
-            let end = t.find(char::is_whitespace).unwrap_or(t.len());
-            t.len() - t[end..].trim_start().len()
+            let end = t.find(between).unwrap_or(t.len());
+            t.len() - t[end..].trim_start_matches(between).len()
         } else {
             t.chars().next().map_or(0, char::len_utf8)
         };
@@ -179,8 +184,8 @@ impl Line {
 
 /// The word around `at` in `text` (the same place twice where there is none). Pure.
 fn word_at(text: &str, at: usize) -> (usize, usize) {
-    let a = text[..at].rfind(char::is_whitespace).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
-    let b = text[at..].find(char::is_whitespace).map_or(text.len(), |i| at + i);
+    let a = text[..at].rfind(between).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+    let b = text[at..].find(between).map_or(text.len(), |i| at + i);
     (a, b)
 }
 
@@ -212,6 +217,23 @@ mod tests {
         l.typed(0x08);
         key(&mut l, 0x2E, false);
         assert_eq!(l, Line::default());
+    }
+
+    #[test]
+    fn an_address_goes_part_by_part() {
+        let left = |t: &str| {
+            let mut l = Line::new(t);
+            std::iter::from_fn(|| (!l.text.is_empty()).then(|| { l.typed(0x7F); l.text.clone() })).collect::<Vec<_>>()
+        };
+        assert_eq!(left("github.com/vyeos/hull"), ["github.com/vyeos/", "github.com/", "github.", ""]);
+        assert_eq!(left("/docs/plan.md"), ["/docs/plan.", "/docs/", "/", ""]);
+        assert_eq!(left("call Ána  now "), ["call Ána  ", "call ", ""]);
+        // The arrows and a double click have the same words.
+        let mut l = Line::new("github.com/vyeos");
+        l.at = 0;
+        l.press(0x27, true, false, String::new, |_| true);
+        assert_eq!(&l.text[l.at..], "com/vyeos");
+        assert_eq!(word_at("github.com/vyeos", 8), (7, 10));
     }
 
     #[test]
