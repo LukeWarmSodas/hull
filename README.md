@@ -117,7 +117,7 @@ you want them.
 | <kbd>Win</kbd> <kbd>V</kbd> | Clipboard history |
 | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd> | Colour picker |
 | <kbd>Win</kbd> <kbd>Z</kbd> | Snap layouts |
-| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd> | Apps on the dock |
+| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd>, <kbd>0</kbd> | Apps on the dock |
 | <kbd>Win</kbd> <kbd>X</kbd> | Power menu |
 
 All of them, and dozens of commands without keys, can be changed in Settings > Shortcuts.
@@ -155,7 +155,7 @@ how a Windows shell works, which is mostly written down nowhere else.
 ## What to know before you install
 
 - It is made and used daily on one laptop. The code for several screens is there, but nobody has tried it on a second one yet.
-- Windows' Widgets board and the <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd> screenshot tool stay Windows' own.
+- Windows' Widgets board, the Run box (<kbd>Win</kbd> <kbd>R</kbd>) and the <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>S</kbd> screenshot tool stay Windows' own.
 - Other programs that replace the taskbar or hook the same keys will fight with Hull. Use one at a time.
 
 Something wrong? [Open an issue](https://github.com/vyeos/hull/issues/new/choose).
