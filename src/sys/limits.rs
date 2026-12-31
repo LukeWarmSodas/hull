@@ -618,7 +618,7 @@ fn answer(line: &str, now: i64) -> Option<Result<Vec<Window>, String>> {
 
 /// Asks the Claude Code of a folder for its limits. It asks its own company, signed in as it is; the request goes to no
 /// model. None of its settings, hooks or servers are loaded, and nothing is kept of it.
-fn ask_claude(folder: &Path, usual: bool) -> Result<Vec<Window>, String> {
+pub fn ask_claude(folder: &Path, usual: bool) -> Result<Vec<Window>, String> {
     use std::io::{BufRead, Write};
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
