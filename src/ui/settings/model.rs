@@ -59,7 +59,7 @@ pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
     ("This PC", &["cpu", "memory", "network", "disk", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
-    ("Parts of Hull", &["search", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
+    ("Parts of Hull", &["search", "start", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];
 
 /// A page by its id, or by the one it had.
@@ -631,6 +631,9 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     }
     v.push(Row::Head("Start button"));
     v.push(seg("start_button", "Start button", "What the first tile shows. It opens the search palette. Hull's logo and a picture fill the whole tile.", "logo windows picture image"));
+    if c.start_button != "none" {
+        v.push(set(Kind::Place, "start", "Move the start button to", "Among the other items, on the top bar or at an end of the dock. Off: it stays beside the apps.", "start button item add place move left centre right corner logo"));
+    }
     if c.start_button == "image" {
         let name = if c.start_image.is_empty() { "PNG, JPEG, ICO or BMP.".to_string() } else { util::file_name(&c.start_image).to_string() };
         v.push(set(Kind::Button("Choose…"), "choose_image", "Its picture", name, "image logo start"));
@@ -885,7 +888,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf" | "start")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {

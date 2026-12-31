@@ -123,6 +123,8 @@ pub enum Hit {
     Battery,
     Bell,
     Search,
+    /// The start button, where it is one of the items.
+    Start,
     Media,
     Clock,
     App,
@@ -157,6 +159,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
             if config::get().zone_of("clock").is_some() { "clock" } else { "island" }
         }
         Hit::Search => "search",
+        Hit::Start => "start",
         Hit::Media => "media",
         Hit::More => "tray",
         Hit::Awake => "awake",
@@ -178,6 +181,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "app" => icon::WINDOW,
         "island" | "clock" => icon::CLOCK,
         "search" => icon::SEARCH,
+        "start" => icon::WINDOWS,
         "media" => icon::PLAY,
         "tray" => icon::CHEVRON_UP,
         "awake" => icon::CUP,
@@ -681,6 +685,8 @@ pub struct Ctx {
     bright: Option<u8>,
     /// The shelf, when it is an item here.
     shelf: Option<super::shelf::Tile>,
+    /// The start button, when it is an item here: what it shows (`start_button`), and the user's picture.
+    start: Option<(String, Option<std::sync::Arc<sys::image::Image>>)>,
 }
 
 impl Ctx {
@@ -1014,6 +1020,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
         "search" => worded("search"),
+        "start" if cx.start.is_some() => cx.one(),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
             Some(m) if !m.title.is_empty() => match cx.size("media") {
@@ -1154,6 +1161,17 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let (hv, pr) = is(Hit::Search);
             button(c, cx, slot, hv, pr, cx.launcher_open, |c| with_word(c, cx, "search", slot, |c, x| c.icon(icon::SEARCH, x, slot.cy(), 15.0, theme::text_2(), 1.8)));
             hits.push((slot, Hit::Search));
+        }
+        "start" => {
+            let Some((kind, img)) = &cx.start else { return };
+            let (hv, pr) = is(Hit::Start);
+            if cx.on_dock {
+                // A tile, as beside the apps.
+                c.with_transform(if pr { 0.97 } else { 1.0 }, slot.cx(), slot.cy(), 0.0, 0.0, |c| super::taskbar::draw_start(c, slot, kind, img.as_ref(), cx.launcher_open, hv, true));
+            } else {
+                button(c, cx, slot, hv, pr, cx.launcher_open, |c| super::taskbar::draw_start(c, slot, kind, img.as_ref(), cx.launcher_open, hv, false));
+            }
+            hits.push((slot, Hit::Start));
         }
         "media" => {
             let Some(m) = &cx.media else { return };
@@ -1410,6 +1428,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
         bright: a.taskbar.brightness,
         shelf: cfg.zone_of("shelf").filter(|z| (*z > 2) == on_dock).map(|_| super::shelf::item(a)),
+        start: cfg.zone_of("start").filter(|z| (*z > 2) == on_dock && cfg.start_button != "none").map(|_| (cfg.start_button.clone(), a.taskbar.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone()))),
         cfg,
     }
 }
@@ -1828,7 +1847,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
             (said.unwrap_or_else(|| "Battery".into()), "control")
         }
         Hit::Bell => ("Notifications".into(), "notifications"),
-        Hit::Search => ("Search".into(), "search"),
+        Hit::Search | Hit::Start => ("Search".into(), "search"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
@@ -1903,6 +1922,9 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         }
         Hit::Shelf if right => super::shelf::tile_menu(super::screens::panel_anchor(&[])),
         Hit::Shelf => super::shelf::toggle(),
+        // The start button does what it does beside the apps: the search, and the power menu on a right click.
+        Hit::Start if right => super::power_menu::toggle(None),
+        Hit::Start => super::launcher::toggle(),
         _ if right => super::item_menu::for_item(item_of(hit).unwrap_or("tray"), super::screens::panel_anchor(&[])),
         Hit::Awake if !right => super::quick::run("awake"),
         Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle(),
