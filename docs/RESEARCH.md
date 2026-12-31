@@ -73,7 +73,12 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   `WM_COPYDATA` with `dwData = 0`).
 - Hiding Explorer's taskbar (Beside mode, optional): `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` and every
   `Shell_SecondaryTrayWnd`, and again whenever Explorer broadcasts `TaskbarCreated`. RustyFiles' `taskbar-hide.md` notes that
-  Explorer sometimes shows its taskbar again on its own, so this has to be re-checked on a timer.
+  Explorer sometimes shows its taskbar again on its own. Looking once a second left it there for up to a second
+  (issue 37, on a build of 26H2; not seen happen here. Hull also sets that taskbar to auto-hide, see "Taskbar strip"
+  below, so Explorer may well bring it up when the pointer reaches the edge or a window wants attention). So Hull hears it
+  being shown (`EVENT_OBJECT_SHOW`, in the hook that hears notification banners) and hides it at once, on every screen and
+  after Explorer restarts, and still looks once a second. The hiding is queued in Explorer's thread, so a hung Explorer
+  cannot hang Hull; a frame may be drawn before Explorer gets to it.
 
 **Difficulty:** medium. Jump lists are separate and hard (RustyFiles parses the `.automaticDestinations-ms` compound files);
 they are not part of the first pass.

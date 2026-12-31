@@ -17,6 +17,8 @@
 //!   `Windows.UI.Composition.DesktopWindowContentBridge`): minimized, it shows nothing, and the volume still changes.
 //!   It is put back as it was when Hull stops. Found by the Windhawk mod "hide-volume-brightness-osd" (louis141414),
 //!   which minimizes the same window.
+//!
+//! * Explorer's taskbar is `appbar`'s to hide, but the hook that hears banners hears it being shown too, and says so.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -232,11 +234,16 @@ pub fn is_banner(title: &str, w: f32, h: f32, r: (f32, f32, f32, f32), monitor: 
     w <= 480.0 && h >= 24.0 && h <= 420.0 && rr >= mr - 120.0 && b >= mt + (mb - mt) * 0.5
 }
 
-unsafe extern "system" fn on_event(_: HWINEVENTHOOK, _event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
-    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) || !BANNERS.load(Ordering::Relaxed) {
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() || !ON.load(Ordering::Relaxed) {
         return;
     }
-    if crate::util::class_name(hwnd) != "Windows.UI.Core.CoreWindow" {
+    let class = crate::util::class_name(hwnd);
+    // With the banners left to Windows too.
+    if event == EVENT_OBJECT_SHOW {
+        super::appbar::shown(hwnd, &class);
+    }
+    if !BANNERS.load(Ordering::Relaxed) || class != "Windows.UI.Core.CoreWindow" {
         return;
     }
     let pid = crate::util::window_pid(hwnd);

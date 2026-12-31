@@ -1254,9 +1254,39 @@ fn any_visible(hs: &[HWND]) -> bool {
     hs.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() })
 }
 
+/// Has Explorer show each of its taskbars five times, and checks that Hull hides it well before its look once a second would.
+fn taskbar_shown_again(bars: &[HWND]) {
+    let (mut seen, mut worst) = (0, Duration::ZERO);
+    for h in bars.iter().cycle().take(bars.len() * 5) {
+        // Queued, so that Explorer's own thread shows it, as when Explorer means to.
+        let _ = unsafe { ShowWindowAsync(*h, SW_SHOWNA) };
+        let up = || unsafe { IsWindowVisible(*h) }.as_bool();
+        // Without a pause: it may be there for less than a millisecond.
+        let asked = Instant::now();
+        while !up() && asked.elapsed() < Duration::from_millis(500) {
+            std::hint::spin_loop();
+        }
+        if up() {
+            seen += 1;
+        }
+        let shown = Instant::now();
+        while up() && shown.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(shown.elapsed());
+        // Not in step with the look once a second.
+        std::thread::sleep(Duration::from_millis(370));
+    }
+    check(
+        "Explorer's taskbar is hidden at once when it shows",
+        seen > 0 && worst < Duration::from_millis(150),
+        format!("seen {seen} of {} times, there for {:.1} ms at most", bars.len() * 5, worst.as_secs_f64() * 1000.0),
+    );
+}
+
 /// Hull with every part on beside Explorer (`--all`): Explorer stays the shell, so Store apps work, but none of its
-/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, and that
-/// Explorer's taskbar comes back when Hull stops.
+/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, that
+/// Explorer's taskbar is hidden at once when it shows, and that it comes back when Hull stops.
 fn takeover() {
     let bars_before = any_visible(&sys::appbar::explorer_taskbars());
     let (mut dummy_proc, dummy_out) = helper("dummy");
@@ -1307,6 +1337,7 @@ fn takeover() {
 
         // A Store app starts, because Explorer is still there.
         try_calculator("Store app with Explorer hidden underneath", 15_000, || sys::apps::activate_packaged(CALC));
+        taskbar_shown_again(&bars);
         unsafe {
             let _ = PostMessageW(Some(tb), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
