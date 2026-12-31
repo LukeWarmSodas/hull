@@ -546,6 +546,12 @@ fn fg() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+/// Whether Windows' Run box is in front: Windows 11's new one, or the one from before.
+fn run_box() -> bool {
+    let (class, exe) = (util::class_name(fg()), exe_of(fg()).to_ascii_lowercase());
+    class == "ShellUXFrameWindowClass" && exe == "shellhost.exe" || class == "#32770" && ["explorer.exe", "rundll32.exe"].contains(&exe.as_str())
+}
+
 fn focus(h: HWND) -> bool {
     unsafe {
         if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
@@ -639,16 +645,31 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     tap(0x1B);
     std::thread::sleep(Duration::from_millis(500));
 
-    // Win+R, type, read the first result.
+    // Win+R is Windows' own: its Run box, and nothing of Hull's. (Explorer's: in Shell mode there is none.)
+    if explorer_is_shell() {
+        focus(dummy);
+        chord(WIN, 0x52);
+        let opened = wait_until(3000, run_box);
+        std::thread::sleep(Duration::from_millis(500));
+        let front = format!("in front: {} [{}]", exe_of(fg()), util::class_name(fg()));
+        check("Win+R opens Windows' Run box (and not Hull's launcher)", opened && run_box() && !visible(w!("HullLauncher")), front);
+        check("the dock stays while the Run box is open", visible(w!("HullTaskbar")), "");
+        if run_box() {
+            tap(0x1B);
+            wait_until(1500, || !run_box());
+        }
+    }
+
+    // Win+S, type, read the first result.
     focus(dummy);
-    chord(WIN, 0x52);
+    chord(WIN, 0x53);
     let ok = wait_until(2000, || visible(w!("HullLauncher")) && fg() == launcher);
     for vk in [0x43, 0x41, 0x4C, 0x43] {
         tap(vk);
     }
     std::thread::sleep(Duration::from_millis(400));
     let first = ui::launcher::FIRST_RESULT.lock().map(|s| s.clone()).unwrap_or_default();
-    check("Win+R opens the launcher; typing searches", ok && first.starts_with("Calculator"), format!("first result for \"calc\": \"{first}\""));
+    check("Win+S opens the launcher; typing searches", ok && first.starts_with("Calculator"), format!("first result for \"calc\": \"{first}\""));
     tap(0x1B);
     wait_until(1500, || !visible(w!("HullLauncher")));
 
@@ -669,11 +690,52 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     chord(WIN, 0x25);
     std::thread::sleep(Duration::from_millis(500));
     let want = sys::snap::zone_rect(work, sys::snap::Zone(0.0, 0.0, 0.5, 1.0));
+    wait_until(1500, || near(frame(dummy), want));
     check("Win+Left snaps to the left half", near(frame(dummy), want), format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+    // Beside Explorer they are Windows' own, which has quarters and offers the other windows for the rest of the screen.
+    let windows_own = explorer_is_shell();
+    if windows_own {
+        // With Win held all the while: once it is let go of, what is offered beside the window has the keyboard.
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        focus(dummy);
+        key(WIN, false);
+        for (vk, name, zone) in [
+            (0x26, "Win+Up then is the upper left quarter", sys::snap::Zone(0.0, 0.0, 0.5, 0.5)),
+            (0x28, "Win+Down is the left half again", sys::snap::Zone(0.0, 0.0, 0.5, 1.0)),
+            (0x28, "Win+Down then is the lower left quarter", sys::snap::Zone(0.0, 0.5, 0.5, 0.5)),
+        ] {
+            tap(vk);
+            let want = sys::snap::zone_rect(work, zone);
+            let there = wait_until(2000, || near(frame(dummy), want));
+            std::thread::sleep(Duration::from_millis(300));
+            check(name, there, format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+        }
+        key(WIN, true);
+        std::thread::sleep(Duration::from_millis(300));
+        // Whatever is offered beside it goes, and the window is an ordinary one again.
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe {
+            let _ = SetWindowPos(dummy, None, 300, 200, 900, 640, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        focus(dummy);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     chord(WIN, 0x27);
     std::thread::sleep(Duration::from_millis(500));
     let want = sys::snap::zone_rect(work, sys::snap::Zone(0.5, 0.0, 0.5, 1.0));
+    wait_until(1500, || near(frame(dummy), want));
     check("Win+Right snaps to the right half", near(frame(dummy), want), format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+    if windows_own {
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe {
+            let _ = SetWindowPos(dummy, None, 300, 200, 900, 640, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        focus(dummy);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     chord(WIN, 0x26);
     let max = wait_until(1500, || unsafe { IsZoomed(dummy).as_bool() });
     chord(WIN, 0x28);
@@ -752,6 +814,21 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     // Win+D twice: everything minimized, then everything back.
     focus(dummy);
     show_desktop_check(dummy);
+    windows_away_check(dummy);
+
+    // Win+X, then R: Windows' Run box.
+    focus(dummy);
+    chord(WIN, 0x58);
+    let menu = wait_until(2000, || visible(w!("HullPowerMenu")) && fg() == ours(w!("HullPowerMenu")));
+    if menu {
+        tap(0x52);
+    }
+    let opened = menu && wait_until(4000, run_box);
+    check("Win+X, then R opens the Run box", opened, format!("menu {menu}, in front: {}", exe_of(fg())));
+    if opened {
+        tap(0x1B);
+        wait_until(1500, || !run_box());
+    }
     if false {
     let open_windows: Vec<HWND> = sys::tasks::list().into_iter().filter(|t| !t.minimized).map(|t| t.hwnd).collect();
     chord(WIN, 0x44);
@@ -784,11 +861,13 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     let how = if new.is_empty() { format!("home folder in front, in {}", exe_of(fg())) } else { format!("new window from {}", new.iter().map(|h| exe_of(*h)).collect::<Vec<_>>().join(", ")) };
     check("Win+E opens the home folder in the file manager", opened, how);
     std::thread::sleep(Duration::from_millis(800));
-    for h in new {
+    for h in &new {
         unsafe {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }
+    // The next check drags the test window: nothing may lie over it.
+    wait_until(3000, || !new.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() }));
 
     if edge {
         drag_to_top(dummy);
@@ -796,7 +875,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
 
     // No key Hull took reached the app, and nothing is left held down.
     std::thread::sleep(Duration::from_millis(300));
-    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x32, 0x41, 0x44, 0x45, 0x4E, 0x52, 0x5A];
+    let taken = [0x09usize, 0x31, 0x32, 0x41, 0x44, 0x45, 0x4D, 0x4E, 0x53, 0x58, 0x5A];
     let got: Vec<usize> = dummy_out.lock().unwrap().iter().filter_map(|l| l.strip_prefix("key 0x")).filter_map(|h| usize::from_str_radix(h, 16).ok()).collect();
     let leaked: Vec<String> = got.iter().filter(|k| taken.contains(k)).map(|k| format!("{k:#x}")).collect();
     check("keys Hull takes never reach the app", leaked.is_empty(), if leaked.is_empty() { format!("the test window saw {} other key presses", got.len()) } else { format!("leaked {}", leaked.join(" ")) });
@@ -859,6 +938,53 @@ fn show_desktop_check(dummy: HWND) {
     );
 }
 
+/// Win+D once a window was opened again, the arrows with no window in front, and Win+M with Win+Shift+M. Every window is put
+/// back.
+fn windows_away_check(dummy: HWND) {
+    let open: Vec<HWND> = sys::tasks::list().into_iter().filter(|t| !t.minimized && !sys::tasks::out_of_reach(t.hwnd)).map(|t| t.hwnd).collect();
+    let iconic = |h: &HWND| unsafe { IsIconic(*h).as_bool() };
+    let put_back = || {
+        for h in open.iter().rev().filter(|h| iconic(h)) {
+            unsafe {
+                let _ = ShowWindowAsync(*h, SW_RESTORE);
+            }
+        }
+        wait_until(3000, || !open.iter().any(iconic));
+    };
+    focus(dummy);
+    chord(WIN, 0x44);
+    let away = wait_until(3000, || iconic(&dummy));
+    std::thread::sleep(Duration::from_millis(400));
+    let again = focus(dummy);
+    chord(WIN, 0x44);
+    let gone = wait_until(3000, || iconic(&dummy));
+    check("Win+D shows the desktop again after a window was opened", away && again && gone, format!("away {away}, opened again {again}, away again {gone}"));
+    std::thread::sleep(Duration::from_millis(400));
+
+    // The dock is in front now.
+    let front = fg();
+    let before = frame(front);
+    for vk in [0x25, 0x26, 0x28] {
+        chord(WIN, vk);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let same = near(frame(front), before) && !iconic(&front) && !unsafe { IsZoomed(front).as_bool() };
+    check("Win+arrows leave the dock and the desktop alone", front != dummy && same, format!("{} {} -> {}", util::class_name(front), fmt(before), fmt(frame(front))));
+    put_back();
+
+    focus(dummy);
+    chord(WIN, 0x4D);
+    let all_min = wait_until(3000, || open.iter().all(iconic));
+    chord(WIN, 0x4D);
+    std::thread::sleep(Duration::from_millis(400));
+    key(0xA0, false);
+    chord(WIN, 0x4D);
+    key(0xA0, true);
+    let back = wait_until(4000, || !open.iter().any(iconic));
+    check("Win+M twice, then Win+Shift+M brings everything back", all_min && back, format!("{} windows, all minimized {all_min}, all back {back}", open.len()));
+    put_back();
+}
+
 /// Drags the test window by its title bar to the top edge and lets go: Hull's edge snapping must maximize it.
 fn drag_to_top(dummy: HWND) {
     focus(dummy);
@@ -888,6 +1014,15 @@ fn drag_to_top(dummy: HWND) {
         let _ = SetCursorPos(x, y0);
     }
     std::thread::sleep(Duration::from_millis(150));
+    // Never another program's window.
+    let under = unsafe { GetAncestor(WindowFromPoint(POINT { x, y: y0 }), GA_ROOT) };
+    if under != dummy {
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+        }
+        check("dragging a window to the top edge maximizes it (Hull's edge snap)", false, format!("not tried: {} [{}] lies over the test window", exe_of(under), util::class_name(under)));
+        return;
+    }
     mouse(MOUSEEVENTF_LEFTDOWN);
     std::thread::sleep(Duration::from_millis(150));
     for i in 1..=12 {
