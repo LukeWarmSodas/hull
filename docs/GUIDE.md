@@ -577,7 +577,8 @@ colour picker leave fingers to Windows, which makes clicks of them.
 
 Hold **View and Menu** together for a moment (the two small buttons in the middle) and the dock comes, over a full-screen game
 too. Hold them again, or press B, and the game is back in front. This works with every controller Windows treats as an Xbox one,
-and with the controls of handhelds such as the ROG Ally while they are set to be a gamepad.
+and with the controls of handhelds such as the ROG Ally while they are set to be a gamepad. (Set to Auto, a handheld may make a
+mouse of them again as soon as no game is in front, which is what the dock is.)
 
 | Button | On the dock and the bar | In what opens |
 |---|---|---|

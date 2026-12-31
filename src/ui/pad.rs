@@ -122,6 +122,8 @@ thread_local! {
 /// (Windows passes the front around for a moment as a window closes).
 const LOOK: u32 = 50;
 const GONE: u32 = 4;
+/// The words that have to lie over a panel go after so many looks.
+const CROWDED: u32 = 80;
 /// The mouse counts again this long after a press.
 const JUMPS: Duration = Duration::from_millis(400);
 /// Notches of a wheel a second, with the right stick all the way.
@@ -844,10 +846,31 @@ fn draw_words(c: &mut Canvas, list: &[Word], mut x: f32, cy: f32) {
 
 /// The words show below, or where they cover nothing of what is open.
 fn words(p: Place) {
-    let list = if BY_KEYS.get() || keys::is_open() { Vec::new() } else { says(p, SESSION.get().is_some(), types(p)) };
+    let mut list = if BY_KEYS.get() || keys::is_open() { Vec::new() } else { says(p, SESSION.get().is_some(), types(p)) };
+    let looks = PLACE.get().map_or(0, |p| p.1);
+    // Where the bars are, which may be farther in than their own edge (over a taskbar of Windows').
+    let mut ends = [0, 0];
+    for (e, line, s) in [super::taskbar::main_line(), super::topbar::main_line()].into_iter().flatten() {
+        // (One that is not there says nothing of use.)
+        let real = |d: i32| if d > 0 && d < (s.bottom - s.top) / 4 { d } else { 0 };
+        match e {
+            config::Edge::Top => ends[0] = ends[0].max(real(line - s.top)),
+            config::Edge::Bottom => ends[1] = ends[1].max(real(s.bottom - line)),
+            _ => {}
+        }
+    }
     let open = place().filter(|_| p != Place::Bars).map(|(_, h)| h);
     let show = with_app(|a| {
         let w = &mut a.pad.words;
+        let px = |v: f32| w.surf.px(v);
+        let size = (px(words_w(&list) + 28.0), px(WORDS_H));
+        let screen = gdi::monitor_of(open.unwrap_or(a.taskbar.hwnd));
+        let gap = px(super::screens::GAP);
+        let (at, free) = beside(screen, size, ends.map(|e| e + gap), open.map(gdi::window_rect), config::get().dock_edge != config::Edge::Top);
+        // Over what somebody wants to see they do not stay.
+        if !free && looks > CROWDED {
+            list.clear();
+        }
         if list.is_empty() {
             if w.pres.open {
                 w.pres.hide(true);
@@ -855,12 +878,6 @@ fn words(p: Place) {
             }
             return None;
         }
-        let px = |v: f32| w.surf.px(v);
-        let size = (px(words_w(&list) + 28.0), px(WORDS_H));
-        let screen = gdi::monitor_of(open.unwrap_or(a.taskbar.hwnd));
-        let c = config::get();
-        let edge = |e: config::Edge| px(super::screens::inset_at_rest(e)) + px(super::screens::GAP);
-        let at = beside(screen, size, [edge(config::Edge::Top), edge(config::Edge::Bottom)], open.map(gdi::window_rect), c.dock_edge != config::Edge::Top);
         let new = !w.pres.open;
         let other = std::mem::replace(&mut w.of, open.unwrap_or_default()) != open.unwrap_or_default();
         if !new && !other && w.at == at && w.list == list {
@@ -881,13 +898,13 @@ fn words(p: Place) {
 }
 
 /// Where something `size` goes on `screen`: in the middle of its lower end, else in a corner there, else at the upper end;
-/// the first of them that keeps clear of `not`. `ends`: how far in the bars reach at the top and the bottom. Pure.
-fn beside(screen: RECT, size: (i32, i32), ends: [i32; 2], not: Option<RECT>, low_first: bool) -> (i32, i32) {
+/// the first of them that keeps clear of `not`. `ends`: how far in the bars reach at the top and the bottom. And whether it does keep clear. Pure.
+fn beside(screen: RECT, size: (i32, i32), ends: [i32; 2], not: Option<RECT>, low_first: bool) -> ((i32, i32), bool) {
     let xs = [(screen.left + screen.right - size.0) / 2, screen.left + ends[1].min(24), screen.right - ends[1].min(24) - size.0];
     let (low, high) = (screen.bottom - ends[1] - size.1, screen.top + ends[0]);
     let ys = if low_first { [low, high] } else { [high, low] };
     let free = |(x, y): (i32, i32)| not.is_none_or(|n| x + size.0 <= n.left || x >= n.right || y + size.1 <= n.top || y >= n.bottom);
-    ys.iter().flat_map(|y| xs.iter().map(|x| (*x, *y))).find(|p| free(*p)).unwrap_or((xs[0], ys[0]))
+    ys.iter().flat_map(|y| xs.iter().map(|x| (*x, *y))).find(|p| free(*p)).map_or(((xs[0], ys[0]), false), |p| (p, true))
 }
 
 fn render_words(a: &mut App) {
@@ -981,14 +998,15 @@ mod tests {
     #[test]
     fn the_words_cover_nothing() {
         let s = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
-        let at = |not| beside(s, (600, 54), [60, 100], not, true);
+        let at = |not| beside(s, (600, 54), [60, 100], not, true).0;
         assert_eq!(at(None), (660, 926));
         let r = |left, top, right, bottom| Some(RECT { left, top, right, bottom });
         assert_eq!(at(r(1300, 60, 1900, 980)), (660, 926), "the control centre is at the side");
         assert_eq!(at(r(640, 500, 1300, 980)), (24, 926), "a menu over the dock");
         assert_eq!(at(r(0, 200, 1920, 1080)), (660, 60), "at the other end");
         assert_eq!(at(r(0, 0, 1920, 1080)), (660, 926), "all of it");
-        assert_eq!(beside(s, (600, 54), [60, 100], None, false).1, 60);
+        assert_eq!(beside(s, (600, 54), [60, 100], None, false), ((660, 60), true));
+        assert!(!beside(s, (600, 54), [60, 100], Some(s), true).1);
     }
 
     #[test]
