@@ -1808,6 +1808,7 @@ fn on_tick() {
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if n % 30 == 29 {
         super::quick::refresh_async();
+        super::follow_sound();
     }
     if n % 120 == 119 {
         super::traysync::look(std::time::Duration::ZERO);

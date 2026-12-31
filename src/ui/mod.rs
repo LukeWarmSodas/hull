@@ -377,10 +377,7 @@ pub fn run(opts: Options) {
     }
     let _drag_hook = (opts.edge_snap || shell || opts.hide_taskbar).then(|| install_drag_hook(opts.edge_snap || shell));
     // Volume and brightness changes always reach the taskbar (its status text), and the OSD when asked for.
-    if let Err(e) = sys::audio::follow_output(tb_hwnd, WM_HULL_OUTPUT) {
-        crate::log!("changes of the output: {e}");
-    }
-    follow_volume();
+    follow_sound();
     let tbh = tb_hwnd.0 as isize;
     sys::brightness::follow(move |b| unsafe {
         let _ = PostMessageW(Some(HWND(tbh as *mut _)), WM_HULL_BRIGHTNESS, WPARAM(b as usize), LPARAM(0));
@@ -471,6 +468,22 @@ fn mind_start() {
 fn started() {
     *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = true;
     if sys::appbar::is_hidden() { sys::appbar::keep_hidden() } else { sys::appbar::hide_explorer_taskbar() }
+}
+
+/// Hears which output is used, and its volume. Sound may not be ready as Hull starts at sign-in: called again until it is.
+pub fn follow_sound() {
+    thread_local! {
+        static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if HEARD.get() {
+        return;
+    }
+    let h = HWND(TASKBAR_HWND.load(std::sync::atomic::Ordering::SeqCst) as *mut _);
+    match sys::audio::follow_output(h, WM_HULL_OUTPUT) {
+        Ok(()) => HEARD.set(true),
+        Err(e) => crate::log!("changes of the output: {e}"),
+    }
+    follow_volume();
 }
 
 /// Follows the volume of the output that is used now (again, when another one was chosen or plugged in).
