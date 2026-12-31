@@ -549,7 +549,7 @@ pub fn open(item: &Item) -> bool {
         None => false,
         Some(Ok(h)) => {
             // Of several, the one used last.
-            crate::sys::tasks::activate(super::taskbar::latest_of(h));
+            crate::sys::tasks::activate(super::taskbar::latest_of_app(h));
             true
         }
         Some(Err(Some(entry))) => {

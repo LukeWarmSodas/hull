@@ -14,8 +14,8 @@
 //! - `commands`: runs the search palette's commands the way a user does (its name, then Enter) and checks what each did. Not
 //!   those that would cut the PC off (Wi-Fi, Bluetooth, airplane mode, lock); sleeping and shutting down only up to the point
 //!   where Windows would be told. Takes the keyboard for about a minute, and puts back what it changes.
-//! - `dock`: with the real mouse, a click on a tile minimizes and brings back, previews stay and show their window, and
-//!   apps started from a pin or from search open in front.
+//! - `dock`: with the real mouse, a click on a tile minimizes and brings back, also on the outermost pixels of all four edges
+//!   in both shapes and on items in two rows, previews stay and show their window, and apps started from a pin or from search open in front.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
 //!   also with the dock hidden, and all of them out again into that program.
 //! - `picker`: with the real mouse, a colour is picked from a window of known colours, and copied (only when the clipboard
@@ -3437,6 +3437,133 @@ fn shelf() {
     finish();
 }
 
+/// The processor above the memory, in two rows on the dock: a click on either opens its own.
+fn presses_in_two_rows() {
+    let Some(own) = ask(|| (*ui::config::get()).clone()) else { return };
+    let mut c = ui::config::Config { dock_two_rows: true, dock_size: "medium".into(), dock_auto_hide: false, dock_reserve: false, bar_reserve: false, ..own.clone() };
+    c.set_edge(true, ui::config::Edge::Bottom);
+    for z in [&mut c.left, &mut c.center, &mut c.right, &mut c.dock_left, &mut c.dock_far_left, &mut c.dock_far_right] {
+        z.retain(|i| i != "cpu" && i != "memory");
+    }
+    c.dock_right = vec!["cpu".into(), "memory".into()];
+    ask(move || ui::config::preview(&c));
+    std::thread::sleep(Duration::from_millis(900));
+    let of = |name: &'static str| ask(move || ui::taskbar::item_rect(name, &ui::gdi::screen()).map(|r| r.1)).flatten().unwrap_or_default();
+    let (cpu, memory) = (of("cpu"), of("memory"));
+    let opened = ["cpu", "memory"].map(|name| {
+        let r = of(name);
+        let at = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        point(at.0, at.1, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(40));
+        point(at.0, at.1, MOUSEEVENTF_LEFTUP);
+        let open = wait_until(1500, || ask(|| ui::with_app(|a| a.quick.alone.filter(|_| a.quick.pres.open))).flatten().flatten() == Some(name));
+        ask(|| ui::quick::close(true));
+        std::thread::sleep(Duration::from_millis(500));
+        open
+    });
+    let over = cpu.bottom > cpu.top && cpu.bottom <= memory.top && cpu.left == memory.left;
+    check("in two rows, the processor is above the memory and each opens its own", over && opened == [true, true], format!("{} above {}; opened {opened:?}", fmt(cpu), fmt(memory)));
+    ask(move || ui::config::preview(&own));
+    std::thread::sleep(Duration::from_millis(900));
+}
+
+/// The outermost pixels of the screen: they press what is on the dock in line with them, on each edge and in both shapes, and
+/// between two islands they are the window's below. The test window goes from edge to edge for it, and the dock with it.
+fn presses_at_the_edge(dummy: HWND) {
+    use ui::config::{Config, Edge};
+    let Some(own) = ask(|| (*ui::config::get()).clone()) else { return };
+    let s = ask(ui::gdi::screen).unwrap_or_default();
+    let me = ui::pins::own_exe();
+    let iconic = || unsafe { IsIconic(dummy).as_bool() };
+    let class_at = |at: (i32, i32)| util::class_name(unsafe { GetAncestor(WindowFromPoint(POINT { x: at.0, y: at.1 }), GA_ROOT) });
+    let press = |at: (i32, i32), down: MOUSE_EVENT_FLAGS, up: MOUSE_EVENT_FLAGS| {
+        point(at.0, at.1, Default::default());
+        std::thread::sleep(Duration::from_millis(60));
+        point(at.0, at.1, down);
+        std::thread::sleep(Duration::from_millis(40));
+        point(at.0, at.1, up);
+    };
+    let (mut clicks, mut menus, mut starts, mut gaps) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for style in ["islands", "bar"] {
+        for edge in [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right] {
+            let what = format!("{style}, {}", edge.name());
+            let mut c = Config { dock_style: style.into(), dock_auto_hide: false, dock_reserve: false, bar_auto_hide: false, bar_reserve: false, dock_apps: true, dock_align: "center".into(), ..own.clone() };
+            (c.dock_far_left, c.dock_pinned) = (vec!["bell".into()], Vec::new());
+            if c.start_button == "none" {
+                c.start_button = "windows".into();
+            }
+            c.set_edge(true, edge);
+            ask(move || ui::config::preview(&c));
+            // Off the dock, so that a new place is entered.
+            point((s.left + s.right) / 2, (s.top + s.bottom) / 2, Default::default());
+            std::thread::sleep(Duration::from_millis(900));
+            // In line with a point of the dock, on the last pixel.
+            let out = |at: (i32, i32)| match edge {
+                Edge::Bottom => (at.0, s.bottom - 1),
+                Edge::Top => (at.0, s.top),
+                Edge::Left => (s.left, at.1),
+                Edge::Right => (s.right - 1, at.1),
+            };
+            let item = |name: &'static str| ask(move || ui::taskbar::item_rect(name, &ui::gdi::screen()).map(|r| r.1)).flatten();
+            let exe = me.clone();
+            let (Some(tile), Some(start), Some(bell)) = (ask(move || ui::taskbar::tile_of(&exe)).flatten(), item("start"), item("bell")) else {
+                clicks.push(format!("{what}: not on the dock"));
+                continue;
+            };
+            focus(dummy);
+            std::thread::sleep(Duration::from_millis(300));
+            press(out(tile), MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+            let away = wait_until(1200, iconic);
+            std::thread::sleep(Duration::from_millis(400));
+            press(out(tile), MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+            let back = wait_until(1200, || !iconic() && fg() == dummy);
+            if !away || !back {
+                clicks.push(format!("{what}: minimized {away}, back {back}; there: {}", class_at(out(tile))));
+            }
+            press(out(tile), MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP);
+            if !wait_until(1200, || visible(w!("HullMenu"))) {
+                menus.push(what.clone());
+            }
+            ask(ui::menu::close);
+            wait_until(1000, || !visible(w!("HullMenu")));
+            let middle = |r: RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            press(out(middle(start)), MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP);
+            let opened = || ask(|| ui::with_app(|a| a.launcher.open)).flatten() == Some(true);
+            if !wait_until(1200, opened) {
+                starts.push(what.clone());
+            }
+            ask(ui::launcher::close);
+            wait_until(1000, || !opened());
+            // Halfway between the far island and the apps', with the test window under it.
+            if style == "islands" {
+                let gap = out(if edge.vertical() { (0, (bell.bottom + start.top) / 2) } else { ((bell.right + start.left) / 2, 0) });
+                unsafe {
+                    let _ = SetWindowPos(dummy, None, gap.0 - 250, gap.1 - 200, 500, 400, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                focus(dummy);
+                std::thread::sleep(Duration::from_millis(200));
+                let (between, on) = (class_at(gap), class_at(out(middle(bell))));
+                if between != "HullTestWindow" || on != "HullTaskbar" {
+                    gaps.push(format!("{what}: {between} between them, {on} at the island"));
+                }
+                unsafe {
+                    let _ = SetWindowPos(dummy, None, 300, 200, 900, 640, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
+        }
+    }
+    for (name, wrong) in [
+        ("a click on the outermost pixels presses the tile there, on every edge and in both shapes", clicks),
+        ("a right click there opens its menu", menus),
+        ("the start button is pressed there too", starts),
+        ("between two islands the window below gets the click", gaps),
+    ] {
+        check(name, wrong.is_empty(), wrong.join("; "));
+    }
+    ask(move || ui::config::preview(&own));
+    std::thread::sleep(Duration::from_millis(900));
+}
+
 fn dock() {
     let (mut dummy_proc, dummy_out) = helper("dummy");
     let driver = std::thread::spawn(move || {
@@ -3491,6 +3618,9 @@ fn dock() {
             }
             None => _ = check("a click on an open app's tile", false, "no tile for the test window"),
         }
+
+        presses_at_the_edge(dummy);
+        presses_in_two_rows();
 
         // A second window of the app, in front of the first.
         sys::tasks::activate(dummy);
@@ -3552,6 +3682,38 @@ fn dock() {
             std::thread::sleep(Duration::from_millis(500));
             check("with two windows, a click minimizes the one in front", one, format!("{one}, the other is left {}; in front before: {before}", !iconic(dummy)));
         }
+        // A tile for every window: each is its own window's.
+        let own = ask(|| (*ui::config::get()).clone()).unwrap_or_default();
+        ask(|| {
+            let c = ui::config::Config { dock_separate_windows: true, dock_hide_minimized: false, ..(*ui::config::get()).clone() };
+            ui::config::preview(&c);
+        });
+        point(700, 100, Default::default());
+        std::thread::sleep(Duration::from_millis(900));
+        let of = |h: HWND| {
+            let h = h.0 as isize;
+            ask(move || ui::taskbar::tile_of_window(h)).flatten()
+        };
+        match (of(dummy), of(second)) {
+            (Some(a), Some(b)) => {
+                for h in [dummy, second] {
+                    focus(h);
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                click(b);
+                let away = wait_until(1500, || iconic(second)) && !iconic(dummy);
+                std::thread::sleep(Duration::from_millis(500));
+                click(b);
+                let back = wait_until(1500, || !iconic(second) && fg() == second);
+                std::thread::sleep(Duration::from_millis(500));
+                click(a);
+                let other = wait_until(1500, || fg() == dummy) && !iconic(second);
+                check("with a tile for every window, a click is for its own window", a != b && away && back && other, format!("two tiles {}, minimized {away}, back {back}, the other to the front {other}", a != b));
+            }
+            _ => _ = check("with a tile for every window, a click is for its own window", false, "no tile for a test window"),
+        }
+        ask(move || ui::config::preview(&own));
+        std::thread::sleep(Duration::from_millis(600));
         let _ = second_proc.kill();
 
         // Started from the dock and from search.
@@ -3590,7 +3752,7 @@ fn dock() {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     });
-    ui::run(ui::Options { no_startup: true, quit_after: Some(120), use_config: true, ..Default::default() });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(180), use_config: true, ..Default::default() });
     let _ = driver.join();
     let _ = dummy_proc.kill();
     finish();

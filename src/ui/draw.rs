@@ -2688,7 +2688,7 @@ pub fn show(hwnd: HWND, topmost: bool, activate: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -2815,7 +2815,7 @@ mod tests {
     }
 
     /// The look is one for all tests: held by the one that changes it, and by those it would disturb.
-    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Every kind of text, on a panel with its shadow.
     fn some_of_all(c: &mut Canvas) {
@@ -2832,7 +2832,12 @@ mod tests {
         c.shadow(200.0, 110.0, 60.0, 30.0, round::ROW, 0.8);
     }
 
-    /// The pixels `f` draws at `scale`, on a target of its own. What was kept from before is used where `kept` has it.
+    /// The same with nothing kept, for the tests of what is drawn elsewhere.
+    pub fn pixels(scale: f32, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
+        drawn(scale, &mut None, f)
+    }
+
+    /// The pixels `f` draws at `scale` (360 by 250 DIPs), on a target of its own. What was kept from before is used where `kept` has it.
     fn drawn(scale: f32, kept: &mut Option<Brushes>, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
         unsafe {
             // The factory for pictures needs it, and each test has a thread of its own.
