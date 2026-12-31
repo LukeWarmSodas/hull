@@ -4,12 +4,13 @@
 //! work area around it. In Shell mode nobody answers those messages, so the work area is set directly (`mode::set_work_area`).
 //!
 //! Hiding Explorer's taskbar is optional and always undone: on exit, on Ctrl+C, from the panic hook, and by `hull --restore`
-//! when Hull was killed. Explorer sometimes shows its taskbar again by itself (RustyFiles' `taskbar-hide.md`), so `keep_hidden`
-//! is called on a timer.
+//! when Hull was killed. Explorer sometimes shows its taskbar again by itself (RustyFiles' `taskbar-hide.md`): `shown` hears
+//! it on a thread of its own and hides it at once, and `keep_hidden` is called on a timer for what the hook missed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
@@ -122,13 +123,17 @@ pub fn unregister(hwnd: HWND) {
     }
 }
 
+/// Whether a window of this class is a taskbar, if it is Explorer's: the main one's or an extra monitor's. Pure.
+fn is_taskbar_class(class: &str) -> bool {
+    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
 /// Explorer's taskbar windows: the main one and one per extra monitor. Other `Shell_TrayWnd`s (Hull's own, RustyFiles' tray
 /// host) are mailboxes, not taskbars, and are left out.
 pub fn explorer_taskbars() -> Vec<HWND> {
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let v = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
-        let class = crate::util::class_name(hwnd);
-        if (class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd") && crate::util::is_explorer_window(hwnd) {
+        if is_taskbar_class(&crate::util::class_name(hwnd)) && crate::util::is_explorer_window(hwnd) {
             v.push(hwnd);
         }
         BOOL(1)
@@ -194,10 +199,11 @@ fn restore_strip() {
 /// Hides Explorer's taskbars. Remembered, so every exit path shows them again.
 pub fn hide_explorer_taskbar() {
     HIDDEN.store(true, Ordering::SeqCst);
+    watch();
     install_panic_restore();
     // Before Explorer is asked anything: right after sign-in it can be slow to answer.
     for h in explorer_taskbars() {
-        set_visible(h, false);
+        hide(h);
     }
     release_strip();
     // Its new setting may have shown it again.
@@ -232,10 +238,60 @@ pub fn keep_hidden() {
     for h in bars {
         unsafe {
             if IsWindowVisible(h).as_bool() {
-                set_visible(h, false);
+                hide(h);
             }
         }
     }
+}
+
+/// Hears every window being shown, to hide Explorer's taskbars at once. On a thread of its own: the UI thread hears nothing
+/// while it is busy, and it is for seconds as Hull starts, and for a moment as Settings opens.
+fn watch() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("hull-taskbar".into()).spawn(|| unsafe {
+            if SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS).is_invalid() {
+                return crate::log!("appbar: could not listen for Explorer's taskbar; looked at once a second");
+            }
+            // Shown before it was listened for.
+            explorer_taskbars().into_iter().for_each(shown);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        });
+    });
+}
+
+unsafe extern "system" fn on_shown(_: HWINEVENTHOOK, _event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object == OBJID_WINDOW.0 && id_child == 0 && !hwnd.is_invalid() {
+        shown(hwnd);
+    }
+}
+
+/// A window was shown somewhere: hides it if it is a taskbar of Explorer's and they are to be hidden. Called for every
+/// window shown anywhere, so whose it is (which opens its process) is asked last.
+fn shown(hwnd: HWND) {
+    if !HIDDEN.load(Ordering::SeqCst) || !is_taskbar_class(&crate::util::class_name(hwnd)) {
+        return;
+    }
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() && crate::util::is_explorer_window(hwnd) && hide(hwnd) {
+        crate::log!("appbar: Explorer showed its taskbar; hidden again");
+    }
+}
+
+/// Held while one of the taskbars is hidden, and while it is decided that they are given back: else the thread that listens
+/// could hide one just after it was shown for good.
+static HIDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hides one of Explorer's taskbars, unless they were given back meanwhile.
+fn hide(h: HWND) -> bool {
+    let _held = HIDING.lock().unwrap_or_else(|e| e.into_inner());
+    let on = HIDDEN.load(Ordering::SeqCst);
+    if on {
+        set_visible(h, false);
+    }
+    on
 }
 
 /// Hides or shows one of Explorer's taskbar windows, queued in Explorer's own thread (`SWP_ASYNCWINDOWPOS`): a plain call
@@ -249,7 +305,10 @@ fn set_visible(h: HWND, on: bool) {
 
 /// Shows Explorer's taskbars again (also safe to call when Hull never hid them).
 pub fn show_explorer_taskbar() {
-    HIDDEN.store(false, Ordering::SeqCst);
+    {
+        let _held = HIDING.lock().unwrap_or_else(|e| e.into_inner());
+        HIDDEN.store(false, Ordering::SeqCst);
+    }
     restore_strip();
     for h in explorer_taskbars() {
         set_visible(h, true);
@@ -297,6 +356,15 @@ mod tests {
         let (left, right) = (strip(SCREEN, Edge::Left, 40), strip(SCREEN, Edge::Right, 70));
         assert_eq!(left_over(SCREEN, &[(Edge::Left, left), (Edge::Right, right)]), RECT { left: -1880, right: -70, ..SCREEN });
         assert_eq!(left_over(SCREEN, &[]), SCREEN);
+    }
+
+    #[test]
+    fn taskbars_are_the_main_one_and_every_other_screens() {
+        assert!(is_taskbar_class("Shell_TrayWnd") && is_taskbar_class("Shell_SecondaryTrayWnd"));
+        // What else is shown there: Hull's dock, and the parts and pop-ups of Explorer's own.
+        for other in ["HullTaskbar", "TrayNotifyWnd", "XamlExplorerHostIslandWindow", "CabinetWClass", "shell_traywnd", ""] {
+            assert!(!is_taskbar_class(other), "{other}");
+        }
     }
 
     #[test]
