@@ -327,6 +327,11 @@ pub fn run(opts: Options) {
     crate::log!("windows made");
 
     apply_config(&config::get(), true);
+    if !shell {
+        topbar::first_look(top_hwnd);
+        taskbar::first_look(tb_hwnd);
+        crate::log!("bars drawn");
+    }
     topbar::start(top_hwnd);
     taskbar::start(tb_hwnd);
     // A dock and bar on the other screens too, when asked.

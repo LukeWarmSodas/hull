@@ -480,6 +480,31 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     } else {
         sys::appbar::place_on(hwnd, edge, t, super::WM_HULL_APPBAR, s)
     };
+    let covered = put(hwnd, rc, shell && main);
+    if !shell && main {
+        super::beside_work_area();
+    }
+    gdi::invalidate(hwnd);
+    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
+    if !covered {
+        draw::show(hwnd, true, false);
+    }
+}
+
+/// The main dock is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
+pub fn first_look(hwnd: HWND) {
+    refresh_tasks();
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true, hwnd), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
+    if !put(hwnd, strip, false) {
+        with_app(render);
+        draw::show(hwnd, true, false);
+    }
+}
+
+/// Moves a dock to its strip. Whether a full-screen app covers it.
+fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
+    let edge = super::config::get().dock_edge;
+    let t = gdi::px(hwnd, thickness() as i32);
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
     let ((x, y), covered) = with_app(|a| {
@@ -491,20 +516,13 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
         (a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
     })
     .unwrap_or(((rc.left, rc.top), false));
-    if shell && main {
+    if work_area {
         super::shell_work_area();
     }
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
     }
-    if !shell && main {
-        super::beside_work_area();
-    }
-    gdi::invalidate(hwnd);
-    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
-    if !covered {
-        draw::show(hwnd, true, false);
-    }
+    covered
 }
 
 /// The main screen's dock's strip while it shows, in pixels.
