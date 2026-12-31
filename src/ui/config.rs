@@ -101,6 +101,8 @@ pub struct Config {
     pub dock_instant: bool,
     /// "small", "medium" or "large".
     pub dock_size: String,
+    /// Items that can stand above each other on the dock do: the processor and the memory, and two rows of small tray icons.
+    pub dock_two_rows: bool,
     /// "windows", "search" or "image".
     pub start_button: String,
     pub start_image: String,
@@ -580,6 +582,7 @@ impl Default for Config {
             dock_windows: "all".into(),
             dock_hide_minimized: false,
             dock_separate_windows: false,
+            dock_two_rows: false,
             dock_shelf: "auto".into(),
             dock_shelf_keep: false,
             bar_all_monitors: false,
@@ -678,6 +681,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.dock_windows = d.dock_windows;
             c.dock_hide_minimized = d.dock_hide_minimized;
             c.dock_separate_windows = d.dock_separate_windows;
+            c.dock_two_rows = d.dock_two_rows;
             c.dock_shelf = d.dock_shelf;
             c.dock_shelf_keep = d.dock_shelf_keep;
             c.dock_attention = d.dock_attention;
@@ -925,6 +929,7 @@ impl Config {
         o += &format!("windows = {}   # with a dock on every screen: all, here (only that screen's windows)\n", q(&self.dock_windows));
         o += &format!("hide_minimized = {}   # true: minimized windows are not on the dock\n", b(self.dock_hide_minimized));
         o += &format!("separate_windows = {}   # true: a tile for every window, not one for each app\n", b(self.dock_separate_windows));
+        o += &format!("two_rows = {}   # true: the processor above the memory, tray icons in two rows (not with small tiles)\n", b(self.dock_two_rows));
         o += &format!("shelf = {}   # where dragged files wait: auto (there when needed), always, off\nshelf_keep = {}   # true: what is dragged out of it stays on it too\n", q(&self.dock_shelf), b(self.dock_shelf_keep));
         o += &format!("attention = {}   # a window that wants you lights its tile up\n", b(self.dock_attention));
         o += &format!("size = {}   # small, medium, large\nstart_button = {}   # windows, search, hull, image, none\nstart_image = {}\n", q(&self.dock_size), q(&self.start_button), q(&self.start_image));
@@ -1127,6 +1132,7 @@ impl Config {
                 ("dock", "windows") if s == "all" || s == "here" => c.dock_windows = s,
                 ("dock", "hide_minimized") => c.dock_hide_minimized = flag(),
                 ("dock", "separate_windows") => c.dock_separate_windows = flag(),
+                ("dock", "two_rows") => c.dock_two_rows = flag(),
                 ("dock", "shelf") if ["auto", "always", "off"].contains(&s.as_str()) => c.dock_shelf = s,
                 ("dock", "shelf_keep") => c.dock_shelf_keep = flag(),
                 ("topbar", "all_monitors") => c.bar_all_monitors = flag(),
@@ -1495,7 +1501,7 @@ mod tests {
         c.dock_align = "start".into();
         c.dock_apps = false;
         (c.dock_hide_minimized, c.dock_preview_minimized) = (true, true);
-        c.dock_separate_windows = true;
+        (c.dock_separate_windows, c.dock_two_rows) = (true, true);
         c.three_click = "control".into();
         c.swipes[3] = "volume-down".into();
         c.corners = "round".into();

@@ -15,7 +15,7 @@
 //!   those that would cut the PC off (Wi-Fi, Bluetooth, airplane mode, lock); sleeping and shutting down only up to the point
 //!   where Windows would be told. Takes the keyboard for about a minute, and puts back what it changes.
 //! - `dock`: with the real mouse, a click on a tile minimizes and brings back, also on the outermost pixels of all four edges
-//!   in both shapes, previews stay and show their window, and apps started from a pin or from search open in front.
+//!   in both shapes and on items in two rows, previews stay and show their window, and apps started from a pin or from search open in front.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
 //!   also with the dock hidden, and all of them out again into that program.
 //! - `picker`: with the real mouse, a colour is picked from a window of known colours, and copied (only when the clipboard
@@ -3104,6 +3104,36 @@ fn shelf() {
     finish();
 }
 
+/// The processor above the memory, in two rows on the dock: a click on either opens its own.
+fn presses_in_two_rows() {
+    let Some(own) = ask(|| (*ui::config::get()).clone()) else { return };
+    let mut c = ui::config::Config { dock_two_rows: true, dock_size: "medium".into(), dock_auto_hide: false, dock_reserve: false, bar_reserve: false, ..own.clone() };
+    c.set_edge(true, ui::config::Edge::Bottom);
+    for z in [&mut c.left, &mut c.center, &mut c.right, &mut c.dock_left, &mut c.dock_far_left, &mut c.dock_far_right] {
+        z.retain(|i| i != "cpu" && i != "memory");
+    }
+    c.dock_right = vec!["cpu".into(), "memory".into()];
+    ask(move || ui::config::preview(&c));
+    std::thread::sleep(Duration::from_millis(900));
+    let of = |name: &'static str| ask(move || ui::taskbar::item_rect(name, &ui::gdi::screen()).map(|r| r.1)).flatten().unwrap_or_default();
+    let (cpu, memory) = (of("cpu"), of("memory"));
+    let opened = ["cpu", "memory"].map(|name| {
+        let r = of(name);
+        let at = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        point(at.0, at.1, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(40));
+        point(at.0, at.1, MOUSEEVENTF_LEFTUP);
+        let open = wait_until(1500, || ask(|| ui::with_app(|a| a.quick.alone.filter(|_| a.quick.pres.open))).flatten().flatten() == Some(name));
+        ask(|| ui::quick::close(true));
+        std::thread::sleep(Duration::from_millis(500));
+        open
+    });
+    let over = cpu.bottom > cpu.top && cpu.bottom <= memory.top && cpu.left == memory.left;
+    check("in two rows, the processor is above the memory and each opens its own", over && opened == [true, true], format!("{} above {}; opened {opened:?}", fmt(cpu), fmt(memory)));
+    ask(move || ui::config::preview(&own));
+    std::thread::sleep(Duration::from_millis(900));
+}
+
 /// The outermost pixels of the screen: they press what is on the dock in line with them, on each edge and in both shapes, and
 /// between two islands they are the window's below. The test window goes from edge to edge for it, and the dock with it.
 fn presses_at_the_edge(dummy: HWND) {
@@ -3257,6 +3287,7 @@ fn dock() {
         }
 
         presses_at_the_edge(dummy);
+        presses_in_two_rows();
 
         // A second window of the app, in front of the first.
         sys::tasks::activate(dummy);

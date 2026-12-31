@@ -726,6 +726,17 @@ impl Ctx {
         if self.on_dock { self.half * 2.0 } else { 30.0 }
     }
 
+    /// Whether what can stand above each other here does. Two rows need 18 each: the bar has no room for them, nor has a dock
+    /// with small tiles.
+    fn two_rows(&self) -> bool {
+        self.on_dock && self.cfg.dock_two_rows && self.half >= 18.0
+    }
+
+    /// How the tray's icons are laid out.
+    fn grid(&self) -> Grid {
+        Grid::of(self.on_bar.len(), self.two_rows().then_some(self.half))
+    }
+
     /// How round what is lit on the dock is: as its tiles.
     fn dock_round(&self) -> f32 {
         draw::dock_round(self.half * 2.0)
@@ -814,6 +825,49 @@ fn line_text(size: f32, strong: bool) -> Text {
 
 /// A tray icon's cell along the bar.
 const TRAY: f32 = 28.0;
+
+/// The tray's icons on the bar or the dock: one row, or two of smaller ones (side by side at a side edge).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grid {
+    /// How many icons there is room for.
+    shown: usize,
+    /// How many are in a row, and a cell's size along it.
+    per: usize,
+    cell: f32,
+    two: bool,
+}
+
+impl Grid {
+    /// For `n` icons, in rows `row` high where there are two. Pure.
+    fn of(n: usize, row: Option<f32>) -> Grid {
+        match row {
+            Some(row) if n > 1 => {
+                let shown = n.min(24);
+                Grid { shown, per: shown.div_ceil(2), cell: row, two: true }
+            }
+            _ => Grid { shown: n.min(12), per: n.min(12), cell: TRAY, two: false },
+        }
+    }
+
+    /// The row and the place in it that an icon has, or one that would come after the last. Pure.
+    fn place(&self, i: usize) -> (usize, usize) {
+        let row = if self.two { (i / self.per).min(1) } else { 0 };
+        (row, i.min(self.shown) - row * self.per)
+    }
+
+    /// The `i`th icon's cell, from `x` along the bar, in the slot `half` to either side of `cc` across it. Pure.
+    fn at(&self, i: usize, x: f32, cc: f32, half: f32, vertical: bool) -> R {
+        let (row, k) = self.place(i);
+        let across = if self.two { self.cell } else { half * 2.0 };
+        let (u, v) = (x + k as f32 * self.cell, cc - half + row as f32 * across);
+        if vertical { R::new(v, u, across, self.cell) } else { R::new(u, v, self.cell, across) }
+    }
+
+    /// How large an icon is.
+    fn icon(&self) -> f32 {
+        if self.two { (self.cell - 5.0).min(16.0) } else { 16.0 }
+    }
+}
 
 /// The words beside an item's picture.
 fn word_t() -> Text {
@@ -1023,7 +1077,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
             },
             _ => 0.0,
         },
-        "tray" => cx.on_bar.len().min(12) as f32 * TRAY + if cx.more { TRAY } else { 0.0 },
+        "tray" => cx.grid().per as f32 * cx.grid().cell + if cx.more { TRAY } else { 0.0 },
         "awake" if cx.awake => worded("awake"),
         "status" if v => 6.0 + 26.0 + 26.0 + if bat(cx).is_some() { 32.0 } else { 0.0 } + 4.0,
         "status" => {
@@ -1186,25 +1240,26 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 c.rrect(slot.x, slot.y, slot.w, slot.h, rad, theme::accent().alpha(0.14));
                 c.rrect_line(slot.x, slot.y, slot.w, slot.h, rad, theme::accent(), 1.2);
             }
-            let mut tx = x;
-            for &idx in cx.on_bar.iter().take(12) {
-                let r = cx.slot(tx, TRAY, cc);
+            let grid = cx.grid();
+            for (i, &idx) in cx.on_bar.iter().take(grid.shown).enumerate() {
+                let r = grid.at(i, x, cc, cx.half, v);
                 let (hv, pr) = is(Hit::Tray(idx));
+                let s = grid.icon();
                 button(c, cx, r, hv, pr, false, |c| match tray_icon(idx) {
-                    Some(p) => c.picture(&p, r.cx() - 8.0, r.cy() - 8.0, 16.0, 1.0),
+                    Some(p) => c.picture(&p, r.cx() - s / 2.0, r.cy() - s / 2.0, s, 1.0),
                     None => c.circle(r.cx(), r.cy(), 3.0, theme::faint()),
                 });
                 hits.push((r, Hit::Tray(idx)));
-                tx += TRAY;
             }
             if let Some(at) = cx.tray_drop {
                 // And between these two.
-                let r = cx.slot(x + at.min(cx.on_bar.len().min(12)) as f32 * TRAY - 1.0, 2.0, cc);
-                let (dx, dy) = if v { (cx.half - 9.0, 0.0) } else { (0.0, cx.half - 9.0) };
-                c.rrect(r.x + dx, r.y + dy, r.w - dx * 2.0, r.h - dy * 2.0, 1.0, theme::accent());
+                let r = grid.at(at, x, cc, cx.half, v);
+                let long = if grid.two { grid.cell - 4.0 } else { 18.0 };
+                let m = if v { R::new(r.cx() - long / 2.0, r.y - 1.0, long, 2.0) } else { R::new(r.x - 1.0, r.cy() - long / 2.0, 2.0, long) };
+                c.rrect(m.x, m.y, m.w, m.h, 1.0, theme::accent());
             }
             if cx.more {
-                let r = cx.slot(tx, TRAY, cc);
+                let r = cx.slot(x + grid.per as f32 * grid.cell, TRAY, cc);
                 let (hv, pr) = is(Hit::More);
                 let col = if cx.flyout_open || hv { theme::text() } else { theme::muted() };
                 button(c, cx, r, hv, pr, cx.flyout_open, |c| c.with_rotation(arrow_angle(cx.edge, cx.arrow), r.cx(), r.cy(), |c| c.icon(icon::CHEVRON_UP, r.cx(), r.cy(), 13.0, col, 1.8)));
@@ -1414,9 +1469,60 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
     }
 }
 
+/// Whether these two stand above each other where there is room for two rows. Pure.
+fn stacks(a: &str, b: &str) -> bool {
+    matches!((a, b), ("cpu", "memory") | ("memory", "cpu"))
+}
+
+/// What shows of a row of items with these lengths (0: nothing to show now): each one's place in the row, or with `two` those
+/// of two that stand above each other. Pure.
+fn in_columns(items: &[String], ws: &[f32], two: bool) -> Vec<(usize, Option<usize>)> {
+    let shown: Vec<usize> = (0..items.len()).filter(|k| ws[*k] > 0.0).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < shown.len() {
+        let under = shown.get(i + 1).copied().filter(|n| two && stacks(&items[shown[i]], &items[*n]));
+        out.push((shown[i], under));
+        i += 1 + under.is_some() as usize;
+    }
+    out
+}
+
+/// The columns of a row of items on the dock, and how long each is. At a side edge there is no room for two short lines.
+fn columns(items: &[String], cx: &Ctx) -> Vec<((usize, Option<usize>), f32)> {
+    let ws: Vec<f32> = items.iter().map(|i| width_of(i, cx)).collect();
+    let long = |(k, under): (usize, Option<usize>)| match under {
+        Some(u) => line_width(&items[k], cx).max(line_width(&items[u], cx)),
+        None => ws[k],
+    };
+    in_columns(items, &ws, cx.two_rows() && !cx.vertical()).into_iter().map(|c| (c, long(c))).collect()
+}
+
+/// An item that stands above another: a small picture and its number, whatever its size.
+fn line_t() -> Text {
+    Text::new(11.0, theme::text_2()).w(500).num()
+}
+
+fn line_width(item: &str, cx: &Ctx) -> f32 {
+    let words = cx.tell(item).map_or(0.0, |t| draw::measure(&t.value, &line_t()));
+    22.0 + words.max(draw::measure("88%", &line_t())) + 7.0
+}
+
+fn draw_line(c: &mut draw::Canvas, item: &str, r: R, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
+    let Some(id) = extras::ITEMS.iter().find(|i| **i == item).copied() else { return };
+    let Some(t) = cx.tell(id) else { return };
+    let h = Hit::Extra(id);
+    let ink = if t.warn { theme::low() } else { theme::text_2() };
+    button(c, cx, r, cx.hover == Some(h), cx.pressed == Some(h), cx.page_of == Some(id), |c| {
+        c.icon(t.icon, r.x + 13.0, r.cy(), 12.0, ink, 1.3);
+        c.text(&t.value, r.x + 22.0, r.y, r.w - 24.0, r.h, &line_t().color(ink));
+    });
+    hits.push((r, h));
+}
+
 /// The length of a row of items on the dock (DIPs; 0 when none shows).
 pub fn row_width(items: &[String], cx: &Ctx) -> f32 {
-    let ws: Vec<f32> = items.iter().map(|i| width_of(i, cx)).filter(|w| *w > 0.0).collect();
+    let ws: Vec<f32> = columns(items, cx).into_iter().map(|c| c.1).collect();
     if ws.is_empty() { 0.0 } else { ws.iter().sum::<f32>() + GAP * (ws.len() - 1) as f32 }
 }
 
@@ -1426,13 +1532,17 @@ pub fn draw_row(c: &mut draw::Canvas, items: &[String], x: f32, cc: f32, cx: &Ct
     let mut out = Vec::new();
     let mut ix = x;
     IN_PILL.with(|p| p.set(false));
-    for (k, item) in items.iter().enumerate() {
-        let w = width_of(item, cx);
-        if w <= 0.0 {
-            continue;
+    for ((k, under), w) in columns(items, cx) {
+        if let Some(u) = under {
+            for (k, y) in [(k, cc - cx.half), (u, cc)] {
+                let r = R::new(ix, y, w, cx.half);
+                draw_line(c, &items[k], r, cx, hits);
+                out.push((k, r));
+            }
+        } else {
+            draw_item(c, &items[k], ix, w, cc, cx, hits);
+            out.push((k, cx.slot(ix, w, cc)));
         }
-        draw_item(c, item, ix, w, cc, cx, hits);
-        out.push((k, cx.slot(ix, w, cc)));
         ix += w + GAP;
     }
     out
@@ -2119,6 +2229,12 @@ fn place_among(rects: &[RECT], pt: (i32, i32), vert: bool, per: usize) -> usize 
     0
 }
 
+/// How many of the icons, in their order, are in the first of their rows (or columns, `vert`). Pure.
+fn first_row(rects: &[RECT], vert: bool) -> usize {
+    let across = |r: &RECT| if vert { r.left } else { r.top };
+    rects.iter().take_while(|r| across(r) == across(&rects[0])).count()
+}
+
 fn cursor() -> (i32, i32) {
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe {
@@ -2144,7 +2260,7 @@ fn drop_targets(a: &App, pt: (i32, i32)) -> (Option<usize>, Option<usize>) {
     let icons = if on_dock { super::taskbar::tray_icons_at(a, pt) } else { bar_icons_at(a, pt) };
     let rects: Vec<RECT> = icons.into_iter().map(|i| i.1).collect();
     let edge = if on_dock { cfg.dock_edge } else { cfg.bar_edge };
-    (None, Some(place_among(&rects, pt, edge.vertical(), usize::MAX / 2)))
+    (None, Some(place_among(&rects, pt, edge.vertical(), first_row(&rects, edge.vertical()))))
 }
 
 /// The tray icons on the bar under `pt`, in order: their places in the tray and on the screen, in pixels.
@@ -2722,6 +2838,136 @@ mod tests {
         assert_eq!([100, 21, 20, 10, 9, 0].map(on_battery), [Charge::Plenty, Charge::Plenty, Charge::Low, Charge::Low, Charge::Empty, Charge::Empty]);
         assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true }), Charge::Plugged);
         assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true }), Charge::Plugged, "held at a limit");
+    }
+
+    /// What items on a dock with tiles `tile` large are drawn with: `icons` in the tray, and the processor and memory told.
+    fn on_dock(tile: &str, edge: Edge, two: bool, icons: usize) -> Ctx {
+        let mut cfg = config::Config { dock_size: tile.into(), dock_two_rows: two, dock_edge: edge, ..Default::default() };
+        cfg.dock_right = ["cpu", "memory", "tray"].map(String::from).to_vec();
+        let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), warn: false, graph: Vec::new(), nothing: false };
+        Ctx {
+            hover: None,
+            pressed: None,
+            desks: (1, 0),
+            dx: 0.0,
+            title: String::new(),
+            on_bar: (0..icons).collect(),
+            more: true,
+            flyout_open: false,
+            arrow: 0.0,
+            quick_open: false,
+            page_of: None,
+            notif_open: false,
+            calendar_open: false,
+            focus: false,
+            awake: false,
+            count: 0,
+            vol: None,
+            status: None,
+            media: None,
+            launcher_open: false,
+            clock: String::new(),
+            squeeze: 0,
+            island_w: 0.0,
+            island: Vec::new(),
+            tray_drop: None,
+            airplane: false,
+            mic_off: false,
+            hotspot: false,
+            layout: String::new(),
+            in_use: (false, false),
+            limits: Vec::new(),
+            on_dock: true,
+            edge,
+            half: cfg.tile() / 2.0 - 1.0,
+            tells: vec![("cpu", tell("41%")), ("memory", tell("63%"))],
+            bright: None,
+            shelf: None,
+            cfg: std::rc::Rc::new(cfg),
+        }
+    }
+
+    /// Where everything on such a dock can be clicked, and the items' places.
+    fn laid_out(cx: &Ctx) -> (Vec<(R, Hit)>, Vec<(usize, R)>) {
+        let (mut hits, mut slots) = (Vec::new(), Vec::new());
+        draw::tests::pixels(1.0, |c| slots = draw_row(c, &cx.cfg.dock_right, 10.0, 100.0, cx, &mut hits));
+        (hits, slots)
+    }
+
+    #[test]
+    fn two_rows_on_the_dock_where_there_is_room() {
+        let _held = draw::tests::LOOK.lock();
+        let row = |cx: &Ctx| row_width(&cx.cfg.dock_right, cx);
+        for (tile, high) in [("medium", 38.0), ("large", 46.0)] {
+            for edge in config::EDGES.map(|e| e.0) {
+                let (one, two) = (on_dock(tile, edge, false, 5), on_dock(tile, edge, true, 5));
+                assert!(row(&two) < row(&one) - 50.0, "{tile}, {edge:?}: {} then {}", row(&one), row(&two));
+                let (hits, _) = laid_out(&two);
+                // Everything has a place of its own, across the whole height of an item and no more.
+                assert_eq!(hits.len(), 2 + 5 + 1);
+                let apart = |a: &R, b: &R| a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01 || a.bottom() <= b.y + 0.01 || b.bottom() <= a.y + 0.01;
+                for (i, (r, h)) in hits.iter().enumerate() {
+                    assert!(hits[..i].iter().all(|(o, _)| apart(o, r)), "{tile}, {edge:?}: {h:?} lies over another");
+                    let (a, b, along) = if edge.vertical() { (r.x, r.right(), r.bottom()) } else { (r.y, r.bottom(), r.right()) };
+                    assert!(a >= 100.0 - high / 2.0 - 0.01 && b <= 100.0 + high / 2.0 + 0.01 && along <= 10.0 + row(&two) + 0.01, "{tile}, {edge:?}: {h:?} at {r:?}");
+                }
+                // Three icons in the first row, two in the second, in their order.
+                let cell = |i: usize| hits.iter().find(|h| h.1 == Hit::Tray(i)).unwrap().0;
+                let v = |r: R| if edge.vertical() { r.x } else { r.y };
+                let u = |r: R| if edge.vertical() { r.y } else { r.x };
+                assert!(v(cell(0)) == v(cell(2)) && v(cell(3)) > v(cell(0)) && v(cell(3)) == v(cell(4)) && u(cell(3)) == u(cell(0)) && u(cell(1)) > u(cell(0)));
+            }
+        }
+        // Small tiles have no room, and off is off.
+        assert_eq!(row(&on_dock("small", Edge::Bottom, true, 5)), row(&on_dock("small", Edge::Bottom, false, 5)));
+        // One icon alone is as large as ever.
+        assert_eq!(on_dock("medium", Edge::Bottom, true, 1).grid(), on_dock("medium", Edge::Bottom, false, 1).grid());
+    }
+
+    #[test]
+    fn the_processor_stands_over_the_memory() {
+        let _held = draw::tests::LOOK.lock();
+        let (hits, slots) = laid_out(&on_dock("medium", Edge::Bottom, true, 0));
+        let of = |id| hits.iter().find(|h| h.1 == Hit::Extra(id)).unwrap().0;
+        let (cpu, memory) = (of("cpu"), of("memory"));
+        assert!(cpu.bottom() == memory.y && cpu.x == memory.x && cpu.w == memory.w && cpu.h == 19.0, "{cpu:?} {memory:?}");
+        assert_eq!(slots[..2], [(0, cpu), (1, memory)], "a drop finds both");
+        // At a side they are one after the other, as ever.
+        let (hits, _) = laid_out(&on_dock("medium", Edge::Left, true, 0));
+        assert!(hits[1].0.y >= hits[0].0.bottom());
+
+        let items = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let all = [40.0; 4];
+        assert_eq!(in_columns(&items(&["bell", "memory", "cpu", "clock"]), &all, true), [(0, None), (1, Some(2)), (3, None)], "in the order they have");
+        assert_eq!(in_columns(&items(&["cpu", "bell", "memory", "cpu"]), &all, true), [(0, None), (1, None), (2, Some(3))]);
+        assert_eq!(in_columns(&items(&["cpu", "awake", "memory", "tray"]), &[40.0, 0.0, 40.0, 0.0], true), [(0, Some(2))], "what does not show is not between them");
+        assert_eq!(in_columns(&items(&["cpu", "memory"]), &all, false), [(0, None), (1, None)]);
+    }
+
+    #[test]
+    fn a_dragged_icon_finds_its_place_in_both_rows() {
+        let _held = draw::tests::LOOK.lock();
+        for edge in [Edge::Bottom, Edge::Right] {
+            let v = edge.vertical();
+            let cx = on_dock("medium", edge, true, 5);
+            let (hits, _) = laid_out(&cx);
+            let rects: Vec<RECT> = hits.iter().filter(|h| matches!(h.1, Hit::Tray(_))).map(|(r, _)| gdi::rect(r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32)).collect();
+            let per = first_row(&rects, v);
+            assert_eq!(per, 3, "{edge:?}");
+            // Just before the middle of an icon is in front of it, just after is behind it.
+            let near = |i: usize, d: i32| {
+                let m = ((rects[i].left + rects[i].right) / 2, (rects[i].top + rects[i].bottom) / 2);
+                place_among(&rects, if v { (m.0, m.1 + d) } else { (m.0 + d, m.1) }, v, per)
+            };
+            assert_eq!([near(0, -4), near(0, 4), near(2, -4), near(2, 4)], [0, 1, 2, 3], "{edge:?}");
+            assert_eq!([near(3, -4), near(3, 4), near(4, 4)], [3, 4, 5], "{edge:?}");
+        }
+        let (a, b) = (gdi::rect(0, 0, 28, 38), gdi::rect(28, 0, 56, 38));
+        assert_eq!([first_row(&[a, b], false), first_row(&[], false)], [2, 0], "one row holds them all");
+        // The mark for the place after the last is behind it, in its row.
+        for (n, last) in [(5, (1, 2)), (6, (1, 3)), (2, (1, 1))] {
+            assert_eq!(Grid::of(n, Some(19.0)).place(n), last, "{n} icons");
+        }
     }
 
     #[test]

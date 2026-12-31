@@ -63,6 +63,7 @@ hide_minimized = false   # true: minimized windows are not on the dock
 separate_windows = false # true: a tile for every window, not one for each app
 preview_minimized = false # true: they show their last picture in previews and Alt+Tab
 size = "medium"          # small | medium | large
+two_rows = false         # true: the processor above the memory, tray icons in two rows (not with small tiles)
 start_button = "windows" # windows | search | hull | image | none
 edge = "bottom"          # bottom | top | left | right
 style = "islands"        # islands | bar
@@ -560,7 +561,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. Covers the screen for some seconds at a time |
-| `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
+| `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); the processor and the memory, one above the other, open their own; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
@@ -655,6 +656,11 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   neighbours aside.
 - **Hide minimized windows** (`[dock] hide_minimized`, off by default): the dock leaves them out. Alt+Tab and Task View
   still have them, and so does the menu of their app's tile. A click on a pinned app brings its minimized window back.
+- **Two rows of small items** (`[dock] two_rows`, off by default; Settings > Layout): the dock stays as high as it is, and
+  what is on it takes less of its length. Tray icons are smaller and in two rows (side by side on a side edge). On a dock
+  along the top or bottom the processor stands above the memory, or the other way round, where the two are next to each
+  other: a small picture and the number each, whatever size they have otherwise. Clicks, tips and dragging work in both
+  rows. Small tiles have no room for two rows, nor has the top bar: there everything stays in one.
 - **Drag a tile** to reorder. **Drag files onto a tile**: held there a moment, its window comes forward; dropped, the
   files open in that app. A hidden dock comes out when something is dragged to its edge.
 
