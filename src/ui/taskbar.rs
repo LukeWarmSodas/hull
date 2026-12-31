@@ -530,6 +530,11 @@ pub fn rest(a: &App) -> RECT {
     a.taskbar.views[0].rest
 }
 
+/// The strip of the dock on `screen`, or the main screen's where that one has none.
+pub fn rest_on(a: &App, screen: &RECT) -> RECT {
+    a.taskbar.views.iter().find(|v| same(&v.monitor, screen)).unwrap_or(&a.taskbar.views[0]).rest
+}
+
 /// The inner side of what a dock draws, in pixels: (edge, line, screen). See `screens::Anchor`.
 pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     let edge = super::config::get().dock_edge;
@@ -2278,6 +2283,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 },
                 super::opening::TIMER_OPENING => super::opening::look(None),
                 super::autohide::TIMER_AUTOHIDE => super::autohide::poll(),
+                super::autohide::TIMER_WINDOWS => super::autohide::look(),
                 super::warm::TIMER_WARM => super::warm::step(),
                 super::shots::TIMER_SHOT if super::film::on() => super::film::step(),
                 super::shots::TIMER_SHOT => super::shots::step(),
@@ -2371,6 +2377,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_TICK);
                         let _ = KillTimer(Some(hwnd), super::autohide::TIMER_AUTOHIDE);
+                        let _ = KillTimer(Some(hwnd), super::autohide::TIMER_WINDOWS);
                     }
                 }
                 // On: everything catches up at once.

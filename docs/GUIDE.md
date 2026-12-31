@@ -57,6 +57,7 @@ wallpaper_colours = false # true: background, text and accent come from the wall
 
 [dock]
 auto_hide = false
+hide_for_windows = false # with auto_hide, true: it stays out until a window lies where it is
 hide_delay = 500         # ms it stays after the pointer leaves
 instant = false          # auto-hidden, it comes and goes at once: no slide, no hide_delay
 hide_minimized = false   # true: minimized windows are not on the dock
@@ -78,6 +79,7 @@ pinned = []              # programs' paths, or Store apps' IDs ("Microsoft.Windo
 
 [topbar]
 auto_hide = false
+hide_for_windows = false # with auto_hide, true: it stays out until a window lies where it is
 hide_delay = 500
 instant = false
 style = "islands"        # islands | floating | hanging | bar | clear
@@ -617,6 +619,13 @@ follows `corners` like everything else.
 
 `[topbar] reserve` and `[dock] reserve` (default true): windows stop at the bar or dock; false, they float over windows.
 Auto-hidden, neither takes space.
+
+`[dock] hide_for_windows` and `[topbar] hide_for_windows` (with `auto_hide`; Settings: "Only while a window is in its
+way"): the dock or bar stays out as long as no window lies where it is, and slides away when one is moved or opened
+there, is maximized, or fills the screen. It comes back when that window is moved off, minimized or closed, and the
+edge of the screen brings it back as before. The windows that count are those on the dock (not minimized, on this
+desktop), by what is seen of them; Hull looks four times a second. With a dock or bar on every screen they still come
+and go together: the screen the pointer is on decides.
 
 ## Pop-ups
 

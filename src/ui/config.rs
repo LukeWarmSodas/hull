@@ -72,6 +72,8 @@ pub struct Config {
     /// A window that asks for attention lights its tile up.
     pub dock_attention: bool,
     pub dock_auto_hide: bool,
+    /// With `dock_auto_hide`: it stays out while no window lies where it is, and hides for one that does.
+    pub dock_hide_for_windows: bool,
     /// Shown always, the dock takes its strip of the screen (windows stop above it); false: it floats over them.
     pub dock_reserve: bool,
     /// Resting on a window's tile shows its live picture above the dock.
@@ -104,6 +106,8 @@ pub struct Config {
     pub start_image: String,
     // [topbar]
     pub bar_auto_hide: bool,
+    /// With `bar_auto_hide`: it stays out while no window lies where it is, and hides for one that does.
+    pub bar_hide_for_windows: bool,
     pub bar_hide_delay: u32,
     pub bar_instant: bool,
     /// Shown always, the top bar takes its strip of the screen; false: it floats over windows.
@@ -570,6 +574,7 @@ impl Default for Config {
             limits_off: Vec::new(),
             dock_attention: true,
             dock_auto_hide: false,
+            dock_hide_for_windows: false,
             dock_reserve: true,
             dock_previews: true,
             dock_preview_minimized: false,
@@ -586,6 +591,7 @@ impl Default for Config {
             start_button: "windows".into(),
             start_image: String::new(),
             bar_auto_hide: false,
+            bar_hide_for_windows: false,
             bar_hide_delay: 500,
             bar_instant: false,
             bar_reserve: true,
@@ -662,6 +668,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         }
         "dock" => {
             c.dock_auto_hide = d.dock_auto_hide;
+            c.dock_hide_for_windows = d.dock_hide_for_windows;
             c.dock_hide_delay = d.dock_hide_delay;
             c.dock_instant = d.dock_instant;
             c.dock_reserve = d.dock_reserve;
@@ -684,6 +691,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         }
         "topbar" => {
             c.bar_auto_hide = d.bar_auto_hide;
+            c.bar_hide_for_windows = d.bar_hide_for_windows;
             c.bar_hide_delay = d.bar_hide_delay;
             c.bar_instant = d.bar_instant;
             c.bar_reserve = d.bar_reserve;
@@ -912,7 +920,8 @@ impl Config {
         o += "\n[limits]\n";
         o += &format!("emails = {}   # true: whole addresses, not only how they begin\nfolders = {}   # more accounts: other folders of Codex or Claude Code\noff = {}   # accounts taken away\n", b(self.limit_emails), l(&self.limit_folders), l(&self.limits_off));
         o += "\n[dock]\n";
-        o += &format!("auto_hide = {}\nhide_delay = {}   # ms the dock stays after the pointer leaves\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", b(self.dock_auto_hide), self.dock_hide_delay, b(self.dock_instant));
+        o += &format!("auto_hide = {}\nhide_for_windows = {}   # with auto_hide, true: it stays out until a window lies where it is\n", b(self.dock_auto_hide), b(self.dock_hide_for_windows));
+        o += &format!("hide_delay = {}   # ms the dock stays after the pointer leaves\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", self.dock_hide_delay, b(self.dock_instant));
         o += &format!("reserve = {}   # true: windows stop above the dock; false: it floats over them\n", b(self.dock_reserve));
         o += &format!("previews = {}   # a window's live picture above its tile, on hover\n", b(self.dock_previews));
         o += &format!("preview_minimized = {}   # true: minimized windows show their last picture too, here and in Alt+Tab\n", b(self.dock_preview_minimized));
@@ -930,7 +939,8 @@ impl Config {
         o += &format!("left = {}   # the top bar's items, beside the dock's apps\nright = {}\n", z(&self.dock_left), z(&self.dock_right));
         o += &format!("far_left = {}   # and at the far ends of its edge\nfar_right = {}\n", z(&self.dock_far_left), z(&self.dock_far_right));
         o += "\n[topbar]\n";
-        o += &format!("auto_hide = {}\nhide_delay = {}\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", b(self.bar_auto_hide), self.bar_hide_delay, b(self.bar_instant));
+        o += &format!("auto_hide = {}\nhide_for_windows = {}   # with auto_hide, true: it stays out until a window lies where it is\n", b(self.bar_auto_hide), b(self.bar_hide_for_windows));
+        o += &format!("hide_delay = {}\ninstant = {}   # true: it comes and goes at once, with no slide and no hide_delay\n", self.bar_hide_delay, b(self.bar_instant));
         o += &format!("reserve = {}   # true: windows stop below the bar; false: it floats over them\n", b(self.bar_reserve));
         o += &format!("style = {}   # islands (each part floats), floating (one bar, clear of the edge), hanging (parts from the edge), bar (edge to edge), clear (no background)\nsize = {}   # small, medium, large\n", q(&self.bar_style), q(&self.bar_size));
         o += &format!("all_monitors = {}   # a top bar on every screen\nedge = {}   # top, bottom, left, right\n", b(self.bar_all_monitors), q(self.bar_edge.name()));
@@ -1115,6 +1125,7 @@ impl Config {
                 ("limits", "off") => c.limits_off = arr(),
                 ("dock", "attention") => c.dock_attention = flag(),
                 ("dock", "auto_hide") => c.dock_auto_hide = flag(),
+                ("dock", "hide_for_windows") => c.dock_hide_for_windows = flag(),
                 ("dock", "reserve") => c.dock_reserve = flag(),
                 ("dock", "previews") => c.dock_previews = flag(),
                 ("dock", "preview_minimized") => c.dock_preview_minimized = flag(),
@@ -1137,6 +1148,7 @@ impl Config {
                 ("dock", "start_button") => c.start_button = s,
                 ("dock", "start_image") => c.start_image = s,
                 ("topbar", "auto_hide") => c.bar_auto_hide = flag(),
+                ("topbar", "hide_for_windows") => c.bar_hide_for_windows = flag(),
                 ("topbar", "hide_delay") => c.bar_hide_delay = ms(500),
                 ("topbar", "left") => c.left = zone(arr()),
                 ("topbar", "center") => c.center = zone(arr()),
