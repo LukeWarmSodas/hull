@@ -66,7 +66,7 @@ fn finish() -> ! {
     let fails = r.iter().filter(|x| !x.1).count();
     println!("{} passed, {} failed", r.len() - fails, fails);
     // Windows' Start or search that a check brought up and did not see go.
-    if ["StartMenuExperienceHost.exe", "SearchHost.exe"].contains(&exe_of(fg()).as_str()) {
+    if start_in_front() {
         tap(0x1B);
     }
     aside::tidy();
@@ -593,6 +593,66 @@ fn focus(h: HWND) -> bool {
     wait_until(2000, || fg() == h)
 }
 
+/// Clicks a window of the test's own to the front. Windows lets a program that was started in the background, and that nobody
+/// used yet, bring none there; a click always may. The pointer goes back to where it was. Nothing else is ever clicked.
+fn click_to_front(h: HWND) -> bool {
+    let above = |of: HWND| unsafe {
+        let _ = SetWindowPos(h, Some(of), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    };
+    above(HWND_TOPMOST);
+    let r = frame(h);
+    let at = POINT { x: r.left + (r.right - r.left) * 3 / 4, y: r.top + (r.bottom - r.top) * 3 / 4 };
+    let bare = wait_until(1000, || unsafe { GetAncestor(WindowFromPoint(at), GA_ROOT) } == h);
+    if bare {
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        point(at.x, at.y, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(40));
+        point(at.x, at.y, MOUSEEVENTF_LEFTUP);
+        wait_until(2000, || fg() == h);
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+        }
+    }
+    above(HWND_NOTOPMOST);
+    fg() == h
+}
+
+/// Windows' Start (or its search), held still as on a PC too busy for it, until this is dropped.
+struct Held(windows::Win32::Foundation::HANDLE);
+
+impl Held {
+    fn new(window: HWND) -> Option<Held> {
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
+        windows::core::link!("ntdll.dll" "system" fn NtSuspendProcess(process: *mut core::ffi::c_void) -> i32);
+        unsafe {
+            let p = OpenProcess(PROCESS_SUSPEND_RESUME, false, util::window_pid(window)).ok()?;
+            if NtSuspendProcess(p.0) < 0 {
+                let _ = windows::Win32::Foundation::CloseHandle(p);
+                return None;
+            }
+            Some(Held(p))
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        windows::core::link!("ntdll.dll" "system" fn NtResumeProcess(process: *mut core::ffi::c_void) -> i32);
+        unsafe {
+            NtResumeProcess(self.0.0);
+            let _ = windows::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+/// Whether Windows' Start, or its search, is in front.
+fn start_in_front() -> bool {
+    ["StartMenuExperienceHost.exe", "SearchHost.exe"].contains(&exe_of(fg()).as_str())
+}
+
 fn frame(h: HWND) -> RECT {
     let mut r = RECT::default();
     unsafe {
@@ -633,7 +693,14 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     }
     std::thread::sleep(Duration::from_millis(2500)); // the search index and the task list
     let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
-    check("setup", focus(dummy), format!("test window in front: {}", fg() == dummy));
+    let how = if focus(dummy) {
+        "as asked"
+    } else if click_to_front(dummy) {
+        "with a click"
+    } else {
+        "not"
+    };
+    check("setup", fg() == dummy, format!("test window in front: {how}"));
 
     // Win alone: Hull's launcher, not Start.
     focus(dummy);
@@ -647,14 +714,25 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     check("Esc closes the launcher", wait_until(1500, || !visible(w!("HullLauncher"))), "");
 
     // A tap Hull does not hear (an administrator's window in front): Start comes, and Hull's own takes its place at once.
-    for round in 1..=3 {
+    for round in 1..=4 {
         focus(dummy);
         std::thread::sleep(Duration::from_millis(300));
+        let tapped = Instant::now();
         tap_unheard(WIN);
-        let opened = wait_until(2500, || visible(w!("HullLauncher")) && fg() == launcher);
+        // The last time Start takes two seconds to hear of anything: Hull's own comes once it has gone, not over it.
+        let mut what = format!("({round})");
+        if round == 4 {
+            wait_until(2500, start_in_front);
+            let held = Held::new(fg()).filter(|_| start_in_front());
+            what = "when Start is slow".into();
+            check("Start is held still for a moment", held.is_some(), format!("in front: {}", exe_of(fg())));
+            std::thread::sleep(Duration::from_millis(2000));
+        }
+        let opened = wait_until(6000, || visible(w!("HullLauncher")) && fg() == launcher);
+        let after = tapped.elapsed().as_millis();
         std::thread::sleep(Duration::from_millis(700));
         let front = exe_of(fg());
-        check(&format!("a Win tap Hull did not hear opens Hull's launcher too ({round})"), opened && visible(w!("HullLauncher")) && fg() == launcher, format!("in front: {front}"));
+        check(&format!("a Win tap Hull did not hear opens Hull's launcher too {what}"), opened && visible(w!("HullLauncher")) && fg() == launcher, format!("in front: {front}, after {after} ms"));
         tap(0x1B);
         let back = wait_until(1500, || !visible(w!("HullLauncher")) && fg() == dummy);
         check("Esc goes back to the window from before", back, format!("in front: {}", exe_of(fg())));
@@ -670,7 +748,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     // Windows' own Start is still there for who asks for it.
     focus(dummy);
     chord(0xA2, 0x1B);
-    let start = wait_until(2500, || ["StartMenuExperienceHost.exe", "SearchHost.exe"].contains(&exe_of(fg()).as_str()));
+    let start = wait_until(2500, start_in_front);
     std::thread::sleep(Duration::from_millis(500));
     check("Ctrl+Esc opens Windows' Start", start && !visible(w!("HullLauncher")), format!("in front: {}", exe_of(fg())));
     tap(0x1B);
@@ -822,6 +900,28 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     };
     check("Win+1 activates the first taskbar app", ok, format!("first button: {}", exe_of(first)));
 
+    // Win+0: the tenth. The test window is made that, after nine pinned apps that are not there.
+    let own = ask(|| (*ui::config::get()).clone());
+    ask(|| {
+        let nowhere = (1..10).map(|n| format!(r"C:\Hull self-test\{n}.exe"));
+        ui::config::preview(&ui::config::Config { dock_pinned: nowhere.chain([ui::pins::own_exe()]).collect(), ..(*ui::config::get()).clone() });
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    unsafe {
+        let _ = ShowWindow(dummy, SW_MINIMIZE);
+    }
+    wait_until(1500, || fg() != dummy);
+    std::thread::sleep(Duration::from_millis(1200));
+    chord(WIN, 0x30);
+    let came = wait_until(2000, || fg() == dummy && !unsafe { IsIconic(dummy).as_bool() });
+    std::thread::sleep(Duration::from_millis(500));
+    chord(WIN, 0x30);
+    let went = wait_until(2000, || unsafe { IsIconic(dummy).as_bool() });
+    check("Win+0 is the tenth app on the dock", came && went, format!("came {came}, went {went}"));
+    if let Some(own) = own {
+        ask(move || ui::config::preview(&own));
+    }
+
     // Win+Ctrl+2 and back without letting go of Win and Ctrl: the test window goes along, in front.
     if let Some((to, at)) = next_desktop().filter(|(to, at)| to.max(at) < &9) {
         focus(dummy);
@@ -906,7 +1006,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
 
     // No key Hull took reached the app, and nothing is left held down.
     std::thread::sleep(Duration::from_millis(300));
-    let taken = [0x09usize, 0x31, 0x32, 0x41, 0x44, 0x45, 0x4D, 0x4E, 0x53, 0x58, 0x5A];
+    let taken = [0x09usize, 0x30, 0x31, 0x32, 0x41, 0x44, 0x45, 0x4D, 0x4E, 0x53, 0x58, 0x5A];
     let got: Vec<usize> = dummy_out.lock().unwrap().iter().filter_map(|l| l.strip_prefix("key 0x")).filter_map(|h| usize::from_str_radix(h, 16).ok()).collect();
     let leaked: Vec<String> = got.iter().filter(|k| taken.contains(k)).map(|k| format!("{k:#x}")).collect();
     check("keys Hull takes never reach the app", leaked.is_empty(), if leaked.is_empty() { format!("the test window saw {} other key presses", got.len()) } else { format!("leaked {}", leaked.join(" ")) });
