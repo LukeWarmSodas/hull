@@ -20,9 +20,10 @@ use crate::util;
 
 /// How long after a tap Start can still be its doing (ms).
 const LATE: i32 = 1500;
-/// How long Start has to go before it is asked again, and before Hull's own comes all the same (ms).
+/// How long Start has to go before it is asked again, and before Hull's own comes all the same (ms). The second is long: on a
+/// busy PC Start takes seconds to come up and hear of it, and what Hull opens over it gets no keyboard.
 const EACH: u64 = 280;
-const GIVE_UP: u64 = 1200;
+const GIVE_UP: u64 = 5000;
 
 thread_local! {
     /// When Start came last and Hull took its place, on the clock of Windows' messages.
@@ -146,6 +147,7 @@ fn go_on(id: &'static str) {
     if !instead {
         return;
     }
+    super::welcome::tried(id);
     if commands::is_open(id) != Some(true) {
         commands::run(id);
     } else if let Some(h) = with_app(|a| a.launcher.open.then_some(a.launcher.hwnd)).flatten() {
@@ -179,6 +181,7 @@ pub fn tapped() {
     }
     if let Some(id) = command() {
         commands::run(id);
+        super::welcome::tried(id);
         RAN.set(Some((t, commands::is_open(id) != Some(false))));
     }
 }

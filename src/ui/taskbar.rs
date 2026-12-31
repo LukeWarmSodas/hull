@@ -28,6 +28,8 @@ use crate::util;
 pub const TIMER_TICK: usize = 1;
 pub const TIMER_QUIT: usize = 2;
 pub const TIMER_TASKS: usize = 3;
+/// Once, after the screens changed.
+const TIMER_PLACE: usize = 4;
 
 /// How thick the dock's strip is, in DIPs: the tiles plus the pill's padding and a margin (60 for medium tiles).
 pub fn thickness() -> f32 {
@@ -787,7 +789,7 @@ pub fn latest_of(h: HWND) -> HWND {
     with_app(|a| latest(&windows_of(a, a.taskbar.hwnd, Hit::Task(h)), &a.mru)).flatten().unwrap_or(h)
 }
 
-/// Win+1..9: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
+/// Win+1..9 and 0: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
 /// app's windows.
 pub fn activate_nth(n: usize) {
     let pins = super::config::get().dock_pinned.clone();
@@ -1536,7 +1538,9 @@ fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
             super::power_menu::toggle(None);
         }
         Hit::Search => {
-            super::screens::point_at(hwnd);
+            if let Some(r) = tile_rect(hwnd, Hit::Search) {
+                super::screens::anchor_at(hwnd, r, true);
+            }
             super::launcher::toggle()
         }
         Hit::Shelf => {
@@ -1616,7 +1620,7 @@ fn tile_menu(dock: HWND, hit: Hit) {
         } else {
             e.push(Entry::item(PIN, icon::PIN, "Pin to dock"));
         }
-        if key.as_deref().is_some_and(|k| !super::pins::is_store(k)) {
+        if key.as_deref().is_some_and(super::pins::is_program) {
             e.push(Entry::item(FOLDER, icon::FOLDER, "Show in folder"));
         }
     }
@@ -2150,7 +2154,7 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
     let r = tile_rect(dock, hit)?;
     let c = super::config::get();
     let (text, command) = with_app(|a| {
-        // Win+1 to Win+9 go by the main dock's order.
+        // Win+1 to Win+0 go by the main dock's order.
         let nth = || {
             let n = tiles(&a.taskbar, &c.dock_pinned, |_| true).iter().position(|t| t.is(hit) || t.hit == hit)?;
             super::commands::find(&format!("app-{}", n + 1)).map(|c| c.id)
@@ -2210,9 +2214,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         return LRESULT(0);
     }
     if msg != 0 && msg == created {
-        // Explorer (re)made its taskbar: ask for our strip again and hide its taskbar again if we were asked to.
-        let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
-        place(hwnd, shell, true);
+        // Explorer (re)made its taskbar, and a new one knows no strips: ask for every dock's and bar's again, and hide its
+        // taskbar again if we were asked to.
+        super::place_bars();
         sys::appbar::keep_hidden();
         return LRESULT(0);
     }
@@ -2243,6 +2247,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     refresh_tasks();
                     super::opening::listed();
                     super::topbar::refresh();
+                }
+                TIMER_PLACE => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_PLACE);
+                    }
+                    super::place_bars();
                 }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2367,6 +2377,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             // Screens may have come or gone: one dock and bar on each, as the settings ask.
             super::screens::sync();
             if msg == WM_DISPLAYCHANGE {
+                // Explorer may hear of the new screens after Hull, and until then answers for the old ones: asked again
+                // once it knows.
+                unsafe {
+                    let _ = SetTimer(Some(hwnd), TIMER_PLACE, 1500, None);
+                }
                 super::quick::screens_changed();
             }
             LRESULT(0)

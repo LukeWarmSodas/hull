@@ -117,6 +117,8 @@ pub const TRAY_OPTS: [&str; 3] = ["Windows' choice", "On the bar", "Behind arrow
 const DELAYS: [u32; 4] = [200, 500, 1000, 2000];
 const SIZES: [u32; 4] = [90, 100, 110, 120];
 const CLIP_ITEMS: [u32; 5] = [50, 100, 200, 500, 1000];
+/// What Hull does about newer versions, as `config::UPDATES`. The card for a new user asks it too.
+pub const UPDATES: [&str; 3] = ["Off", "Tell me", "Install while I'm away"];
 /// Minutes before an appointment; 0: never.
 const REMIND: [u32; 5] = [0, 5, 10, 15, 30];
 /// What the island shows, each a switch: "island_" and its id among `config::ISLAND_SHOWS`.
@@ -250,7 +252,6 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "cli_path" => crate::cli::on_path(),
         "dnd" => c.dnd,
         "clipboard_history" => c.clipboard_history,
-        "auto_update" => c.auto_update,
         "take_alt_tab" => c.take_alt_tab,
         "take_win_keys" => c.take_win_keys,
         "take_banners" => c.take_banners,
@@ -281,7 +282,6 @@ pub fn flip(c: &mut Config, key: &str) {
         "takeover" => &mut c.takeover,
         "dnd" => &mut c.dnd,
         "clipboard_history" => &mut c.clipboard_history,
-        "auto_update" => &mut c.auto_update,
         "take_alt_tab" => &mut c.take_alt_tab,
         "take_win_keys" => &mut c.take_win_keys,
         "take_banners" => &mut c.take_banners,
@@ -312,7 +312,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "dock_style" => &["Islands", "One bar"],
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
-        "corners" => &["Sharp", "Soft", "Round"],
+        "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
         "dock_windows" => &["All windows", "This screen's"],
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top middle", "Top right", "Bottom right"],
@@ -327,9 +327,11 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "picker_left" => &["Copy", "Copy and show all", "Show all"],
         "picker_right" => &["Show all", "Copy", "Cancel"],
         "search_web" => &["Off", "Google", "DuckDuckGo", "Bing", "Brave"],
+        "search_pos" => &["Centre", "Follow icon"],
         "fahrenheit" => &["°C", "°F"],
         "remind" => &["Never", "5 min", "10 min", "15 min", "30 min"],
         "clipboard_days" => &["1 day", "1 week", "1 month", "1 year", "Always"],
+        "updates" => &UPDATES,
         _ => &[],
     }
 }
@@ -352,6 +354,7 @@ fn set_delay(instant: &mut bool, ms: &mut u32, i: usize) {
 
 const NOTE_POS: [&str; 3] = ["top", "top-right", "bottom-right"];
 const ALIGN: [&str; 3] = ["start", "center", "end"];
+const SEARCH_POS: [&str; 2] = ["center", "icon"];
 const SHELF: [&str; 3] = ["auto", "always", "off"];
 const PICK_LEFT: [&str; 3] = ["copy", "both", "values"];
 const PICK_RIGHT: [&str; 3] = ["values", "copy", "cancel"];
@@ -382,7 +385,9 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "tray" => (c.tray == "all") as usize,
         "text_size" => nearest(c.text_size, &SIZES),
         "search_web" => config::ENGINES.iter().position(|e| e.0 == c.search_web).map(|i| i + 1).unwrap_or(0),
+        "search_pos" => of(&c.search_position, &SEARCH_POS, 0),
         "fahrenheit" => c.fahrenheit as usize,
+        "updates" => of(&c.updates, &config::UPDATES, 0),
         "remind" => nearest(c.remind, &REMIND),
         "clipboard_items" => nearest(c.clipboard_items, &CLIP_ITEMS),
         // "Always" is not near to a day.
@@ -400,7 +405,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
         "dock_align" => c.dock_align = ALIGN[i.min(2)].into(),
-        "corners" => c.corners = CORNERS[i.min(2)].0.into(),
+        "corners" => c.corners = CORNERS[i.min(CORNERS.len() - 1)].0.into(),
         "dock_windows" => c.dock_windows = if i == 1 { "here" } else { "all" }.into(),
         "osd_pos" => c.osd_pos = if i == 1 { "bottom" } else { "top" }.into(),
         "note_pos" => c.note_pos = NOTE_POS[i.min(2)].into(),
@@ -415,7 +420,9 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "tray" => c.tray = if i == 1 { "all" } else { "windows" }.into(),
         "text_size" => c.text_size = SIZES[i.min(3)],
         "search_web" => c.search_web = if i == 0 { "off" } else { config::ENGINES[(i - 1).min(3)].0 }.into(),
+        "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
+        "updates" => c.updates = config::UPDATES[i.min(2)].into(),
         "remind" => c.remind = REMIND[i.min(4)],
         "clipboard_items" => c.clipboard_items = CLIP_ITEMS[i.min(4)],
         "clipboard_days" => c.clipboard_days = CLIP_DAYS[i.min(4)],
@@ -612,6 +619,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
         v.push(toggle("dock_shelf_keep", "Keep what I drag out", "What you drag out of the shelf stays on it too, to drop in more places. Off: it leaves the shelf.", "shelf drop zone files copy stay"));
     }
     v.push(Row::Head("Pinned apps"));
+    v.push(set(Kind::Button("Add"), "taskbar_pins", "From Windows' taskbar", "Pins the apps that are pinned to Windows' own taskbar, in its order. Those already on the dock stay where they are.", "import taskbar pinned bring over windows copy"));
     if c.dock_pinned.is_empty() {
         v.push(Row::Note("Nothing is pinned. Right-click an app on the dock and choose Pin to dock."));
     }
@@ -694,7 +702,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             seg("text_size", "Text size", "Every label in Hull.", "bigger smaller scale zoom"),
             toggle("clock_24h", "24-hour clock", "14:30 rather than 2:30 PM.", "time am pm"),
             Row::Head("Shape and motion"),
-            seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles.", "radius round square sharp"),
+            seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles. Windows 11: the corners Windows itself has.", "radius round square sharp windows native"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
             ];
             // Glass without Windows' blur: what is missing, right under it.
@@ -766,6 +774,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 Row::Head("Search"),
                 toggle("search_everywhere", "Files on every disk", "Beside your own folders, everything Windows keeps an index of. More places are added in Windows' own settings, under Searching Windows.", "search find files drives index"),
                 seg("search_web", "Search the web with", "The last row of a search opens your browser with it. Nothing is sent before you choose it.", "search engine google duckduckgo bing brave internet"),
+                seg("search_pos", "Opens", "Where the search opens. Centre: in the middle of the screen. Follow icon: beside the search icon, or the start button when there is none, wherever you put it.", "search position place where centre center middle icon start button menu dock bar"),
                 Row::Head("Clipboard"),
                 toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
@@ -839,13 +848,15 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
         }
         _ => {
             let mut v = vec![Row::Head("Updates")];
-            if crate::sys::update::installed() {
-                v.push(toggle("auto_update", "Update automatically", "Once a day Hull asks GitHub for a newer version, and puts it in while you are away from the PC. Off: Hull goes online only when you press the button below.", "automatic updates upgrade new version download"));
+            if crate::ui::update::can() {
+                v.push(seg("updates", "Automatic updates", "Tell me: once a day Hull asks GitHub for a newer version, and shows you when there is one. Install: it also puts it in while you are away from the PC. Off: Hull goes online only when you press the button below.", "update automatically upgrade new version download notify"));
                 let (title, info, label) = crate::ui::update::row();
                 v.push(set(Kind::Button(label), "update", &title, info, "check for updates upgrade new version download"));
             } else {
                 v.push(Row::Note("Hull updates itself only where its installer put it. This copy was not installed."));
             }
+            v.push(Row::Head("Getting to know Hull"));
+            v.push(set(Kind::Button("Show"), "welcome", "The welcome", "The card a new user sees: the keys to know, what is easy to miss, the themes.", "tour tips help intro guide first start"));
             v.push(Row::Head("Settings file"));
             v.push(set(Kind::Button("Open"), "open_config", "hull.toml", "Every setting here lives in this one plain file. Edit it by hand or ask an agent to; Hull applies a saved change at once.", "toml settings file config"));
             v.push(set(Kind::Button("Show"), "open_folder", "Its folder", "Where Hull keeps its files.", "settings folder files"));
@@ -921,11 +932,11 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 77] = [
-        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 78] = [
+        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
-        "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "auto_update", "sign_in", "cli_path",
+        "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 
     /// Every setting as it is not when it comes.

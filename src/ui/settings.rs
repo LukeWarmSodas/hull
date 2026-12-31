@@ -33,7 +33,7 @@ use crate::util;
 use board::Board;
 use crate::sys::limits;
 use model::{P_CONTROL, P_LAYOUT, P_LIMITS, What};
-pub use model::{PAGES, page_of};
+pub use model::{PAGES, UPDATES, page_of};
 use picture::Picture;
 pub use tryout::try_out;
 
@@ -78,6 +78,8 @@ enum Ctl {
     Undo,
     ResetPage,
     Restart,
+    /// The newer Hull at the foot of the pages' names.
+    Update,
     /// A heading among the results: its page, and the dock's part of Layout or the top bar's.
     Go(usize, Option<bool>),
     /// The "i" that explains a row while the pointer is on it; putting the row back as it came.
@@ -357,6 +359,7 @@ pub fn open_item(id: &str) {
 pub fn open() {
     let Some(hwnd) = with_app(|a| a.settings.hwnd) else { return };
     super::close_popups_except(hwnd);
+    super::welcome::make_way(true);
     let signed = sign_in_enabled();
     let programs = super::topbar::tray_programs();
     with_app(|a| {
@@ -485,6 +488,7 @@ pub fn shot(what: &str, at: f32) {
 }
 
 pub fn close() {
+    super::welcome::make_way(false);
     commit_field();
     stop_recording();
     with_app(|a| {
@@ -785,9 +789,11 @@ fn act(c: Ctl) {
         Ctl::Button("show_apps") => apply(|c| c.dock_apps = true),
         Ctl::Button("win_keys_on") => apply(|c| c.take_win_keys = true),
         Ctl::Button("choose_image") => choose_image(),
+        Ctl::Button("taskbar_pins") => taskbar_pins(),
         Ctl::Button("restart") => restart(&["settings"]),
         Ctl::Button("quit") => super::quit(),
-        Ctl::Button("update") => super::update::press(),
+        Ctl::Button("welcome") => super::welcome::show(),
+        Ctl::Update | Ctl::Button("update") => super::update::press(),
         Ctl::Button("delete_copies") if asked => super::clipboard::delete_all(),
         Ctl::Button("delete_copies") => {
             with(|s| s.ask_delete = true);
@@ -1088,7 +1094,7 @@ fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send
                 Ok(()) => super::island::hint(icon::CHECK, done),
                 Err(e) => super::island::hint(icon::WARN, e),
             }
-            super::extras::ask_limits();
+            super::extras::limits_changed();
         });
     });
 }
@@ -1158,6 +1164,22 @@ fn choose_folder() {
         }
     });
     super::extras::ask_limits();
+}
+
+/// Pins what Windows' own taskbar has pinned and the dock has not, after what is there, and says how many. Read away from
+/// the window: the shortcuts are asked of the shell. One step for Undo.
+fn taskbar_pins() {
+    super::spawn("hull-taskbar-pins", || {
+        let found = crate::sys::taskpins::read(&crate::sys::apps::list_apps());
+        super::ui_call(move || {
+            let new = super::pins::not_yet(&config::get().dock_pinned, found);
+            let n = new.len();
+            if n > 0 {
+                apply(|c| c.dock_pinned.extend(new));
+            }
+            super::island::hint(icon::CHECK, super::pins::said_of_added(n));
+        });
+    });
 }
 
 /// A file dialog for the start-button picture.
@@ -1275,7 +1297,7 @@ fn focus(c: Ctl) {
     with(|s| {
         (s.focus, s.help) = (Some(c), false);
         let Some((r, _)) = s.stops.iter().find(|x| x.1 == c) else { return };
-        if r.x >= s.view.x && !matches!(c, Ctl::Close | Ctl::Undo | Ctl::ResetPage | Ctl::Restart) {
+        if r.x >= s.view.x && !matches!(c, Ctl::Close | Ctl::Undo | Ctl::ResetPage | Ctl::Restart | Ctl::Update) {
             // From where the page was when the control was drawn.
             if r.y < s.view.y + 30.0 {
                 s.scroll = s.glide.value() - (s.view.y + 30.0 - r.y);
