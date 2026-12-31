@@ -275,6 +275,13 @@ pub fn run(opts: Options) {
     install_ctrl_c();
 
     let shell = mode == Mode::Shell;
+    // Explorer's taskbar goes first, before Hull's windows are made: at sign-in it would show all the while. The guard is
+    // there already and gives it back when Hull dies, `mind_start` when Hull hangs.
+    let hide = opts.hide_taskbar && !shell;
+    if hide {
+        sys::appbar::hide_explorer_taskbar();
+        mind_start();
+    }
     let tb = taskbar::Taskbar::create(shell);
     TASKBAR_HWND.store(tb.hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
     let tb_hwnd = tb.hwnd;
@@ -317,14 +324,21 @@ pub fn run(opts: Options) {
     let top_hwnd = app.topbar.hwnd;
     APP.with(|a| *a.borrow_mut() = Some(app));
     anim::init(tb_hwnd);
+    crate::log!("windows made");
 
     apply_config(&config::get(), true);
+    if !shell {
+        topbar::first_look(top_hwnd);
+        taskbar::first_look(tb_hwnd);
+        crate::log!("bars drawn");
+    }
     topbar::start(top_hwnd);
     taskbar::start(tb_hwnd);
     // A dock and bar on the other screens too, when asked.
     screens::sync();
     island::start();
     quick::screens_changed();
+    crate::log!("bars placed");
     if opts.open_settings {
         settings::open();
     }
@@ -341,8 +355,8 @@ pub fn run(opts: Options) {
             run_startup_once();
         }
     }
-    if opts.hide_taskbar && !shell {
-        sys::appbar::hide_explorer_taskbar();
+    if hide {
+        started();
         // What else Windows' shell shows beside Explorer: its notification banners and snap bar.
         sys::shell_hide::start(opts.banners);
     }
@@ -370,10 +384,7 @@ pub fn run(opts: Options) {
     }
     let _drag_hook = (opts.edge_snap || shell || opts.hide_taskbar).then(|| install_drag_hook(opts.edge_snap || shell));
     // Volume and brightness changes always reach the taskbar (its status text), and the OSD when asked for.
-    if let Err(e) = sys::audio::follow_output(tb_hwnd, WM_HULL_OUTPUT) {
-        crate::log!("changes of the output: {e}");
-    }
-    follow_volume();
+    follow_sound();
     let tbh = tb_hwnd.0 as isize;
     sys::brightness::follow(move |b| unsafe {
         let _ = PostMessageW(Some(HWND(tbh as *mut _)), WM_HULL_BRIGHTNESS, WPARAM(b as usize), LPARAM(0));
@@ -415,6 +426,7 @@ pub fn run(opts: Options) {
     if opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots") {
         crate::ipc::serve();
         update::start();
+        sys::sign_in::start();
         spawn("hull-launcher", crate::cli::refresh_launcher);
     }
     crate::log!("ready");
@@ -441,6 +453,45 @@ pub fn run(opts: Options) {
 thread_local! {
     /// Which output is used now, and its volume events.
     static VOLUME: RefCell<(Option<String>, Option<sys::audio::Subscription>)> = const { RefCell::new((None, None)) };
+}
+
+/// How long Windows may be without a taskbar while Hull makes its own.
+const START_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+/// Whether Hull's own bars are there. Held while Explorer's taskbar is given back, so the two never cross.
+static STARTED: Mutex<bool> = Mutex::new(false);
+
+/// Explorer's taskbar is hidden and Hull's bars are not there yet: should they not come soon, it is shown again.
+fn mind_start() {
+    std::thread::spawn(|| {
+        std::thread::sleep(START_MOST);
+        let there = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if !*there {
+            crate::log!("starting takes long: Explorer's taskbar shown meanwhile");
+            sys::appbar::show_explorer_taskbar();
+        }
+    });
+}
+
+/// Hull's bars are there: Explorer's taskbar is hidden, whatever happened to it meanwhile.
+fn started() {
+    *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if sys::appbar::is_hidden() { sys::appbar::keep_hidden() } else { sys::appbar::hide_explorer_taskbar() }
+}
+
+/// Hears which output is used, and its volume. Sound may not be ready as Hull starts at sign-in: called again until it is.
+pub fn follow_sound() {
+    thread_local! {
+        static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if HEARD.get() {
+        return;
+    }
+    let h = HWND(TASKBAR_HWND.load(std::sync::atomic::Ordering::SeqCst) as *mut _);
+    match sys::audio::follow_output(h, WM_HULL_OUTPUT) {
+        Ok(()) => HEARD.set(true),
+        Err(e) => crate::log!("changes of the output: {e}"),
+    }
+    follow_volume();
 }
 
 /// Follows the volume of the output that is used now (again, when another one was chosen or plugged in).

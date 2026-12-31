@@ -1254,17 +1254,79 @@ fn any_visible(hs: &[HWND]) -> bool {
     hs.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() })
 }
 
+/// How often Explorer's taskbar could be seen again after Hull first hid it, and for how long in all, in the seconds Hull starts in.
+fn seen_while_starting() -> (u32, Duration) {
+    let bars = sys::appbar::explorer_taskbars();
+    let any_visible = |bars: &[HWND]| bars.iter().any(|h| sys::appbar::can_be_seen(*h));
+    wait_until(10_000, || !any_visible(&bars));
+    let (hidden_at, mut times, mut seen, mut since) = (Instant::now(), 0, Duration::ZERO, None);
+    while hidden_at.elapsed() < Duration::from_secs(4) {
+        match (any_visible(&bars), since) {
+            (true, None) => {
+                times += 1;
+                crate::log!("test: Explorer's taskbar is back");
+                since = Some(Instant::now());
+            }
+            (false, Some(at)) => {
+                seen += Instant::elapsed(&at);
+                crate::log!("test: Explorer's taskbar is gone");
+                since = None;
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (times, seen + since.map_or(Duration::ZERO, |at| at.elapsed()))
+}
+
+/// Has Explorer show each of its taskbars five times, and checks that Hull hides it well before its look once a second would.
+fn taskbar_shown_again(bars: &[HWND]) {
+    let (mut seen, mut worst) = (0, Duration::ZERO);
+    for h in bars.iter().cycle().take(bars.len() * 5) {
+        // Queued, so that Explorer's own thread shows it, as when Explorer means to.
+        let _ = unsafe { ShowWindowAsync(*h, SW_SHOWNA) };
+        let up = || unsafe { IsWindowVisible(*h) }.as_bool();
+        // Without a pause: it may be there for less than a millisecond.
+        let asked = Instant::now();
+        while !up() && asked.elapsed() < Duration::from_millis(500) {
+            std::hint::spin_loop();
+        }
+        if up() {
+            seen += 1;
+        }
+        let shown = Instant::now();
+        while up() && shown.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(shown.elapsed());
+        // Not in step with the look once a second.
+        std::thread::sleep(Duration::from_millis(370));
+    }
+    check(
+        "Explorer's taskbar is hidden at once when it shows",
+        seen > 0 && worst < Duration::from_millis(150),
+        format!("seen {seen} of {} times, there for {:.1} ms at most", bars.len() * 5, worst.as_secs_f64() * 1000.0),
+    );
+}
+
 /// Hull with every part on beside Explorer (`--all`): Explorer stays the shell, so Store apps work, but none of its
-/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, and that
-/// Explorer's taskbar comes back when Hull stops.
+/// surfaces show. Checks that Hull's are the only ones, that a Store app starts, that Win opens Hull's launcher, that
+/// Explorer's taskbar is hidden at once when it shows, and that it comes back when Hull stops.
 fn takeover() {
     let bars_before = any_visible(&sys::appbar::explorer_taskbars());
+    let starting = std::thread::spawn(seen_while_starting);
     let (mut dummy_proc, dummy_out) = helper("dummy");
     sys::keys::accept_test_input(true);
     let driver = std::thread::spawn(move || {
         wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid());
         wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
         std::thread::sleep(Duration::from_millis(2500));
+        let (times, seen) = starting.join().unwrap_or((0, Duration::MAX));
+        check(
+            "Explorer's taskbar stays hidden while Hull starts",
+            seen < Duration::from_millis(150),
+            format!("once hidden, back {times} times, for {} ms in all", seen.as_millis()),
+        );
         check("Explorer is still the shell underneath", explorer_is_shell(), format!("shell window: {}", sys::mode::shell_owner()));
         let bars = sys::appbar::explorer_taskbars();
         check("Explorer's taskbar is hidden", !bars.is_empty() && !any_visible(&bars), format!("{} Explorer taskbar window(s), any visible: {}", bars.len(), any_visible(&bars)));
@@ -1307,6 +1369,7 @@ fn takeover() {
 
         // A Store app starts, because Explorer is still there.
         try_calculator("Store app with Explorer hidden underneath", 15_000, || sys::apps::activate_packaged(CALC));
+        taskbar_shown_again(&bars);
         unsafe {
             let _ = PostMessageW(Some(tb), WM_CLOSE, WPARAM(0), LPARAM(0));
         }

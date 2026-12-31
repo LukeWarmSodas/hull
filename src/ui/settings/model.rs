@@ -843,7 +843,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 v.push(toggle("take_osd", "Volume and brightness pop-ups", "Hull's small pop-up instead of Windows', for the keys too.", "osd"));
             }
             v.push(Row::Head("Hull itself"));
-            v.push(toggle("sign_in", "Start when I sign in", "Adds Hull to your startup programs.", "startup boot login autostart"));
+            v.push(toggle("sign_in", "Start when I sign in", "Windows starts Hull as soon as you sign in. Task Manager's list of startup apps does not show it.", "startup boot login autostart"));
             v.push(toggle("cli_path", "The hull command in terminals", "Adds Hull's folder to your PATH, so a new terminal (or an agent) can run hull. Start with: hull help.", "command line cli path"));
             v.push(set(Kind::Button("Restart"), "restart", "Restart Hull", "Starts Hull again with these settings.", "relaunch"));
             v.push(set(Kind::Button("Quit"), "quit", "Quit Hull", "Windows' taskbar, Start and the rest come back. Start Hull again from the Start menu.", "exit stop close leave"));

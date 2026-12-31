@@ -25,6 +25,7 @@ pub fn run(part: &str, args: &[String]) {
             }
         }
         "startup" => startup(),
+        "sign-in" => println!("{}", sys::sign_in::said()),
         "taskbars" => taskbars(),
         "tray" => tray(args),
         "update" => update(),
@@ -44,7 +45,7 @@ pub fn run(part: &str, args: &[String]) {
             apps(&["10".to_string()]);
         }
         _ => {
-            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup taskbars tray update limits pins all");
+            eprintln!("unknown part '{part}'. Parts: mode tasks apps files search audio brightness status notify startup sign-in taskbars tray update limits pins all");
         }
     })
 }
