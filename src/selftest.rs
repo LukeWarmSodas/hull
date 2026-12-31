@@ -2000,11 +2000,12 @@ fn commands() {
         // The short message below the island.
         let said = || ask(ui::popup::said).flatten();
         // The ones with a panel of their own.
-        for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts"] {
+        for id in ["control", "notifications", "calendar", "clipboard", "shelf", "overview", "wifi-networks", "bluetooth-devices", "mixer", "project", "keyboard", "edit-controls", "color-picker", "power-menu", "settings", "shortcuts", "welcome"] {
             let state = move || match id {
                 "clipboard" => Some(visible(w!("HullClipboard"))),
                 "edit-controls" => is_open("control"),
                 "settings" | "shortcuts" => Some(visible(w!("HullSettings"))),
+                "welcome" => Some(visible(w!("HullWelcome"))),
                 _ => is_open(id),
             };
             if run(id) {

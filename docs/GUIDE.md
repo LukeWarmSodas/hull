@@ -38,7 +38,7 @@ Airplane switches both radios off and back to how they were.
 
 Everything Hull Settings changes is saved to one plain TOML file, `%APPDATA%\Hull\hull.toml`, and applied at once. Hull
 watches the file, so a change saved by hand, or by an agent, applies the same way. A save that is cut short leaves the
-settings as they were. Open Settings from the control centre, the search palette ("Hull settings"),
+settings as they were. Open Settings with Win+Ctrl+I, from the control centre, the search palette ("Hull settings"),
 or `hull settings` (which starts Hull with the saved settings when it is not running).
 
 ```toml
@@ -183,15 +183,22 @@ The Settings window has eleven pages:
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
 
-**Updates** (Settings > Updates and about) are off at first, and Hull then goes online only when you press Check. With "Update
-automatically" on, Hull asks GitHub once a day for a newer release. Once nobody has touched the PC for five minutes and
-nothing is full-screen, it downloads the installer, compares it with the release's `SHA256SUMS` and runs it. The dock and
-the bar are gone for a few seconds, then the new Hull starts. Only a Hull that its installer put there can do this, not the
-portable zip or your own build.
+**Updates** (Settings > Updates and about; `[updates] automatic`) are off at first, and Hull then goes online only when you
+press Check. The other two choices ask GitHub once a day for a newer release:
+
+- **Tell me** (`tell`): a card under the bar says once for each version that it is out, with what is new, Later and Update.
+  It waits while Do not disturb is on, something is full-screen or nobody is at the PC, and goes by itself after 20 seconds.
+- **Install while I'm away** (`install`): once nobody has touched the PC for five minutes and nothing is full-screen, Hull
+  puts it in.
+
+A version that was found waits in the control centre and at the foot of Settings, whichever choice is on, until you press
+Update there. Hull then downloads the installer, compares it with the release's `SHA256SUMS` and runs it. The dock and the bar
+are gone for a few seconds, then the new Hull starts and says once that it is there. Only a Hull that its installer put there
+can do this, not the portable zip or your own build.
 
 Before the installer runs, Hull puts a copy of itself aside (`%LOCALAPPDATA%\Hull\previous`), which waits for the new one. If
 that does not come up within 45 seconds, or dies or hangs in its first 20, the copy puts the old Hull back and starts it.
-Settings then says so, and that version is not put in again by itself.
+A card and Settings then say so, and that version is not put in again by itself.
 
 `hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
 `tools`, `shortcuts`, `system` and `about`. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
@@ -313,9 +320,15 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
 - **Rest on an icon** for half a second and its name shows, with its shortcut: on the bar and at the dock's ends, for tray
   icons (their program's own tip), pinned apps that are not running, and the control centre's buttons that have only a
   picture. The next icon's shows at once. An open app shows its windows instead.
-- **The first time Hull runs**, a card names the keys to know and how to leave Hull. It offers to put the apps pinned to
-  Windows' taskbar on the dock; Windows' own pins stay as they are. (A site pinned as an app is left out.) It comes once,
-  and never to somebody who already has a settings file.
+- **The first time Hull runs**, a card of three pages welcomes you. It comes by itself once, and never to somebody who already
+  has a settings file. "Show the welcome" in the search and in Settings > Updates and about brings it back.
+  - **Welcome to Hull**: the keys to know, and how to leave Hull. The card stays while you try them, and one you pressed gets a
+    tick.
+  - **Good to know**: what is easy to miss, such as the clipboard history, the shelf and right clicks. What you turned off is
+    left out.
+  - **Make it yours**: the ten themes, put on at once; the apps pinned to Windows' taskbar, to have them on the dock too
+    (Windows' own pins stay as they are, and a site pinned as an app is left out); and what Hull should do about newer
+    versions, which is Off until you choose.
 - **What cannot be opened** is said by the island. A no to Windows' question about making changes is not a failure.
 
 ## The control centre
@@ -489,7 +502,7 @@ With RustyFiles' Dock on, leave `--tray-host`, `--alt-tab` and `--win-keys` off:
 hooks those keys, and the two fight over them.
 
 Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+S (search), Win+A (control centre),
-Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 and 0 (dock apps),
+Win+N (notifications), Win+Ctrl+I (Hull settings), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 and 0 (dock apps),
 Win+Ctrl+1..9 (the window in front to that desktop). Win+arrows are Windows' own snapping (Hull's in Shell mode, halves only).
 While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
