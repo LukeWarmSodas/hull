@@ -65,6 +65,11 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
 - Icons: `WM_GETICON`, then `GetClassLongPtr(GCLP_HICON)`, then the program's icon via `SHGetFileInfo`.
 - Clicks: `SetForegroundWindow` (with the `AllowSetForegroundWindow` / `AttachThreadInput` workaround when Windows refuses),
   `ShowWindow(SW_RESTORE)`, `SW_MINIMIZE`.
+- Clicks at the very edge: Windows asks the picture of a layered window whose click it is, pixel by pixel. Alpha 0 is not the
+  window's, and the click goes to whatever is below; alpha 1 of 255 is. So the islands have a trace of black (alpha 1)
+  from their middle to the screen's edge, under what is on them and nowhere else, and it runs 2 DIPs past the screen: at
+  125% and 175% the last row is otherwise covered in part only, and comes out as 0. (A shadow counts too: along the bottom,
+  where the islands have a soft one, clicks within about 20 DIPs of an island are the dock's as well.)
 - Taskbar progress, overlay badges and thumbnail buttons (`ITaskbarList3`): in Shell mode Windows sends them to the task manager
   window as `WM_USER + 64` (progress value), `+65` (progress state), `+79` (overlay icon) and so on. ManagedShell's
   `TasksService.cs` has the full table. Beside Explorer they go to Explorer only, and we do not get them.

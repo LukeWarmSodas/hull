@@ -559,7 +559,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. Covers the screen for some seconds at a time |
-| `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
+| `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
@@ -630,6 +630,9 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
 - **One tile per app.** Its windows are in the preview and at the top of its menu. A click minimizes the app's window
   when it is in front, and brings the one used last forward when none is. Win+1…9 and 0 go through them.
   A browser's profiles share its tile; a site installed as an app has its own.
+- **Push the pointer against the screen's edge** and click: what is in line with it is pressed, whether a tile, the start button,
+  the shelf or an item, in both shapes. A right click, dragging and resting work there too. Between two islands you still
+  reach the window below.
 - **Window previews** (`[dock] previews`): rest on a tile for a quarter of a second and the window's live picture rises
   above it; the next tile's shows at once. With the pointer on a picture, it is lit and its window shows at full size
   where it is, until the pointer leaves. Click it to go to the window, × or a middle click closes it. Drag a picture off the

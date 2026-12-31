@@ -67,6 +67,30 @@ fn map(edge: Edge, total: f32, u: f32, v: f32, lu: f32, lv: f32) -> R {
     }
 }
 
+/// What is meant at (`x`, `y`): what lies there, else what is in line with it towards the screen's edge, so that the pointer
+/// can be pushed against that. Of several in line, the one nearest to the edge. Pure.
+fn hit_in(hits: &[(R, Hit)], edge: Edge, x: f32, y: f32) -> Option<Hit> {
+    if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(x, y)) {
+        return Some(*h);
+    }
+    let past = |r: &R| match edge {
+        Edge::Bottom => y - r.bottom(),
+        Edge::Top => r.y - y,
+        Edge::Left => r.x - x,
+        Edge::Right => x - r.right(),
+    };
+    let in_line = |r: &R| if edge.vertical() { y >= r.y && y < r.bottom() } else { x >= r.x && x < r.right() };
+    hits.iter().filter(|(r, _)| in_line(r) && past(r) >= 0.0).min_by(|a, b| past(&a.0).total_cmp(&past(&b.0))).map(|(_, h)| *h)
+}
+
+/// Lets the pointer press what is on an island (from `u`, `lu` long) at the very edge of the screen: Windows gives a click on
+/// a pixel with nothing drawn on it to the window below, so there is a trace of black, too faint to see. Drawn before the
+/// island, and up to the middle of it (its corners are round); a little past the screen, so that its last pixel is whole.
+fn to_the_edge(c: &mut Canvas, edge: Edge, total: f32, u: f32, lu: f32, middle: f32) {
+    let r = map(edge, total, u, -2.0, lu, middle + 2.0);
+    c.rect(r.x, r.y, r.w, r.h, theme::BLACK.alpha(1.0 / 255.0));
+}
+
 /// Between two parts of the dock: enough more than between tiles that they read as two, with no line.
 const PART_GAP: f32 = 16.0;
 
@@ -1059,6 +1083,7 @@ fn render_view(a: &mut App, vi: usize) {
             let l = mapr(0.0, thick - 1.0, len, 1.0);
             c.rect(l.x, l.y, l.w, l.h, theme::border());
         } else if has_pill {
+            to_the_edge(c, edge, total, p0 + 6.0, p1 - p0 - 12.0, outer + thick / 2.0);
             dock_panel(c, pill, edge);
         }
         let mut ihits = Vec::new();
@@ -1069,6 +1094,7 @@ fn render_view(a: &mut App, vi: usize) {
             }
             if !bar_style {
                 let p = mapr(u, outer, w + 12.0, thick);
+                to_the_edge(c, edge, total, u + 6.0, w, outer + thick / 2.0);
                 dock_panel(c, p, edge);
             }
             for (k, r) in super::topbar::draw_row(c, items, u + 6.0, cross, &ictx, &mut ihits) {
@@ -1146,6 +1172,7 @@ fn render_view(a: &mut App, vi: usize) {
             let u = if !has_pill { pill_u(tile_max) } else if shelf_first { pu - 8.0 - shelf_w } else { pu + inner + 12.0 + 8.0 };
             let p = mapr(u, outer, shelf_w, thick);
             if !bar_style {
+                to_the_edge(c, edge, total, u, shelf_w, outer + thick / 2.0);
                 dock_panel(c, p, edge);
             }
             let on = |h: Option<Hit>| h == Some(Hit::Shelf);
@@ -1381,10 +1408,16 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 }
 
 fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
+    // While a button is held the pointer is followed past the dock too, where there is nothing on it.
+    let r = gdi::window_rect(hwnd);
+    if x < 0 || y < 0 || x >= r.right - r.left || y >= r.bottom - r.top {
+        return None;
+    }
+    let edge = super::config::get().dock_edge;
     with_app(|a| {
         let v = a.taskbar.view(hwnd)?;
         let (dx, dy) = v.surf.dip(x, y);
-        v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| *h)
+        hit_in(&v.hits, edge, dx, dy)
     })
     .flatten()
 }
@@ -2468,6 +2501,68 @@ mod gesture_tests {
         // Parts that show nothing take no room and no line.
         assert_eq!(parts([0.0, 40.0, 0.0, 30.0]), ([0.0, 0.0, 40.0, 40.0 + PART_GAP], 70.0 + PART_GAP));
         assert_eq!(parts([0.0, 0.0]).1, 0.0);
+    }
+
+    #[test]
+    fn what_is_on_the_dock_reaches_the_screens_edge() {
+        let w = |n: usize| Hit::Task(HWND(n as *mut _));
+        // Two tiles 11 in from the edge (islands), then 6 (the bar), on a dock 60 thick; a pixel at 125% is 0.8.
+        for edge in super::super::config::EDGES.map(|e| e.0) {
+            for v in [11.0, 6.0] {
+                let hits = [(map(edge, 60.0, 100.0, v, 40.0, 40.0), w(1)), (map(edge, 60.0, 146.0, v, 40.0, 40.0), Hit::Search)];
+                // The middle of the pixel `d` in from the edge, `u` along.
+                let at = |u: f32, d: f32| {
+                    let p = map(edge, 60.0, u, d, 0.0, 0.0);
+                    hit_in(&hits, edge, p.x, p.y)
+                };
+                for d in [0.4, 4.0, 30.0] {
+                    assert_eq!([at(120.0, d), at(143.0, d), at(150.0, d), at(300.0, d)], [Some(w(1)), None, Some(Hit::Search), None], "{edge:?}, {v} in, {d} from the edge");
+                }
+                assert_eq!(at(120.0, 55.0), None, "{edge:?}: not on the inner side");
+            }
+            // Two above each other: at the edge it is the outer one, and each has its own place.
+            let two = [(map(edge, 60.0, 100.0, 30.0, 20.0, 18.0), w(1)), (map(edge, 60.0, 100.0, 12.0, 20.0, 18.0), w(2))];
+            let at = |d: f32| {
+                let p = map(edge, 60.0, 110.0, d, 0.0, 0.0);
+                hit_in(&two, edge, p.x, p.y)
+            };
+            assert_eq!([at(0.4), at(20.0), at(40.0)], [Some(w(2)), Some(w(2)), Some(w(1))], "{edge:?}");
+        }
+    }
+
+    #[test]
+    fn an_island_can_be_pressed_at_the_edge_and_nothing_beside_it() {
+        let _held = draw::tests::LOOK.lock();
+        for (edge, total, len) in [(Edge::Bottom, 250.0, 360.0), (Edge::Top, 250.0, 360.0), (Edge::Left, 360.0, 250.0), (Edge::Right, 360.0, 250.0)] {
+            for scale in [1.0, 1.25, 1.5, 1.75] {
+                // One island, 5 in from the edge and 52 thick, from 20 to 120 of the dock.
+                let px = draw::tests::pixels(scale, |c| {
+                    to_the_edge(c, edge, total, 26.0, 88.0, 5.0 + 26.0);
+                    dock_panel(c, map(edge, total, 20.0, 5.0, 100.0, 52.0), edge);
+                });
+                let (w, h) = ((360.0 * scale) as i32, (250.0 * scale) as i32);
+                // How much there is of the pixel `d` pixels in from the edge.
+                let seen = |u: f32, d: i32| {
+                    let u = (u * scale) as i32;
+                    let (x, y) = match edge {
+                        Edge::Bottom => (u, h - 1 - d),
+                        Edge::Top => (u, d),
+                        Edge::Left => (d, u),
+                        Edge::Right => (w - 1 - d, u),
+                    };
+                    px[((y * w + x) * 4 + 3) as usize]
+                };
+                for d in 0..(20.0 * scale) as i32 {
+                    let gap = [26.5, 40.0, 70.0, 113.0].map(|u| seen(u, d));
+                    assert!(gap.iter().all(|a| *a > 0), "{edge:?} at {scale}, {d} px in: {gap:?}");
+                    assert_eq!([150.0, len - 10.0].map(|u| seen(u, d)), [0, 0], "{edge:?} at {scale}: clicks go through beside it");
+                }
+                // Nobody sees it: where the island has no shadow, the least a pixel can have.
+                if edge != Edge::Bottom {
+                    assert_eq!(seen(70.0, 0), 1, "{edge:?} at {scale}");
+                }
+            }
+        }
     }
 
     #[test]
