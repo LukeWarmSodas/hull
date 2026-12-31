@@ -99,7 +99,7 @@ fn plan_name(kind: &str, tier: &str) -> String {
 }
 
 pub fn folder() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Hull").join("limits")
+    crate::aside::data_folder().join("limits")
 }
 
 /// "5 h", "7 d". Pure.
@@ -618,7 +618,7 @@ fn answer(line: &str, now: i64) -> Option<Result<Vec<Window>, String>> {
 
 /// Asks the Claude Code of a folder for its limits. It asks its own company, signed in as it is; the request goes to no
 /// model. None of its settings, hooks or servers are loaded, and nothing is kept of it.
-fn ask_claude(folder: &Path, usual: bool) -> Result<Vec<Window>, String> {
+pub fn ask_claude(folder: &Path, usual: bool) -> Result<Vec<Window>, String> {
     use std::io::{BufRead, Write};
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -744,7 +744,9 @@ mod tests {
     #[test]
     fn claude_code_is_connected_without_touching_the_rest() {
         let line = status_line();
-        assert!(line.ends_with("hull.com limits claude\"}") && !line.contains('\\'), "{line}");
+        // Built in a folder with a space in its name, the program's path stands in quotes.
+        let bare = line.replace("\\\"", "");
+        assert!(bare.ends_with("hull.com limits claude\"}") && !bare.contains('\\'), "{line}");
         for old in [None, Some(""), Some("{}"), Some("{ }"), Some("{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n"), Some("\u{feff}{\"a\":1}")] {
             assert_eq!(link_in(old), Link::Can);
             let new = with_line(old, &line).unwrap();

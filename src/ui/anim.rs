@@ -380,7 +380,18 @@ impl Cascade {
 
     /// How far row `i` has come, 0 to 1.
     pub fn of(&self, i: usize) -> f32 {
-        self.0.map_or(1.0, |start| Curve::Out.ease((clock() - start - i.min(Self::MOST) as f64 * Self::APART) / Self::TAKES) as f32)
+        self.after(i.min(Self::MOST) as f64)
+    }
+
+    /// The same for one of the `n` rows of a long list, closer together: the last one starts when the fifth of a short one
+    /// does, so no part of it stands empty.
+    pub fn of_many(&self, i: usize, n: usize) -> f32 {
+        self.after(4.0 * i as f64 / n.saturating_sub(1).max(4) as f64)
+    }
+
+    /// How far what starts `steps` rows after the first has come.
+    fn after(&self, steps: f64) -> f32 {
+        self.0.map_or(1.0, |start| Curve::Out.ease((clock() - start - steps * Self::APART) / Self::TAKES) as f32)
     }
 
     pub fn moving(&self) -> bool {
@@ -590,6 +601,10 @@ mod tests {
         f.go(40.0, 40.0);
         assert_eq!(f.seen(), (40.0, 40.0), "from nowhere: in its place");
         f.go(200.0, 40.0);
+        // Where Windows has animation off (as GitHub's machines have) it is there at once.
+        if reduced() {
+            return assert_eq!((f.seen(), f.moving()), ((200.0, 40.0), false));
+        }
         // Its own clock: stopped where it is seen.
         std::thread::sleep(Duration::from_millis(60));
         let (at, len) = f.seen();
@@ -604,6 +619,9 @@ mod tests {
     #[test]
     fn rows_arrive_in_turn() {
         let c = Cascade::begin(0);
+        if reduced() {
+            return assert!(c.of(0) == 1.0 && c.of(40) == 1.0 && !c.moving());
+        }
         std::thread::sleep(Duration::from_millis(90));
         assert!(c.of(0) > c.of(2) && c.of(2) > c.of(5) && c.moving(), "{} {} {}", c.of(0), c.of(2), c.of(5));
         std::thread::sleep(Duration::from_millis(400));

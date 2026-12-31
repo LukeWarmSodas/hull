@@ -204,7 +204,7 @@ fn solidity(glass: u32, blurred: bool) -> f32 {
     1.0 - glass.min(100) as f32 / 100.0 * if blurred { 0.65 } else { 0.42 }
 }
 
-/// The three shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
+/// The four shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
 /// for what is as round as it can be (switches, buttons, pop-ups), and for round buttons.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape {
@@ -216,13 +216,23 @@ pub enum Shape {
     Round,
     /// Just as it is given, for what has worked its corners out already (never a setting).
     Exact,
+    /// As Windows 11 draws its own: 8 around what opens over the desktop, 4 around what lies in it, and a switch is a pill
+    /// with a circle in it.
+    Windows,
 }
+
+/// Windows 11's two corners: a window, a flyout or a menu, and a button, a row or a field in one.
+const WIN_OVER: f32 = 8.0;
+const WIN_IN: f32 = 4.0;
+/// Up to this far from its middle to its side, Windows 11 keeps a thing round: a switch, its knob, a slider's handle.
+const WIN_ROUND: f32 = 12.5;
 
 impl Shape {
     pub fn of(name: &str) -> Shape {
         match name {
             "sharp" => Shape::Sharp,
             "round" => Shape::Round,
+            "windows" => Shape::Windows,
             _ => Shape::Soft,
         }
     }
@@ -253,6 +263,12 @@ impl Shape {
             Shape::Round if square && r < half - 0.6 => (r * 1.6).min(half * 0.75).max(r),
             // No more than a panel's contents leave room for.
             Shape::Round => (r * 1.6).min(half).min(30.0f32.max(r)),
+            // A switch or a count stays a pill; a longer thing that asks to be one is a button, and gets a button's corner. So
+            // does an upright one, the first part of a slider, and a round button.
+            Shape::Windows if r >= half - 0.6 && half <= WIN_ROUND && w >= h - 0.6 && w <= h * 2.5 => half,
+            Shape::Windows if square && r >= half - 0.6 => WIN_IN.min(half),
+            Shape::Windows if r >= round::SMALL - 0.5 => WIN_OVER.min(half),
+            Shape::Windows => WIN_IN.min(half),
         }
     }
 
@@ -261,6 +277,7 @@ impl Shape {
         match self {
             Shape::Sharp => (r * 0.22).min(4.0),
             Shape::Soft if r > LINE_HALF => r * SOFT,
+            Shape::Windows if r > WIN_ROUND => WIN_IN,
             _ => r,
         }
     }
@@ -281,8 +298,9 @@ thread_local! {
 
 fn shape() -> Shape {
     let set = || match CORNERS.load(std::sync::atomic::Ordering::Relaxed) {
-        0 => Shape::Sharp,
-        2 => Shape::Round,
+        x if x == Shape::Sharp as u8 => Shape::Sharp,
+        x if x == Shape::Round as u8 => Shape::Round,
+        x if x == Shape::Windows as u8 => Shape::Windows,
         _ => Shape::Soft,
     };
     OTHER.try_with(|o| o.get()).ok().flatten().unwrap_or_else(set)
@@ -292,10 +310,10 @@ fn corner(w: f32, h: f32, r: f32) -> f32 {
     shape().corner(w, h, r)
 }
 
-/// How round the corners are that an edge-to-edge bar gives the screen.
+/// How round the corners are that an edge-to-edge bar gives the screen. Windows' own taskbar gives it none.
 pub fn screen_corner() -> f32 {
     match shape() {
-        Shape::Sharp => 0.0,
+        Shape::Sharp | Shape::Windows => 0.0,
         Shape::Round => 16.0,
         _ => 10.0,
     }
@@ -1224,6 +1242,9 @@ fn shade(d: f32) -> f32 {
     0.36 * t * t * t
 }
 
+/// Pictures of shadows kept: a panel that grows can have another radius every frame.
+const SHADOWS: usize = 12;
+
 /// Pictures of shadows, by the corner's radius and the scale: two corners across and one pixel between them, to stretch.
 #[derive(Default)]
 struct Shadows(HashMap<(u32, u32), (ID2D1Bitmap, u32)>);
@@ -1235,8 +1256,7 @@ impl Shadows {
         if let Some(b) = self.0.get(&key) {
             return Some(b.clone());
         }
-        // A panel that grows has another radius every frame: they are small, but not kept for ever.
-        if self.0.len() >= 12 {
+        if self.0.len() >= SHADOWS {
             self.0.clear();
         }
         let (cut, n, bits) = shadow_picture(radius, SHADOW_REACH * px);
@@ -1289,6 +1309,12 @@ impl Brushes {
             }
         });
     }
+}
+
+/// Hull stops: what is kept for all windows goes too.
+pub fn stop() {
+    LAID.with(|l| l.borrow_mut().clear());
+    BRUSHES.with(|b| *b.borrow_mut() = None);
 }
 
 /// A layered window's off-screen picture, which Hull draws and hands to Windows.
@@ -1864,7 +1890,11 @@ impl Canvas<'_> {
 
     /// A slider's handle: a circle, or an upright bar, with round ends or square ones.
     pub fn handle(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        let w = if shape() == Shape::Round { r } else { r * 0.6 };
+        let w = match shape() {
+            Shape::Round => r,
+            Shape::Windows if r <= WIN_ROUND => r,
+            _ => r * 0.6,
+        };
         self.knob_box(cx, cy, w, r, c, line);
     }
 
@@ -2156,7 +2186,7 @@ impl Canvas<'_> {
     /// One line of text with parts of it marked (start and length in UTF-16 units).
     pub fn text_marked(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, t: &Text, marks: &[(u32, u32)]) {
         if !marks.is_empty() && w > 0.0 {
-            if let Some(l) = layout(s, t, w, h) {
+            if let Some(l) = laid(s, t, w, h) {
                 self.push_clip(R::new(x, y, w, h));
                 for r in places(&l, marks) {
                     self.mark(R::new(x + r.x, y + r.y, r.w, r.h));
@@ -2692,6 +2722,27 @@ mod tests {
     }
 
     #[test]
+    fn windows_own_corners() {
+        let w = Shape::Windows;
+        assert_eq!(Shape::of("windows"), w);
+        // What opens over the desktop: a panel, a menu, a pop-up that asks to be a pill, the dock as an island.
+        for (x, y, r) in [(360.0, 500.0, round::PANEL), (200.0, 260.0, round::SMALL), (220.0, 44.0, 22.0), (400.0, 52.0, 18.0)] {
+            assert_eq!(w.corner(x, y, r), 8.0, "{x} by {y}, {r}");
+        }
+        // What lies in it: a card, a row, a key, a button and an item of the bar that ask to be pills, a tile of the dock.
+        for (x, y, r) in [(150.0, 52.0, round::CARD), (230.0, 32.0, round::ROW), (40.0, 24.0, round::CHIP), (90.0, 30.0, 15.0), (64.0, 26.0, 13.0), (40.0, 40.0, 40.0 * LOGO_CORNER)] {
+            assert_eq!(w.corner(x, y, r), 4.0, "{x} by {y}, {r}");
+        }
+        // In the control centre: the least a slider is filled, and the round button beside it.
+        assert_eq!((w.corner(24.0, 40.0, round::CARD), w.corner(40.0, 40.0, 20.0)), (4.0, 4.0));
+        // A switch is a pill with a circle in it, and so is a count; a line stays round; a round button is a rounded square.
+        assert_eq!((w.corner(42.0, 24.0, 12.0), w.knob(9.0), w.corner(18.0, 18.0, 9.0)), (12.0, 9.0, 9.0));
+        assert_eq!((w.corner(300.0, 6.0, 3.0), w.knob(26.0)), (3.0, 4.0));
+        // Never more than half, the colour picker's glass is still a circle, and a square app picture is not one.
+        assert_eq!((w.corner(6.0, 30.0, 20.0), w.corner(120.0, 120.0, 60.0), w.corner(42.0, 42.0, 10.0)), (3.0, 60.0, 4.0));
+    }
+
+    #[test]
     fn a_part_of_the_way_around_a_square() {
         let end = |part| *square_part(10.0, 4.0, part).last().unwrap();
         let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05;
@@ -2734,5 +2785,127 @@ mod tests {
         // The image was not shown for long.
         c.drawn();
         assert_eq!(c.all.len(), 1);
+    }
+
+    /// The look is one for all tests: held by the one that changes it, and by those it would disturb.
+    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Every kind of text, on a panel with its shadow.
+    fn some_of_all(c: &mut Canvas) {
+        c.panel(30.0, 26.0, 300.0, 190.0, round::PANEL);
+        let t = Text::new(13.5, theme::text());
+        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &t.w(600));
+        c.text("cut off, as it is too long for its place", 46.0, 62.0, 120.0, 20.0, &t);
+        c.text("in the middle", 46.0, 84.0, 260.0, 20.0, &t.center());
+        c.text("19:42", 46.0, 106.0, 260.0, 20.0, &t.num().right());
+        c.text("Ctrl Shift V", 46.0, 128.0, 200.0, 20.0, &t.mono().color(theme::accent()));
+        c.text("A longer one that goes on in a second line, and in a third where the letters are large.", 46.0, 150.0, 220.0, 60.0, &t.wrap().color(theme::muted()));
+        c.text_marked("found in here", 46.0, 106.0, 120.0, 20.0, &t, &[(9, 4)]);
+        c.text_run("a title that runs along to its end", 180.0, 62.0, 100.0, 20.0, &t, 9.0);
+        c.shadow(200.0, 110.0, 60.0, 30.0, round::ROW, 0.8);
+    }
+
+    /// The pixels `f` draws at `scale`, on a target of its own. What was kept from before is used where `kept` has it.
+    fn drawn(scale: f32, kept: &mut Option<Brushes>, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
+        unsafe {
+            // The factory for pictures needs it, and each test has a thread of its own.
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let (w, h) = ((360.0 * scale) as i32, (250.0 * scale) as i32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let rt = unsafe { target_on(px.as_mut_ptr(), w, h, scale) }.unwrap();
+        let b = kept.get_or_insert_with(|| Brushes::make(&rt).unwrap());
+        unsafe {
+            rt.BeginDraw();
+            rt.Clear(Some(&theme::CLEAR.d2d()));
+        }
+        f(&mut Canvas { rt: &rt, brush: &b.brush, bitmaps: &mut b.bitmaps, shadows: &mut b.shadows, layer: b.layer.clone(), px: scale, veil: 1.0, grounds: Vec::new() });
+        unsafe { rt.EndDraw(None, None) }.unwrap();
+        drop(rt);
+        px
+    }
+
+    #[test]
+    fn what_is_kept_is_drawn_as_if_it_was_new() {
+        let _held = LOOK.lock();
+        use crate::ui::{config::Config, looks};
+        let of = |id: &str, size: u32| {
+            let mut c = Config::default();
+            looks::apply(&mut c, looks::LOOKS.iter().find(|l| l.id == id).unwrap());
+            (c.glass, c.text_size) = (0, size);
+            c
+        };
+        // Dark, light, other fonts and corners, larger text, and back.
+        let looks = [of("studio", 100), of("porcelain", 100), of("broadsheet", 100), of("phosphor", 100), of("studio", 130), of("studio", 100)];
+        fn all(looks: &[Config], mut draw: impl FnMut(f32) -> Vec<u8>) -> Vec<Vec<u8>> {
+            let each = |look| {
+                set_look(look);
+                [1.0, 1.5, 2.0].map(&mut draw)
+            };
+            looks.iter().flat_map(each).collect()
+        }
+        // All of it with one set of what is kept, twice. Then each as the first thing on another device.
+        let mut kept = None;
+        let mut with = || all(&looks, |scale| drawn(scale, &mut kept, some_of_all));
+        let (first, again) = (with(), with());
+        let new = all(&looks, |scale| {
+            LAID.with(|l| l.borrow_mut().clear());
+            drawn(scale, &mut None, some_of_all)
+        });
+        for (n, new) in new.iter().enumerate() {
+            assert!(first[n] == *new && again[n] == *new, "look {}, scaling {}", n / 3, n % 3);
+        }
+        // They do look different, but for the last, which is the first one again.
+        let last = looks.len() - 1;
+        for n in 0..3 * last {
+            assert!(new[..n].iter().all(|o| *o != new[n]), "look {} looks as another one does", n / 3);
+        }
+        assert!(new[..3] == new[3 * last..]);
+        set_look(&Config::default());
+    }
+
+    #[test]
+    fn lines_kept_have_a_limit() {
+        let _held = LOOK.lock();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let t = Text::new(13.0, theme::text());
+        let all = || LAID.with(|l| [&l.borrow().now, &l.borrow().before].iter().flat_map(|m| m.values()).map(|m| m.len()).sum::<usize>());
+        let line = |s: &str, w: f32| laid(s, &t, w, 20.0).unwrap().as_raw();
+        let first = line("drawn each time", 100.0);
+        let mut most = 0;
+        for i in 0..5000 {
+            // A clock, and a panel that gets wider.
+            line(&format!("{i} s"), 100.0);
+            line("wider", 100.0 + i as f32);
+            assert_eq!(line("drawn each time", 100.0), first, "laid out again after {i}");
+            most = most.max(all());
+        }
+        assert!((LINES..=2 * LINES).contains(&most), "{most} lines were kept");
+        let before = all();
+        line(&"somebody's page ".repeat(20), 100.0);
+        assert_eq!(all(), before, "a long text is not kept");
+    }
+
+    #[test]
+    fn shadows_kept_have_a_limit() {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let mut px = [0u8; 64];
+        let rt = unsafe { target_on(px.as_mut_ptr(), 4, 4, 1.0) }.unwrap();
+        let mut s = Shadows::default();
+        let of = |s: &mut Shadows, radius: u32, scale: f32| s.get(&rt, radius, scale).map(|(b, cut)| (b.as_raw(), cut)).unwrap();
+        // One picture for one corner, however often it is drawn; another for another scale, whose shadow reaches further.
+        let one = of(&mut s, 30, 1.0);
+        assert_eq!(of(&mut s, 30, 1.0), one);
+        assert_ne!(of(&mut s, 30, 1.5).1, one.1);
+        assert_eq!(s.0.len(), 2);
+        // A panel that grows and shrinks on screens of all scales.
+        for i in 0..400 {
+            of(&mut s, i % 90, [1.0, 1.25, 1.5, 2.0, 3.0][i as usize % 5]);
+            assert!(s.0.len() <= SHADOWS, "{} are kept", s.0.len());
+        }
     }
 }

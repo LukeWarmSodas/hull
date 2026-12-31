@@ -480,6 +480,31 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     } else {
         sys::appbar::place_on(hwnd, edge, t, super::WM_HULL_APPBAR, s)
     };
+    let covered = put(hwnd, rc, shell && main);
+    if !shell && main {
+        super::beside_work_area();
+    }
+    gdi::invalidate(hwnd);
+    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
+    if !covered {
+        draw::show(hwnd, true, false);
+    }
+}
+
+/// The main dock is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
+pub fn first_look(hwnd: HWND) {
+    refresh_tasks();
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true, hwnd), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
+    if !put(hwnd, strip, false) {
+        with_app(render);
+        draw::show(hwnd, true, false);
+    }
+}
+
+/// Moves a dock to its strip. Whether a full-screen app covers it.
+fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
+    let edge = super::config::get().dock_edge;
+    let t = gdi::px(hwnd, thickness() as i32);
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
     let ((x, y), covered) = with_app(|a| {
@@ -491,20 +516,13 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
         (a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
     })
     .unwrap_or(((rc.left, rc.top), false));
-    if shell && main {
+    if work_area {
         super::shell_work_area();
     }
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
     }
-    if !shell && main {
-        super::beside_work_area();
-    }
-    gdi::invalidate(hwnd);
-    // Under a full-screen app it stays hidden: `set_fullscreen` brings it back.
-    if !covered {
-        draw::show(hwnd, true, false);
-    }
+    covered
 }
 
 /// The main screen's dock's strip while it shows, in pixels.
@@ -789,7 +807,7 @@ pub fn latest_of(h: HWND) -> HWND {
     with_app(|a| latest(&windows_of(a, a.taskbar.hwnd, Hit::Task(h)), &a.mru)).flatten().unwrap_or(h)
 }
 
-/// Win+1..9: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
+/// Win+1..9 and 0: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
 /// app's windows.
 pub fn activate_nth(n: usize) {
     let pins = super::config::get().dock_pinned.clone();
@@ -1538,7 +1556,9 @@ fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
             super::power_menu::toggle(None);
         }
         Hit::Search => {
-            super::screens::point_at(hwnd);
+            if let Some(r) = tile_rect(hwnd, Hit::Search) {
+                super::screens::anchor_at(hwnd, r, true);
+            }
             super::launcher::toggle()
         }
         Hit::Shelf => {
@@ -1618,7 +1638,7 @@ fn tile_menu(dock: HWND, hit: Hit) {
         } else {
             e.push(Entry::item(PIN, icon::PIN, "Pin to dock"));
         }
-        if key.as_deref().is_some_and(|k| !super::pins::is_store(k)) {
+        if key.as_deref().is_some_and(super::pins::is_program) {
             e.push(Entry::item(FOLDER, icon::FOLDER, "Show in folder"));
         }
     }
@@ -1806,6 +1826,7 @@ fn on_tick() {
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if n % 30 == 29 {
         super::quick::refresh_async();
+        super::follow_sound();
     }
     if n % 120 == 119 {
         super::traysync::look(std::time::Duration::ZERO);
@@ -2152,7 +2173,7 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
     let r = tile_rect(dock, hit)?;
     let c = super::config::get();
     let (text, command) = with_app(|a| {
-        // Win+1 to Win+9 go by the main dock's order.
+        // Win+1 to Win+0 go by the main dock's order.
         let nth = || {
             let n = tiles(&a.taskbar, &c.dock_pinned, |_| true).iter().position(|t| t.is(hit) || t.hit == hit)?;
             super::commands::find(&format!("app-{}", n + 1)).map(|c| c.id)

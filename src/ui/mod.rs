@@ -9,10 +9,12 @@
 //! | dock (bottom edge) | `taskbar` | always |
 //! | shelf: dragged files that wait | `shelf` | its tile on the dock |
 //! | colour picker | `picker` | Win+Shift+C |
-//! | search palette | `launcher` | dock's search button, Win tap, Win+R |
+//! | search palette | `launcher` | dock's search button, Win tap, Win+S |
 //! | Alt+Tab switcher | `switcher` | Alt+Tab (keyboard layer) |
 //! | control centre | `quick` | status cluster, Win+A |
 //! | notifications panel | `notif` | bell, the island, Win+N |
+//! | Hull settings | `settings` | Win+Ctrl+I |
+//! | welcome | `welcome` | the first start, "Show the welcome" |
 //! | snap layouts | `snap_picker` | Win+Z |
 //! | wallpaper | `backdrop` | Shell mode only: beside Explorer the desktop is Windows' own |
 
@@ -70,6 +72,7 @@ pub mod taskbar;
 pub mod tips;
 pub mod topbar;
 pub mod update;
+pub mod update_card;
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -190,6 +193,7 @@ pub struct App {
     pub ghost: ghost::Ghost,
     pub tips: tips::Tips,
     pub welcome: welcome::Welcome,
+    pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
     pub settings: settings::Settings,
     pub dock_reveal: autohide::Reveal,
@@ -271,6 +275,13 @@ pub fn run(opts: Options) {
     install_ctrl_c();
 
     let shell = mode == Mode::Shell;
+    // Explorer's taskbar goes first, before Hull's windows are made: at sign-in it would show all the while. The guard is
+    // there already and gives it back when Hull dies, `mind_start` when Hull hangs.
+    let hide = opts.hide_taskbar && !shell;
+    if hide {
+        sys::appbar::hide_explorer_taskbar();
+        mind_start();
+    }
     let tb = taskbar::Taskbar::create(shell);
     TASKBAR_HWND.store(tb.hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
     let tb_hwnd = tb.hwnd;
@@ -299,6 +310,7 @@ pub fn run(opts: Options) {
         ghost: ghost::Ghost::create(),
         tips: tips::Tips::create(),
         welcome: welcome::Welcome::create(),
+        update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
         dock_reveal: autohide::Reveal::new(),
         bar_reveal: autohide::Reveal::new(),
@@ -312,19 +324,21 @@ pub fn run(opts: Options) {
     let top_hwnd = app.topbar.hwnd;
     APP.with(|a| *a.borrow_mut() = Some(app));
     anim::init(tb_hwnd);
+    crate::log!("windows made");
 
-    // Explorer's taskbar goes before the bars ask for their strips: asked while it still holds its own, the dock was put
-    // above it first, and every window was moved off both strips for a moment.
-    if opts.hide_taskbar && !shell {
-        sys::appbar::hide_explorer_taskbar();
-    }
     apply_config(&config::get(), true);
+    if !shell {
+        topbar::first_look(top_hwnd);
+        taskbar::first_look(tb_hwnd);
+        crate::log!("bars drawn");
+    }
     topbar::start(top_hwnd);
     taskbar::start(tb_hwnd);
     // A dock and bar on the other screens too, when asked.
     screens::sync();
     island::start();
     quick::screens_changed();
+    crate::log!("bars placed");
     if opts.open_settings {
         settings::open();
     }
@@ -341,7 +355,8 @@ pub fn run(opts: Options) {
             run_startup_once();
         }
     }
-    if opts.hide_taskbar && !shell {
+    if hide {
+        started();
         // What else Windows' shell shows beside Explorer: its notification banners and snap bar.
         sys::shell_hide::start(opts.banners);
     }
@@ -369,10 +384,7 @@ pub fn run(opts: Options) {
     }
     let _drag_hook = (opts.edge_snap || shell || opts.hide_taskbar).then(|| install_drag_hook(opts.edge_snap || shell));
     // Volume and brightness changes always reach the taskbar (its status text), and the OSD when asked for.
-    if let Err(e) = sys::audio::follow_output(tb_hwnd, WM_HULL_OUTPUT) {
-        crate::log!("changes of the output: {e}");
-    }
-    follow_volume();
+    follow_sound();
     let tbh = tb_hwnd.0 as isize;
     sys::brightness::follow(move |b| unsafe {
         let _ = PostMessageW(Some(HWND(tbh as *mut _)), WM_HULL_BRIGHTNESS, WPARAM(b as usize), LPARAM(0));
@@ -414,6 +426,7 @@ pub fn run(opts: Options) {
     if opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots") {
         crate::ipc::serve();
         update::start();
+        sys::sign_in::start();
         spawn("hull-launcher", crate::cli::refresh_launcher);
     }
     crate::log!("ready");
@@ -440,6 +453,45 @@ pub fn run(opts: Options) {
 thread_local! {
     /// Which output is used now, and its volume events.
     static VOLUME: RefCell<(Option<String>, Option<sys::audio::Subscription>)> = const { RefCell::new((None, None)) };
+}
+
+/// How long Windows may be without a taskbar while Hull makes its own.
+const START_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+/// Whether Hull's own bars are there. Held while Explorer's taskbar is given back, so the two never cross.
+static STARTED: Mutex<bool> = Mutex::new(false);
+
+/// Explorer's taskbar is hidden and Hull's bars are not there yet: should they not come soon, it is shown again.
+fn mind_start() {
+    std::thread::spawn(|| {
+        std::thread::sleep(START_MOST);
+        let there = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+        if !*there {
+            crate::log!("starting takes long: Explorer's taskbar shown meanwhile");
+            sys::appbar::show_explorer_taskbar();
+        }
+    });
+}
+
+/// Hull's bars are there: Explorer's taskbar is hidden, whatever happened to it meanwhile.
+fn started() {
+    *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    if sys::appbar::is_hidden() { sys::appbar::keep_hidden() } else { sys::appbar::hide_explorer_taskbar() }
+}
+
+/// Hears which output is used, and its volume. Sound may not be ready as Hull starts at sign-in: called again until it is.
+pub fn follow_sound() {
+    thread_local! {
+        static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if HEARD.get() {
+        return;
+    }
+    let h = HWND(TASKBAR_HWND.load(std::sync::atomic::Ordering::SeqCst) as *mut _);
+    match sys::audio::follow_output(h, WM_HULL_OUTPUT) {
+        Ok(()) => HEARD.set(true),
+        Err(e) => crate::log!("changes of the output: {e}"),
+    }
+    follow_volume();
 }
 
 /// Follows the volume of the output that is used now (again, when another one was chosen or plugged in).
@@ -483,6 +535,7 @@ pub fn shutdown() {
         crate::log!("stopping took too long: ended");
         crate::util::end_process(1);
     });
+    sys::desktops::stop();
     sys::power::keep_awake(false);
     sys::clip_store::flush();
     sys::keys::uninstall();
@@ -503,6 +556,10 @@ pub fn shutdown() {
         sys::touchpad::restore();
     }
     sys::shell_hide::hide_osd(false);
+    // While Direct2D is still there: left to the end of the process, the windows' pictures went after Direct3D had begun to,
+    // and Windows wrote down a crash (0xc000000d in ntdll) as Hull stopped.
+    drop(APP.with(|a| a.take()));
+    draw::stop();
     crate::log!("stopped; everything Hull changed was undone");
 }
 
@@ -638,6 +695,8 @@ fn on_media_key(vk: u32) {
 fn on_chord(c: u32) {
     if let Some((_, id)) = commands::bindings(&config::get()).into_iter().find(|b| b.0 == c) {
         commands::run(id);
+        // Taking a window to any of the desktops is one thing to the card.
+        welcome::tried(if id.starts_with("window-to-desktop-") { "window-to-desktop-1" } else { id });
     }
 }
 
@@ -778,12 +837,41 @@ pub fn quit() {
     }
 }
 
+/// Whether Win+D brings back what was minimized (`away`), or shows the desktop again: windows were opened since (`open`: those
+/// there are, `front`: the one in front). One of `away` that is still open and not in front only did not let itself be
+/// minimized. Pure.
+fn comes_back(away: &[HWND], open: &[HWND], front: HWND) -> bool {
+    !away.is_empty() && open.iter().all(|h| away.contains(h) && *h != front)
+}
+
+/// What there is to bring back once `done` was minimized: that, and what was away before and still is. Pure.
+fn all_away(done: Vec<HWND>, before: Vec<HWND>, minimized: impl Fn(HWND) -> bool) -> Vec<HWND> {
+    let still: Vec<HWND> = before.into_iter().filter(|h| !done.contains(h) && minimized(*h)).collect();
+    done.into_iter().chain(still).collect()
+}
+
+/// Win+M: minimizes everything. Win+Shift+M and Win+D bring it back.
+pub fn minimize_all() {
+    let done = sys::tasks::minimize_all();
+    with_app(|a| a.shown_desktop = all_away(done, std::mem::take(&mut a.shown_desktop), |h| unsafe { IsIconic(h).as_bool() }));
+}
+
+/// Win+Shift+M: brings back what Win+M or Win+D minimized.
+pub fn restore_all() {
+    let away = with_app(|a| std::mem::take(&mut a.shown_desktop)).unwrap_or_default();
+    crate::log!("{} windows to bring back", away.len());
+    for h in away.iter().rev() {
+        unsafe {
+            let _ = ShowWindowAsync(*h, SW_RESTORE);
+        }
+    }
+}
+
 /// Win+D: minimize everything, or restore what we minimized.
 pub fn show_desktop() {
-    let restore = with_app(|a| std::mem::take(&mut a.shown_desktop));
-    crate::log!("show desktop: {} windows to bring back (state borrowed: {})", restore.as_ref().map_or(0, |r| r.len()), restore.is_none());
-    let restore = restore.unwrap_or_default();
-    if restore.is_empty() {
+    let away = with_app(|a| a.shown_desktop.clone()).unwrap_or_default();
+    let open: Vec<HWND> = sys::tasks::list().into_iter().filter(|t| !t.minimized && !sys::tasks::out_of_reach(t.hwnd)).map(|t| t.hwnd).collect();
+    if !comes_back(&away, &open, unsafe { GetForegroundWindow() }) {
         // The dock takes the keyboard first (Windows' desktop does not take it from us). Done after minimizing, Windows would already
         // have handed the focus to the next window in line, which may be one Hull cannot take it from (an administrator's).
         let desk = with_app(|a| a.taskbar.hwnd);
@@ -796,11 +884,7 @@ pub fn show_desktop() {
         let stored = with_app(|a| a.shown_desktop = done).is_some();
         crate::log!("show desktop: minimized {n}, remembered {stored}");
     } else {
-        for h in restore.iter().rev() {
-            unsafe {
-                let _ = ShowWindowAsync(*h, SW_RESTORE);
-            }
-        }
+        restore_all();
     }
 }
 
@@ -1050,7 +1134,7 @@ pub fn apply_layout_change() {
 pub fn redraw_all() {
     with_app(|a| {
         (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
-        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd] {
+        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd, a.welcome.hwnd] {
             gdi::invalidate(h);
         }
     });
@@ -1110,7 +1194,8 @@ pub fn apply_config(c: &config::Config, first: bool) {
         wallpaper_changed();
     }
     quick::apply_state(c);
-    sys::keys::set_chords(&commands::bindings(c).iter().map(|b| b.0).collect::<Vec<_>>());
+    let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
+    sys::keys::set_chords(&commands::taken(c, shell));
     apply_trackpad(c);
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
@@ -1308,7 +1393,8 @@ pub fn fullscreen_check() {
             // A maximized window is not full-screen, even when it covers the screen because the bars auto-hide. One
             // without any frame is: games' "windowed full-screen" (World of Warcraft) is a maximized popup.
             let framed = unsafe { GetWindowLongW(fg, GWL_STYLE) } as u32 & (WS_CAPTION.0 | WS_THICKFRAME.0) != 0;
-            if class == "Progman" || class == "WorkerW" || framed && unsafe { IsZoomed(fg).as_bool() } {
+            // Nor is Windows' own Run box: a small box in a see-through window as large as the screen.
+            if ["Progman", "WorkerW", "ShellUXFrameWindowClass"].contains(&class.as_str()) || framed && unsafe { IsZoomed(fg).as_bool() } {
                 return None;
             }
             let mut r = windows::Win32::Foundation::RECT::default();
@@ -1333,4 +1419,32 @@ pub fn fullscreen_check() {
     autohide::set_fullscreen(full);
     let _ = c;
     autohide::screen_changed();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn windows(v: &[isize]) -> Vec<HWND> {
+        v.iter().map(|h| HWND(*h as *mut _)).collect()
+    }
+
+    #[test]
+    fn win_d_shows_the_desktop_again_once_windows_were_opened() {
+        let away = windows(&[1, 2, 3]);
+        let (dock, one, new) = (HWND(90 as *mut _), away[0], HWND(7 as *mut _));
+        assert!(!comes_back(&[], &[], dock), "nothing to bring back");
+        assert!(comes_back(&away, &[], dock), "pressed twice");
+        assert!(comes_back(&away, &[one], dock), "one that cannot be minimized");
+        assert!(!comes_back(&away, &[one], one), "one that was opened again");
+        assert!(!comes_back(&away, &[new], dock) && !comes_back(&away, &[new], new), "a new one");
+    }
+
+    #[test]
+    fn win_m_twice_forgets_no_window() {
+        let is_away = |h: HWND| h.0 as isize != 3;
+        assert_eq!(all_away(vec![], windows(&[1, 2]), is_away), windows(&[1, 2]));
+        // 2 was opened again, 3 as well or it was closed.
+        assert_eq!(all_away(windows(&[2]), windows(&[1, 2, 3]), is_away), windows(&[2, 1]));
+    }
 }
