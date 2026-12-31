@@ -415,9 +415,12 @@ the safe assumption.
 - **Windows' minimize command moves the focus.** `SW_MINIMIZE` activates the next window each time, so after Win+D the
   focus landed on a window left open. Show desktop gives the focus to Hull's own desktop (or taskbar) first, then minimizes
   with `SW_SHOWMINNOACTIVE`.
-- **Windows run as administrator are out of reach.** Hull (not elevated) cannot minimize, restore or move them, and
+- **Windows run as administrator are out of reach.** Hull (not elevated) cannot minimize or move them, and
   Windows ignores simulated input while one is in front (UIPI). Explorer has the same limit. Show desktop leaves them
-  alone; lifting the limit would need a signed build with `uiAccess`.
+  alone; lifting the limit would need a signed build with `uiAccess`. Restoring a minimized one works, though not with
+  `ShowWindowAsync` (error 5): `SetForegroundWindow` then says yes and leaves it minimized, `SwitchToThisWindow` restores
+  it. The same goes for a UAC question that waits minimized (`consent.exe`), as it does when the program that asks is not
+  in front.
 - **Folders open in RustyFiles on this PC** (it registered itself for `Folder\shell\open` under HKCU), so Win+E can open
   a new tab in an existing window instead of a new window.
 - **Hull's own cost** (release build, taskbar, desktop, pop-ups, search index, notification polling): 11 MB private
