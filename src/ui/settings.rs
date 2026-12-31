@@ -789,6 +789,7 @@ fn act(c: Ctl) {
         Ctl::Button("show_apps") => apply(|c| c.dock_apps = true),
         Ctl::Button("win_keys_on") => apply(|c| c.take_win_keys = true),
         Ctl::Button("choose_image") => choose_image(),
+        Ctl::Button("taskbar_pins") => taskbar_pins(),
         Ctl::Button("restart") => restart(&["settings"]),
         Ctl::Button("quit") => super::quit(),
         Ctl::Button("welcome") => super::welcome::show(),
@@ -1163,6 +1164,22 @@ fn choose_folder() {
         }
     });
     super::extras::ask_limits();
+}
+
+/// Pins what Windows' own taskbar has pinned and the dock has not, after what is there, and says how many. Read away from
+/// the window: the shortcuts are asked of the shell. One step for Undo.
+fn taskbar_pins() {
+    super::spawn("hull-taskbar-pins", || {
+        let found = crate::sys::taskpins::read(&crate::sys::apps::list_apps());
+        super::ui_call(move || {
+            let new = super::pins::not_yet(&config::get().dock_pinned, found);
+            let n = new.len();
+            if n > 0 {
+                apply(|c| c.dock_pinned.extend(new));
+            }
+            super::island::hint(icon::CHECK, super::pins::said_of_added(n));
+        });
+    });
 }
 
 /// A file dialog for the start-button picture.

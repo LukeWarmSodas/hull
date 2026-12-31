@@ -77,6 +77,26 @@ pub fn matches(pin: &str, exe: Option<&str>, app_id: Option<&str>) -> bool {
     }
 }
 
+/// Of the pins found elsewhere (on Windows' own taskbar), those the dock does not have yet, in their order. Pure.
+pub fn not_yet(have: &[String], found: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for p in found {
+        if !have.iter().chain(&out).any(|h| h.eq_ignore_ascii_case(&p)) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// What is said when the taskbar's pins were added: how many were. Pure.
+pub fn said_of_added(n: usize) -> String {
+    match n {
+        0 => "Nothing new to pin".into(),
+        1 => "Pinned 1 app".into(),
+        n => format!("Pinned {n} apps"),
+    }
+}
+
 /// Hull's own program, as windows report it.
 pub fn own_exe() -> String {
     std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
@@ -194,6 +214,16 @@ mod tests {
         assert!(matches(calc, None, Some(calc)));
         assert!(matches(r"c:\windows\NOTEPAD.exe", Some(r"C:\Windows\notepad.exe"), None));
         assert!(!matches(r"C:\Windows\notepad.exe", None, None));
+    }
+
+    #[test]
+    fn only_what_the_dock_does_not_have_is_added() {
+        let v = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let have = v(&[r"C:\notes.exe", "Files_1!App"]);
+        assert_eq!(not_yet(&have, v(&[r"c:\NOTES.exe", r"C:\code.exe", "files_1!app", "Paint_1!App", r"C:\CODE.exe"])), v(&[r"C:\code.exe", "Paint_1!App"]));
+        assert!(not_yet(&have, have.clone()).is_empty() && not_yet(&have, Vec::new()).is_empty());
+        assert_eq!(not_yet(&[], v(&["a", "b"])), v(&["a", "b"]), "in the taskbar's order");
+        assert_eq!([said_of_added(0), said_of_added(1), said_of_added(5)], ["Nothing new to pin", "Pinned 1 app", "Pinned 5 apps"]);
     }
 
     #[test]

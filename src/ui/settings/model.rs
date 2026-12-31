@@ -619,6 +619,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
         v.push(toggle("dock_shelf_keep", "Keep what I drag out", "What you drag out of the shelf stays on it too, to drop in more places. Off: it leaves the shelf.", "shelf drop zone files copy stay"));
     }
     v.push(Row::Head("Pinned apps"));
+    v.push(set(Kind::Button("Add"), "taskbar_pins", "From Windows' taskbar", "Pins the apps that are pinned to Windows' own taskbar, in its order. Those already on the dock stay where they are.", "import taskbar pinned bring over windows copy"));
     if c.dock_pinned.is_empty() {
         v.push(Row::Note("Nothing is pinned. Right-click an app on the dock and choose Pin to dock."));
     }
