@@ -9,7 +9,7 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::anim::{self, Cascade, Presence};
+use super::anim::{self, Cascade, Curve, Presence, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
@@ -25,6 +25,8 @@ const M: f32 = 28.0;
 const PAD: f32 = 14.0;
 const HEAD: f32 = 52.0;
 const CARD: f32 = 52.0;
+/// How far a notch of the wheel scrolls.
+const WHEEL: f32 = 72.0;
 const GAP: f32 = 8.0;
 /// The buttons in the head.
 const BUTTON: f32 = 28.0;
@@ -88,7 +90,7 @@ pub struct Notif {
     arrive: Cascade,
     /// Dismissed here: kept out of the list even when Windows refuses to remove them.
     dismissed: std::collections::HashSet<u32>,
-    surf: Surface,
+    pub surf: Surface,
     clear: R,
     clear_hover: bool,
     /// The Do not disturb button.
@@ -104,6 +106,8 @@ pub struct Notif {
     bar: R,
     /// A press on the list: where (pixels y), the scroll then, on the bar's thumb, and whether it has moved enough to scroll.
     drag: Option<(i32, f32, bool, bool)>,
+    /// A card a finger pushes aside: which, how far (DIPs), and whether it has let go of it on its way off.
+    carried: Option<(u32, Tween, bool)>,
 }
 
 impl Notif {
@@ -132,6 +136,7 @@ impl Notif {
             list: (0.0, 0.0),
             bar: R::default(),
             drag: None,
+            carried: None,
         }
     }
 }
@@ -353,6 +358,9 @@ fn render(a: &mut App) {
     let k = n.pres.t.value();
     let hover = n.clear_hover;
     let hover_card = n.hover_card;
+    // A finger rests on nothing, so what a pointer would find by that shows.
+    let touched = super::touch::used();
+    let carried = n.carried.as_ref().map(|c| (c.0, c.1.value()));
     let mut cards = Vec::new();
     let mut clear = R::default();
     let mut dnd = R::default();
@@ -413,21 +421,23 @@ fn render(a: &mut App) {
                     if y + CARD >= top && y <= top + view {
                         let r = R::new(x0, y, inner, CARD);
                         let over = hover_card == Some(it.id);
+                        // Pushed aside by a finger, it fades as it goes.
+                        let aside = carried.filter(|x| x.0 == it.id).map_or(0.0, |x| x.1);
                         let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
-                        c.with_transform(1.0, 0.0, 0.0, 0.0, (1.0 - come) * 14.0, |c| c.veiled(come, |c| {
+                        c.with_transform(1.0, 0.0, 0.0, aside, (1.0 - come) * 14.0, |c| c.veiled(come * (1.0 - aside.abs() / W).clamp(0.0, 1.0), |c| {
                             c.card(r, round::CARD, over, 0.0);
                             let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
                             tile(c, it, pic);
                             // Dismiss (on hover).
-                            if over {
+                            if over || touched {
                                 c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
                                 c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
                             }
                             // Its title with the app's name at the end of that line, and under them one line of the rest.
                             let tx = pic.right() + 11.0;
-                            let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
+                            let end = if over || touched { x.x - 6.0 } else { r.right() - 12.0 };
                             let at = Text::new(11.0, theme::muted());
-                            let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
+                            let aw = if over || touched || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
                             let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
                             c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
                             if aw > 0.0 {
@@ -436,7 +446,7 @@ fn render(a: &mut App) {
                             c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
                         }));
                         if y >= top - 1.0 {
-                            cards.push((r, x, it.id));
+                            cards.push((r, super::touch::roomy(x), it.id));
                         }
                     }
                     y += CARD + GAP;
@@ -463,9 +473,62 @@ fn render(a: &mut App) {
         *at = (n.origin.0 + (clear.cx() * n.surf.scale) as i32, n.origin.1 + (clear.cy() * n.surf.scale) as i32);
     }
     n.surf.present(n.origin.0, n.origin.1, k);
-    if n.pres.moving() || n.arrive.moving() {
+    if n.pres.moving() || n.arrive.moving() || n.carried.as_ref().is_some_and(|c| !c.1.done()) {
         anim::frame(hwnd);
     }
+    // It is where it was let go of to: off the list, or back in it.
+    if let Some((id, _, off)) = n.carried.take_if(|c| c.1.done() && (c.2 || c.1.value() == 0.0)) {
+        if off {
+            super::ui_call(move || dismiss(Some(id)));
+        }
+    }
+}
+
+fn card_at(x: i32, y: i32) -> Option<u32> {
+    with_app(|a| {
+        let (dx, dy) = a.notif.surf.dip(x, y);
+        a.notif.cards.iter().find(|c| c.0.contains(dx, dy)).map(|c| c.2)
+    })
+    .flatten()
+}
+
+/// What a finger does at a place of the panel.
+pub fn feel(x: i32, y: i32) -> super::touch::Feel {
+    use super::touch::{Does, Feel, Hold};
+    let list = Feel::list(WHEEL);
+    if card_at(x, y).is_some() { Feel { across: Does::Card, ..list }.held(Hold::Menu) } else { list }
+}
+
+/// A finger that landed at (`x`, `y`) has pushed the card there this far aside (DIPs).
+pub fn carry((x, y): (i32, i32), by: f32) {
+    let id = card_at(x, y);
+    with_app(|a| {
+        let n = &mut a.notif;
+        if n.carried.as_ref().is_none_or(|c| c.2 || !c.1.done()) {
+            n.carried = id.map(|id| (id, Tween::new(0.0), false));
+        }
+        if let Some(c) = &mut n.carried {
+            c.1.set(by);
+        }
+        gdi::invalidate(n.panel);
+    });
+}
+
+/// Whether a card let go of `by` DIPs aside at `v` DIPs a second goes: far enough, or thrown the same way. Pure.
+fn goes(by: f32, v: f32) -> bool {
+    by.abs() > W * 0.35 || by.abs() > 24.0 && v.abs() > 500.0 && v.signum() == by.signum()
+}
+
+/// The finger lifted, that fast (DIPs a second).
+pub fn let_go(v: f32) {
+    with_app(|a| {
+        let n = &mut a.notif;
+        let Some(c) = &mut n.carried else { return };
+        let by = c.1.value();
+        c.2 = goes(by, v);
+        if c.2 { c.1.to(W.copysign(by), 160, Curve::Out) } else { c.1.to(0.0, 260, Curve::Settle) }
+        gdi::invalidate(n.panel);
+    });
 }
 
 /// What a click on a notification brings up. Pure.
@@ -786,7 +849,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
         WM_MOUSEWHEEL => {
             let delta = util::hiword(wparam.0) as i16 as f32;
             with_app(|a| {
-                a.notif.scroll -= delta / 120.0 * 72.0;
+                a.notif.scroll -= delta / 120.0 * WHEEL;
                 SCROLLED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             });
             gdi::invalidate(hwnd);
@@ -840,6 +903,14 @@ mod tests {
         for a in [Access::Denied, Access::Unspecified, Access::Unavailable] {
             assert!(s(a, false, true) <= 60, "access given later is noticed");
         }
+    }
+
+    #[test]
+    fn a_card_goes_when_it_is_pushed_far_or_thrown() {
+        assert!(goes(W * 0.4, 0.0) && goes(-W * 0.4, 0.0));
+        assert!(goes(60.0, 900.0) && goes(-60.0, -900.0));
+        assert!(!goes(60.0, 100.0) && !goes(60.0, -900.0), "slowly, or thrown back");
+        assert!(!goes(10.0, 2000.0), "a tap that slid");
     }
 
     fn entry(name: &str, target: Target) -> Entry {

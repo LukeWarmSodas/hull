@@ -65,7 +65,7 @@ type Closed = Box<dyn FnOnce()>;
 pub struct Menu {
     pub hwnd: HWND,
     pub open: bool,
-    surf: Surface,
+    pub surf: Surface,
     t: Tween,
     header: (String, String, Option<Mark>),
     entries: Vec<Entry>,
@@ -161,7 +161,7 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
     let Some(hwnd) = with_app(|a| a.menu.hwnd) else { return };
     match at {
         At::Bar(_) => super::close_popups_except(hwnd),
-        At::Point(..) => {}
+        At::Point(..) => super::touch::fit(hwnd),
     }
     with_app(|a| {
         let m = &mut a.menu;
@@ -312,6 +312,10 @@ fn render(a: &mut App) {
     if !m.t.done() || m.glow.moving() || m.arrive.moving() {
         anim::frame(m.hwnd);
     }
+}
+
+pub fn on(x: i32, y: i32) -> bool {
+    row_at(x, y).is_some()
 }
 
 fn row_at(x: i32, y: i32) -> Option<usize> {

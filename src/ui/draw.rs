@@ -2643,7 +2643,7 @@ pub fn layered_popup(class: windows::core::PCWSTR, ex: WINDOW_EX_STYLE) -> HWND 
 pub fn panel_hit(hwnd: HWND, lparam: windows::Win32::Foundation::LPARAM, m: f32) -> windows::Win32::Foundation::LRESULT {
     let (x, y) = crate::util::lparam_point(lparam);
     let r = super::gdi::window_rect(hwnd);
-    let m = super::gdi::px(hwnd, m as i32);
+    let m = super::gdi::px(hwnd, (m * super::touch::zoom_of(hwnd)) as i32);
     let inside = x >= r.left + m && x < r.right - m && y >= r.top + m && y < r.bottom - m;
     // HTCLIENT, HTTRANSPARENT.
     windows::Win32::Foundation::LRESULT(if inside { 1 } else { -1 })

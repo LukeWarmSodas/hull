@@ -4,8 +4,19 @@ on:
   push:
     branches: [test-build-tmp]
 permissions: {}
+concurrency:
+  group: touch-test
+  cancel-in-progress: true
 jobs:
-  build:
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --bins
+  self:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -13,4 +24,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
-      - run: cargo test --locked --bins
+      - name: selftest touch
+        shell: bash
+        timeout-minutes: 5
+        run: ./target/debug/hull.exe selftest touch
+      - name: selftest fullscreen
+        if: success() || failure()
+        shell: bash
+        timeout-minutes: 4
+        run: ./target/debug/hull.exe selftest fullscreen
+      - name: selftest panels
+        if: success() || failure()
+        shell: bash
+        timeout-minutes: 4
+        run: ./target/debug/hull.exe selftest panels
+      - name: selftest swipes
+        if: success() || failure()
+        shell: bash
+        timeout-minutes: 4
+        run: ./target/debug/hull.exe selftest swipes

@@ -32,6 +32,25 @@ thread_local! {
     static GOING: Cell<Option<(Instant, u32, bool)>> = const { Cell::new(None) };
     /// The last tap Hull heard, and whether what it did is open since.
     static RAN: Cell<Option<(u32, bool)>> = const { Cell::new(None) };
+    /// When a finger swiped a bar in from the bottom edge: Windows opens Start for the same swipe.
+    static SWIPED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// How long after such a swipe Start can still be its doing.
+const SWIPE: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// A swipe up from the bottom edge brought the dock: Start, which Windows opens for it, goes, and nothing comes in its place.
+pub fn not_now() {
+    SWIPED.set(Some(Instant::now()));
+}
+
+fn swiped() -> bool {
+    SWIPED.get().is_some_and(|t| t.elapsed() < SWIPE)
+}
+
+/// Start is in front only for the swipe that brought the dock, and is about to go: what was in front before still counts.
+pub fn only_passes() -> bool {
+    swiped() && is_start(unsafe { GetForegroundWindow() })
 }
 
 /// Whether a window is Windows' Start, or the search that is a part of it.
@@ -102,11 +121,14 @@ fn answered(tap: u32, took: Option<u32>) -> bool {
 }
 
 fn came(time: u32) {
-    let Some(id) = command() else { return };
-    if on_taskbar() {
-        return;
-    }
-    let what = answer(time, keys::start_asked(), RAN.take());
+    let what = if swiped() {
+        Answer::Dismiss
+    } else {
+        if command().is_none() || on_taskbar() {
+            return;
+        }
+        answer(time, keys::start_asked(), RAN.take())
+    };
     if what == Answer::Leave {
         return;
     }
@@ -115,12 +137,12 @@ fn came(time: u32) {
     // It comes to the front twice, its search and then itself: one of them is enough to answer.
     if GOING.get().is_none() {
         GOING.set(Some((Instant::now(), 0, what == Answer::Instead)));
-        go_on(id);
+        go_on();
     }
 }
 
 /// Asks Start to go, and once it has opens what the key is there for.
-fn go_on(id: &'static str) {
+fn go_on() {
     let Some((since, sent, instead)) = GOING.get() else { return };
     let waited = since.elapsed().as_millis() as u64;
     if is_start(unsafe { GetForegroundWindow() }) && waited < GIVE_UP {
@@ -133,9 +155,7 @@ fn go_on(id: &'static str) {
             unsafe {
                 let _ = KillTimer(None, timer);
             }
-            if let Some(id) = command() {
-                go_on(id);
-            }
+            go_on();
         }
         unsafe {
             SetTimer(None, 0, 10, Some(look));
@@ -144,9 +164,11 @@ fn go_on(id: &'static str) {
     }
     GOING.set(None);
     crate::log!("start: gone after {waited} ms");
-    if !instead {
+    // The swipe can be heard after Start has come.
+    if !instead || swiped() {
         return;
     }
+    let Some(id) = command() else { return };
     super::welcome::tried(id);
     if commands::is_open(id) != Some(true) {
         commands::run(id);

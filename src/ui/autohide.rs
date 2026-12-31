@@ -108,7 +108,7 @@ unsafe extern "system" fn edge_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             poll();
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
@@ -265,6 +265,10 @@ pub fn poll() {
     let mut pt = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut pt);
+    }
+    // Where a finger is or was, when that was used last.
+    if let Some((x, y)) = super::touch::for_bars() {
+        pt = POINT { x, y };
     }
     let cfg = super::config::get();
     let (dock_empty, bar_empty) = super::config::empty();

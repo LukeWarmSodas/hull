@@ -492,6 +492,7 @@ pub fn tick() {
     for h in want {
         super::gdi::invalidate(HWND(h as *mut _));
     }
+    super::touch::glide();
 }
 
 /// A pop-up's presence: 0 closed, 1 open, with the close running to the end before the window is hidden.

@@ -108,7 +108,7 @@ pub struct PowerMenu {
     /// The second panel shows.
     sub: bool,
     rows: Vec<(R, Row)>,
-    surf: Surface,
+    pub surf: Surface,
     origin: (i32, i32),
     /// How high its rows are on this screen.
     row: f32,
@@ -333,6 +333,10 @@ fn render(a: &mut App) {
     if !p.t.done() || p.arrive.moving() || !p.out.done() || p.follow.moving() || p.glow.iter().any(Glow::moving) {
         anim::frame(p.hwnd);
     }
+}
+
+pub fn on(x: i32, y: i32) -> bool {
+    row_at(x, y).is_some()
 }
 
 fn row_at(x: i32, y: i32) -> Option<Row> {

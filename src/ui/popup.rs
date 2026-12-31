@@ -203,6 +203,11 @@ fn hide(a: &mut App, kind: Kind) {
     render(a, kind);
 }
 
+/// The banner that shows goes, and the next one comes.
+pub fn away() {
+    on_timer(Kind::Toast);
+}
+
 fn on_timer(kind: Kind) {
     let more = with_app(|a| {
         let p = of(a, kind);
@@ -322,7 +327,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             on_click(kind, x, y, msg == WM_RBUTTONUP);
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => {
             super::request_quit();
             LRESULT(0)

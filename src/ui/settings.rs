@@ -943,11 +943,7 @@ fn grip(s: &State, x: f32, y: f32) -> (i32, i32) {
 }
 
 fn pointer() -> (i32, i32) {
-    let mut p = POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
+    gdi::pointer()
 }
 
 /// The window follows the edge that is dragged.
@@ -1441,6 +1437,37 @@ fn hit_at(x: f32, y: f32) -> Option<Ctl> {
     with_app(|a| a.settings.s.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, c)| *c)).flatten()
 }
 
+/// What a finger does at a place of the window (pixels).
+pub fn feel(x: i32, y: i32) -> super::touch::Feel {
+    use super::touch::{Does, Feel, Hold};
+    let Some((dx, dy)) = with_app(|a| a.settings.surf.dip(x, y)) else { return Feel::taps() };
+    if with(|s| grip(s, dx, dy) != (0, 0)).unwrap_or(false) {
+        return Feel::drags();
+    }
+    let page = Feel::list(56.0);
+    match hit_at(dx, dy) {
+        Some(Ctl::Sv(_) | Ctl::Hue(_)) => Feel::drags(),
+        // Along it, it is the slider's; up and down, the page's.
+        Some(Ctl::Slider(_)) => Feel { across: Does::Drag, ..page },
+        Some(Ctl::Item(_) | Ctl::Add(_) | Ctl::Slot(_) | Ctl::Control(_)) => Feel { across: Does::Drag, ..page }.held(Hold::Drag),
+        _ => page,
+    }
+}
+
+pub fn on(x: i32, y: i32) -> bool {
+    with_app(|a| a.settings.surf.dip(x, y)).is_some_and(|(x, y)| hit_at(x, y).is_some())
+}
+
+/// Whether a text field is typed into now.
+pub fn typing() -> bool {
+    editing().is_some()
+}
+
+/// Whether what an "i" says shows: it stays after the finger, until the next tap.
+pub fn explains() -> bool {
+    with(|s| matches!(s.hover, Some(Ctl::Info(_)))).unwrap_or(false)
+}
+
 fn dip(lparam: LPARAM) -> (f32, f32) {
     let (x, y) = util::lparam_point(lparam);
     with_app(|a| a.settings.surf.dip(x, y)).unwrap_or_default()
@@ -1629,8 +1656,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 // Nothing lights up as it passes under the pointer.
                 s.hover = None;
             });
-            unsafe {
-                let _ = SetTimer(Some(hwnd), TIMER_HOVER, 120, None);
+            if !super::touch::used() {
+                unsafe {
+                    let _ = SetTimer(Some(hwnd), TIMER_HOVER, 120, None);
+                }
             }
             LRESULT(0)
         }

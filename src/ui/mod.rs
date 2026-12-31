@@ -71,6 +71,7 @@ pub mod switcher;
 pub mod taskbar;
 pub mod tips;
 pub mod topbar;
+pub mod touch;
 pub mod update;
 pub mod update_card;
 
@@ -436,7 +437,8 @@ pub fn run(opts: Options) {
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if launcher::pre_translate(&msg) {
+            // Fingers first: a window hears of what they do, not of them.
+            if touch::pre_translate(&msg) || launcher::pre_translate(&msg) {
                 continue;
             }
             if msg.message != 0 && msg.message == open_settings_message() {
@@ -810,9 +812,12 @@ fn apply_trackpad(c: &config::Config) {
     thread_local! {
         static LAST: std::cell::Cell<Option<sys::touchpad::Ours>> = const { std::cell::Cell::new(None) };
     }
-    // Self-tests and pictures leave Windows' settings alone.
+    // Self-tests and pictures leave Windows' settings alone, and do not listen.
     if !with_app(|a| a.opts.use_config && (a.opts.hide_taskbar || a.mode == Mode::Shell)).unwrap_or(false) {
         return;
+    }
+    if let Some(h) = with_app(|a| a.taskbar.hwnd) {
+        touch::follow(c, h);
     }
     // Windows has one switch for all four ways of as many fingers.
     let swipes = |n: usize| config::SWIPES.iter().zip(&c.swipes).any(|(s, v)| s.fingers == n && v != "none");
@@ -892,6 +897,7 @@ pub fn show_desktop() {
 pub fn close_popups_except(keep: HWND) {
     let Some((l, q, n, sn, ov, pm, mn)) = with_app(|a| (a.launcher.hwnd, a.quick.hwnd, a.notif.panel, a.snap.hwnd, a.overview.hwnd, a.power.hwnd, a.menu.hwnd)) else { return };
     tips::close();
+    touch::fit(keep);
     if keep != mn {
         menu::close();
     }
@@ -1377,6 +1383,8 @@ fn install_open_settings_message() {
 thread_local! {
     /// The screen a full-screen app covers (see `fullscreen_check`).
     static FULL: std::cell::Cell<Option<(i32, i32, i32, i32)>> = const { std::cell::Cell::new(None) };
+    /// The last one, and when it went.
+    static LATELY: std::cell::Cell<Option<(RECT, std::time::Instant)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Whether a full-screen app (a game, a video) is in front.
@@ -1387,6 +1395,12 @@ pub fn fullscreen() -> bool {
 /// The screen a full-screen app covered when it was last looked at.
 pub fn covered() -> Option<RECT> {
     FULL.with(|f| f.get()).map(|(left, top, right, bottom)| RECT { left, top, right, bottom })
+}
+
+/// The same, or the one that a full-screen app covered until a moment ago: Start can come to the front before the swipe that
+/// brought it is heard.
+pub fn covered_lately() -> Option<RECT> {
+    covered().or_else(|| LATELY.get().filter(|(_, t)| t.elapsed() < std::time::Duration::from_millis(1200)).map(|(m, _)| m))
 }
 
 /// Hides the bars and the island while a full-screen app (a game, a video) is in front, as Windows' taskbar does.
@@ -1411,10 +1425,15 @@ pub fn fullscreen_check() {
             (r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom).then_some(s)
         })
         .flatten();
+    if start::only_passes() {
+        return;
+    }
     let key = full.map(|r| (r.left, r.top, r.right, r.bottom));
+    let was = covered();
     if FULL.with(|l| l.replace(key)) == key {
         return;
     }
+    LATELY.with(|l| l.set(was.map(|m| (m, std::time::Instant::now()))));
     crate::log!("full-screen app in front: {}", full.is_some());
     let main = full.is_some_and(|r| taskbar::same(&r, &gdi::screen()));
     island::hidden(main);

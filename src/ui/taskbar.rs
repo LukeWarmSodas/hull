@@ -196,6 +196,10 @@ pub struct DockView {
     slots: Vec<(usize, usize, R)>,
     pill: R,
     glide: Glide,
+    /// Out over a full-screen app, by a finger that swiped it in from its edge; how far it is out; and on its way back.
+    pulled: bool,
+    pull: Tween,
+    leaving: bool,
 }
 
 /// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
@@ -248,6 +252,15 @@ impl DockView {
             }
             gdi::invalidate(self.hwnd);
         }
+    }
+}
+
+impl DockView {
+    /// It has slid back: under the full-screen app, when that is still there.
+    fn back_under(&mut self) {
+        (self.pulled, self.leaving) = (false, false);
+        self.pull.set(1.0);
+        self.cover(super::covered().is_some_and(|m| same(&m, &self.monitor)));
     }
 }
 
@@ -313,6 +326,9 @@ impl DockView {
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
+            pulled: false,
+            pull: Tween::new(1.0),
+            leaving: false,
         }
     }
 }
@@ -872,8 +888,9 @@ fn render(a: &mut App) {
 fn render_view(a: &mut App, vi: usize) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
-    let reveal = a.dock_reveal.value();
-    let reveal_moving = a.dock_reveal.moving();
+    let v = &a.taskbar.views[vi];
+    let reveal = a.dock_reveal.value() * v.pull.value();
+    let reveal_moving = a.dock_reveal.moving() || !v.pull.done();
     // The bar's items at the dock's ends.
     let item = |h: Option<Hit>| match h {
         Some(Hit::Item(x)) => Some(x),
@@ -1309,6 +1326,9 @@ fn render_view(a: &mut App, vi: usize) {
     if moving {
         anim::frame(hwnd);
     }
+    if v.leaving && v.pull.done() {
+        v.back_under();
+    }
 }
 
 /// Hides the dock on the screen a full-screen app covers (`None`: no full-screen app; every dock shows).
@@ -1317,15 +1337,73 @@ pub fn set_fullscreen(on: Option<RECT>) {
         // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
         a.taskbar.away = None;
         for v in &mut a.taskbar.views {
-            v.cover(on.is_some_and(|m| same(&m, &v.monitor)));
+            // Swiped in, it stays until it is put away: Start, which the same swipe brings, only passes.
+            v.cover(!v.pulled && on.is_some_and(|m| same(&m, &v.monitor)));
         }
     });
+}
+
+/// The dock slides in over the full-screen app on screen `m`, which keeps the keyboard.
+pub fn pull(m: &RECT) {
+    with_app(|a| {
+        a.taskbar.away = None;
+        for vi in 0..a.taskbar.views.len() {
+            let v = &mut a.taskbar.views[vi];
+            if !same(m, &v.monitor) {
+                continue;
+            }
+            v.leaving = false;
+            if !v.pulled {
+                v.pulled = true;
+                if v.hidden_for_fullscreen {
+                    v.pull.set(0.0);
+                }
+            }
+            v.pull.to(1.0, 280, Curve::Drawer);
+            let hwnd = v.hwnd;
+            if std::mem::take(&mut v.hidden_for_fullscreen) {
+                // Drawn past its edge first: what it last looked like is not shown.
+                render_view(a, vi);
+                unsafe {
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+            gdi::invalidate(hwnd);
+        }
+    });
+}
+
+/// What `pull` brought goes back under the full-screen app; without one, it stays as any dock does.
+pub fn let_go() {
+    let full = super::covered();
+    with_app(|a| {
+        a.taskbar.away = None;
+        for v in a.taskbar.views.iter_mut().filter(|v| v.pulled) {
+            if full.is_some_and(|m| same(&m, &v.monitor)) {
+                v.leaving = true;
+                v.pull.to(0.0, 160, Curve::Out);
+            } else {
+                (v.pulled, v.leaving) = (false, false);
+                v.pull.set(1.0);
+            }
+            gdi::invalidate(v.hwnd);
+        }
+    });
+}
+
+/// Whether a dock that was swiped in is under a point of the screen.
+pub fn under(pt: (i32, i32)) -> bool {
+    with_app(|a| a.taskbar.views.iter().any(|v| v.pulled && super::topbar::over(&v.rest, pt, 6))).unwrap_or(false)
 }
 
 /// The screens changed while a full-screen app covers `m`: a dock made for that screen, or now on it, hides too. None comes
 /// back here: the app may not have its new size yet, and `fullscreen_check` looks again.
 pub fn stay_covered(m: &RECT) {
-    with_app(|a| a.taskbar.views.iter_mut().filter(|v| same(m, &v.monitor)).for_each(|v| v.cover(true)));
+    with_app(|a| a.taskbar.views.iter_mut().filter(|v| same(m, &v.monitor)).for_each(|v| {
+        (v.pulled, v.leaving) = (false, false);
+        v.pull.set(1.0);
+        v.cover(true)
+    }));
 }
 
 /// An item dragged to the screen point `pt`: the dock's zone and place under it. On the apps' pill (or close by), the half
@@ -1387,6 +1465,27 @@ fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
         v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| *h)
     })
     .flatten()
+}
+
+/// What a finger does at a place on a dock. `None`: it is Windows' (files are dragged off the shelf into other programs).
+pub fn feel(hwnd: HWND, x: i32, y: i32) -> Option<super::touch::Feel> {
+    use super::topbar::Hit as B;
+    use super::touch::{Does, Feel, Hold};
+    let edge = super::config::get().dock_edge;
+    // Towards its edge, what was swiped in goes back.
+    let back = Feel { across: if edge.vertical() { Does::Away(edge) } else { Does::Nothing }, along: if edge.vertical() { Does::Nothing } else { Does::Away(edge) }, ..Feel::taps() };
+    Some(match hit_at(hwnd, x, y) {
+        Some(Hit::Shelf | Hit::Item(B::Shelf)) => return None,
+        Some(Hit::Item(B::Slide(_))) => Feel::drags(),
+        Some(Hit::Item(B::Tray(_))) => Feel { twice: true, ..back.held(Hold::Menu) },
+        Some(Hit::Search) => back.held(Hold::Menu),
+        Some(_) => back.held(Hold::MenuOrDrag),
+        None => back,
+    })
+}
+
+pub fn on(hwnd: HWND, x: i32, y: i32) -> bool {
+    hit_at(hwnd, x, y).is_some()
 }
 
 /// Screenshot mode: the pointer over the `n`th tile (magnification), or away.
@@ -1536,6 +1635,11 @@ fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
     if let Hit::Task(h) = hit {
         let w = with_app(|a| windows_of(a, hwnd, hit)).unwrap_or_default();
         if !right && w.len() > 1 {
+            // A finger sees no preview, so it is asked which one. (The menu lists them.)
+            if super::touch::used() {
+                super::peek::close();
+                return tile_menu(hwnd, hit);
+            }
             // Several windows: the one in front is minimized; with none there, the one used last comes forward. The others
             // are in the preview and the tile's menu.
             super::peek::close();
@@ -2220,7 +2324,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -2406,12 +2510,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_INPUT => {
-            for h in PAD.with(|p| p.borrow_mut().input(lparam)) {
-                super::on_trackpad(h);
+            match SCREEN.with(|t| t.borrow_mut().input(lparam)) {
+                Some(heard) => heard.into_iter().for_each(|(h, screen)| super::touch::on_screen(h, screen)),
+                None => PAD.with(|p| p.borrow_mut().input(lparam)).into_iter().for_each(super::on_trackpad),
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => {
             unsafe {
                 PostQuitMessage(0);
@@ -2423,6 +2528,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
 }
 
 thread_local! {
+    static SCREEN: std::cell::RefCell<sys::touchscreen::Touchscreen> = std::cell::RefCell::new(Default::default());
     static PAD: std::cell::RefCell<sys::touchpad::Touchpad> = std::cell::RefCell::new(Default::default());
 }
 

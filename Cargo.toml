@@ -35,6 +35,9 @@ windows = { version = "0.101", features = [
     "Win32_Devices_Properties",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_UI_Input",
+    # Touch screens, and Windows' touch keyboard.
+    "Win32_UI_Input_Pointer",
+    "UI_ViewManagement",
     "Win32_UI_TextServices",
     # The Studio look: Direct2D draws, DirectWrite sets text, WIC turns icons into bitmaps.
     "Win32_Graphics_Direct2D",
