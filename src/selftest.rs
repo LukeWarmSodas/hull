@@ -24,6 +24,8 @@
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
+//! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
+//!   round. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
 //!   and changes between them for some seconds.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
@@ -186,6 +188,7 @@ pub fn run(part: &str, args: &[String]) {
         "shelf-client" => shelf_client(),
         "picker" => picker(),
         "swipes" => swipes(),
+        "items" => items(),
         "desktops" => desktops(),
         "desktops-away" => {
             if let Some((to, _)) = next_desktop() {
@@ -199,7 +202,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops | dock | items | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -2046,6 +2049,98 @@ fn speed() {
     ui::run(ui::Options { no_startup: true, quit_after: Some(300), use_config: true, ..Default::default() });
     let _ = driver.join();
     finish();
+}
+
+/// Items of the bar and the dock, asked and told by messages to Hull's own windows (see the top of the file).
+fn items() {
+    let driver = std::thread::spawn(|| {
+        if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+            check("setup", false, "Hull did not start");
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        items_scrolled();
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(90), use_config: true, ..Default::default() });
+    let _ = driver.join();
+    finish();
+}
+
+/// Other settings for the items' test, on the copy it works with, and time for them to be laid out and drawn.
+fn items_with(f: impl FnOnce(&mut ui::config::Config) + Send + 'static) {
+    let _ = ask(move || {
+        ui::config::update(f);
+        ui::apply_config(&ui::config::get(), false);
+        ui::apply_layout_change();
+    });
+    std::thread::sleep(Duration::from_millis(700));
+}
+
+/// Where an item is, on the bar or the dock: the window, and its place on the screen.
+fn item_place(id: &'static str) -> Option<(HWND, RECT)> {
+    let at = ask(move || {
+        let s = ui::gdi::screen();
+        ui::topbar::item_rect(id, &s).or_else(|| ui::taskbar::item_rect(id, &s)).map(|(h, r)| (h.0 as isize, r))
+    });
+    at.flatten().map(|(h, r)| (HWND(h as *mut _), r))
+}
+
+fn items_scrolled() {
+    let volume = || ask(sys::audio::get).flatten();
+    let Some(first) = volume() else {
+        println!("this PC has no sound output: scrolling over the volume is not tried");
+        return;
+    };
+    // Room for a step either way.
+    let start = first.level.clamp(0.1, 0.9);
+    let _ = ask(move || sys::audio::set_level(start));
+    std::thread::sleep(Duration::from_millis(300));
+    for reversed in [false, true] {
+        for place in ["bar", "dock", "control centre"] {
+            items_with(move |c| {
+                (c.bar_auto_hide, c.dock_auto_hide, c.reverse_levels) = (false, false, reversed);
+                c.controls = vec!["volume".into()];
+                c.set_zone("volume", Some(if place == "dock" { 4 } else { 2 }));
+            });
+            if place == "control centre" {
+                let _ = ask(|| ui::commands::run("control"));
+                std::thread::sleep(Duration::from_millis(900));
+            }
+            let at = if place == "control centre" {
+                ask(|| ui::quick::volume_at().map(|(h, p)| (h.0 as isize, p))).flatten().map(|(h, p)| (HWND(h as *mut _), p))
+            } else {
+                item_place("volume").map(|(h, r)| (h, ((r.left + r.right) / 2, (r.top + r.bottom) / 2)))
+            };
+            let level = || volume().map_or(-1.0, |v| v.level);
+            let turn = |delta: i16| {
+                if let Some((h, (x, y))) = at {
+                    unsafe {
+                        let _ = PostMessageW(Some(h), WM_MOUSEWHEEL, WPARAM((delta as u16 as usize) << 16), LPARAM(((y as u16 as isize) << 16) | x as u16 as isize));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(400));
+                level()
+            };
+            let was = level();
+            let (up, down) = (turn(120), turn(-120));
+            let ok = if reversed { up < was - 0.01 && down > up + 0.01 } else { up > was + 0.01 && down < up - 0.01 };
+            check(&format!("scrolling over the volume, {place}{}", if reversed { ", reversed" } else { "" }), ok, format!("{was:.2}, up {up:.2}, down {down:.2}"));
+            if place == "control centre" {
+                let _ = ask(|| ui::commands::is_open("control") == Some(true) && ui::commands::run("control"));
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        }
+    }
+    let _ = ask(move || {
+        let _ = sys::audio::set_level(first.level);
+        let _ = sys::audio::set_muted(first.muted);
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let now = volume();
+    check("the volume is as it was", now.is_some_and(|v| (v.level - first.level).abs() < 0.01 && v.muted == first.muted), format!("{first:?}, now {now:?}"));
 }
 
 /// How long a frame takes: what motion has to get done between two refreshes of the screen.

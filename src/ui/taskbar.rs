@@ -1371,7 +1371,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = (util::hiword(wparam.0) as i16) > 0;
+    let up = super::config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
     use super::topbar::Hit as B;
     match hit_at(hwnd, pt.x, pt.y) {
         Some(Hit::Item(B::Ctl("volume") | B::Slide("volume") | B::Sound)) => super::quick::nudge("volume", up),

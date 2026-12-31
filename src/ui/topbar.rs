@@ -1804,7 +1804,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = (util::hiword(wparam.0) as i16) > 0;
+    let up = config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
     match hit_at(hwnd, pt.x, pt.y).map(|(h, _)| h) {
         Some(Hit::Ctl("volume") | Hit::Slide("volume") | Hit::Sound) => super::quick::nudge("volume", up),
         Some(Hit::Ctl("brightness") | Hit::Slide("brightness")) => super::quick::nudge("brightness", up),

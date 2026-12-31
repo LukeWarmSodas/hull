@@ -57,6 +57,9 @@ pub struct Config {
     pub weather_place: String,
     pub weather_at: String,
     pub fahrenheit: bool,
+    // [scroll]
+    /// Scrolling turns volume and brightness the other way: up is quieter and darker. Lists and pages scroll as ever.
+    pub reverse_levels: bool,
     // [calendar]
     /// Calendars of other programs, only read: .ics files or https addresses.
     pub calendars: Vec<String>,
@@ -563,6 +566,7 @@ impl Default for Config {
             weather_place: String::new(),
             weather_at: String::new(),
             fahrenheit: false,
+            reverse_levels: false,
             calendars: Vec::new(),
             remind: 10,
             limit_emails: false,
@@ -703,7 +707,10 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.tray_order = d.tray_order;
             c.item_sizes = d.item_sizes;
         }
-        "control" => c.controls = d.controls,
+        "control" => {
+            c.controls = d.controls;
+            c.reverse_levels = d.reverse_levels;
+        }
         "island" => c.island = d.island,
         "day" | "extras" | "weather" | "calendar" => {
             c.weather_place = d.weather_place;
@@ -818,6 +825,12 @@ impl Config {
         }
     }
 
+    /// How far the wheel or two fingers turn a volume or a brightness that were scrolled by `delta`: more is louder and
+    /// brighter. Pure.
+    pub fn turn(&self, delta: i32) -> i32 {
+        if self.reverse_levels { -delta } else { delta }
+    }
+
     /// Which accounts' limits are read.
     pub fn limits_choice(&self) -> crate::sys::limits::Choice {
         crate::sys::limits::Choice { folders: self.limit_folders.clone(), off: self.limits_off.clone() }
@@ -907,6 +920,8 @@ impl Config {
         o += &format!("pinned = {}   # apps before all others while nothing is typed: right-click one in the search\npinned_size = {}   # small, medium, large\n", l(&self.search_pinned), q(&self.search_pinned_size));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
+        o += "\n[scroll]\n";
+        o += &format!("reverse_levels = {}   # true: scrolling up turns volume and brightness down\n", b(self.reverse_levels));
         o += "\n[calendar]\n";
         o += &format!("calendars = {}   # .ics files or https addresses, only read\nremind = {}   # minutes before an event; 0: never\n", l(&self.calendars), self.remind);
         o += "\n[limits]\n";
@@ -1108,6 +1123,7 @@ impl Config {
                 ("weather", "place") => c.weather_place = s,
                 ("weather", "at") => c.weather_at = s,
                 ("weather", "fahrenheit") => c.fahrenheit = flag(),
+                ("scroll", "reverse_levels") => c.reverse_levels = flag(),
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
                 ("limits", "emails") => c.limit_emails = flag(),
@@ -1506,6 +1522,7 @@ mod tests {
         c.search_pinned = vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(), r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe".into()];
         c.search_pinned_size = "large".into();
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
+        c.reverse_levels = true;
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
         (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
         assert_eq!(Config::parse(&c.to_toml()), c);
@@ -1519,6 +1536,15 @@ mod tests {
         assert_eq!(c.background, 0x141417, "a short hex is ignored");
         assert_eq!(c.right, vec!["bell".to_string(), "status".to_string()]);
         assert!(c.takeover && !c.take_alt_tab, "a part off keeps the rest");
+    }
+
+    #[test]
+    fn scrolling_turns_levels_either_way() {
+        let old = Config::parse("[popups]\nosd = \"top\"\n");
+        assert!(!old.reverse_levels, "a file from before it has it off");
+        assert_eq!((old.turn(120), old.turn(-7)), (120, -7));
+        let c = Config::parse("[scroll]\nreverse_levels = true\n");
+        assert_eq!((c.turn(120), c.turn(-7), c.turn(0)), (-120, 7, 0));
     }
 
     #[test]

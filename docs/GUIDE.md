@@ -111,6 +111,9 @@ place = ""               # empty: nobody is asked
 at = ""                  # where that is, filled in by Hull
 fahrenheit = false
 
+[scroll]
+reverse_levels = false   # true: scrolling up turns volume and brightness down
+
 [calendar]
 calendars = []           # .ics files or https addresses, only read
 remind = 10              # minutes before an appointment; 0: never
@@ -563,6 +566,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
+| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about 25 s |
 | `hull selftest desktops` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. Takes nothing over; needs two desktops, and changes between them for some seconds |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
@@ -733,6 +737,9 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   control centre's toggles) go on the bar or the dock (see "Where things go"). Drag them along the bar or the dock to order them, from one to the other, or well away (half
   an inch or more) to take them off. Settings > Layout does the same in a picture. On the dock the clock shows
   the time over the date. The wheel over a volume or brightness item turns it.
+- **Scrolling turns volume and brightness the wrong way for you?** Turn on "Reverse scrolling for volume and brightness"
+  (Settings > Control centre, or `[scroll] reverse_levels`). It counts on the bar, on the dock and for every volume and
+  brightness in the control centre. Lists, pages and the place in what plays scroll as they did.
 - **The control centre's controls**: the pencil at its foot (or Settings > Control centre > Arrange) lets you
   arrange them. Hidden controls wait in a panel of their own beside the control centre: drag one across to show it, or
   back to hide it, or click its "+" or "−". Drag within the control centre to order them. The panel opens on whichever side

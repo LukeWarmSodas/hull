@@ -1977,6 +1977,12 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
     Some(super::tips::Tip { text: text.into(), command, at: super::tips::above(at) })
 }
 
+/// How far scrolling by `delta` moves a slider: a volume or a brightness goes the way the settings say, the place in what plays
+/// always the same way. Pure.
+fn turned(which: Act, delta: i32, c: &config::Config) -> i32 {
+    if which == Act::Seek { delta } else { c.turn(delta) }
+}
+
 /// The wheel or two fingers over the panel: a slider, a page's list, or the pages.
 fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     let hit = hit_at(x, y).map(|h| h.0);
@@ -1985,6 +1991,7 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     let notch = delta % 120 == 0;
     if let Some(which) = hit.filter(|h| !sideways && !busy && slides(*h)) {
         // 5 a notch; two fingers move it as finely as they move.
+        let delta = turned(which, delta, &config::get());
         let cur = level_of(which);
         let mut next = cur + delta as f32 / 120.0 * 0.05;
         if notch {
@@ -3122,6 +3129,17 @@ pub fn shot_scanning(on: bool) {
     });
 }
 
+/// Its window, and the middle of the volume's slider on the screen, while that shows (`selftest items`).
+pub fn volume_at() -> Option<(HWND, (i32, i32))> {
+    with_app(|a| {
+        let q = &a.quick;
+        let (r, _) = q.hits.iter().find(|h| h.1 == Act::Volume).filter(|_| q.pres.open)?;
+        let s = q.surf.scale;
+        Some((q.hwnd, (q.origin.0 + (r.cx() * s) as i32, q.origin.1 + (r.cy() * s) as i32)))
+    })
+    .flatten()
+}
+
 /// Draws it at once (`selftest frames`).
 pub fn draw_now() {
     with_app(render);
@@ -3130,6 +3148,15 @@ pub fn draw_now() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_levels_scroll_the_other_way() {
+        let (mut c, all) = (config::Config::default(), [Act::Volume, Act::Bright, Act::AppVol(0), Act::Screen(0)]);
+        assert!(all.iter().all(|a| turned(*a, 120, &c) == 120));
+        c.reverse_levels = true;
+        assert!(all.iter().all(|a| turned(*a, 120, &c) == -120 && turned(*a, -3, &c) == 3));
+        assert_eq!(turned(Act::Seek, 120, &c), 120, "the place in what plays is no level");
+    }
 
     #[test]
     fn a_push_turns_one_page() {
