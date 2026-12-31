@@ -62,9 +62,16 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   `HSHELL_WINDOWACTIVATED` / `HSHELL_RUDEAPPACTIVATED`, `HSHELL_REDRAW`, `HSHELL_FLASH`). In Shell mode also `SetTaskmanWindow`, so
   Windows treats us as the task manager window.
 - Grouping: by AppUserModelID (`SHGetPropertyStoreForWindow`, `PKEY_AppUserModel_ID`), else by program path.
+  Windows' "Never combine" keeps an app's buttons side by side, Win+1 to 9 still count apps, and dragging one takes its
+  app's others along; Hull's tile for every window does the same.
 - Icons: `WM_GETICON`, then `GetClassLongPtr(GCLP_HICON)`, then the program's icon via `SHGetFileInfo`.
 - Clicks: `SetForegroundWindow` (with the `AllowSetForegroundWindow` / `AttachThreadInput` workaround when Windows refuses),
   `ShowWindow(SW_RESTORE)`, `SW_MINIMIZE`.
+- Clicks at the very edge: Windows asks the picture of a layered window whose click it is, pixel by pixel. Alpha 0 is not the
+  window's, and the click goes to whatever is below; alpha 1 of 255 is. So the islands have a trace of black (alpha 1)
+  from their middle to the screen's edge, under what is on them and nowhere else, and it runs 2 DIPs past the screen: at
+  125% and 175% the last row is otherwise covered in part only, and comes out as 0. (A shadow counts too: along the bottom,
+  where the islands have a soft one, clicks within about 20 DIPs of an island are the dock's as well.)
 - Taskbar progress, overlay badges and thumbnail buttons (`ITaskbarList3`): in Shell mode Windows sends them to the task manager
   window as `WM_USER + 64` (progress value), `+65` (progress state), `+79` (overlay icon) and so on. ManagedShell's
   `TasksService.cs` has the full table. Beside Explorer they go to Explorer only, and we do not get them.
@@ -145,6 +152,28 @@ parses the documented part only and never drops a message it cannot parse: it re
 **Known limits:** a normal window belongs to one virtual desktop, so on a second virtual desktop the user would see Explorer's
 desktop (RustyFiles' finding). Showing on every desktop needs an undocumented interface.
 
+**A menu of Hull's own on Explorer's desktop** (`sys::desk_click`, build 26300). Without a DLL in Explorer only a low-level mouse
+hook can take the right click. What was found:
+
+- `WindowFromPoint` tells the desktop from what covers it, in about 2 µs, also when the window there belongs to a program that
+  hangs: safe in the hook. Over the desktop it gives the `SysListView32`, and the `SHELLDLL_DefView` around it while the icons are
+  hidden (the list is then an invisible window, and still knows its icons).
+- Where the icons are comes from outside through `IAccessible` on that list, names included: about 0.2 ms for each icon
+  (UI Automation took 6 ms for the same ten). `accHitTest` answers for one point in at most 0.9 ms. Compared at each 24th pixel of the
+  screen, no icon was outside its rectangle. All of this waits for Explorer, so none of it is done in the hook.
+- **Explorer does not tell when icons move.** A list view of the same `comctl32` sends WinEvents when an item is added, deleted or
+  selected, none when one is moved, arranged, or given other spacing. So the places are read again when the pointer comes to
+  the desktop, after a button or the wheel was used there, and once a second while the pointer moves on it. Before that
+  is done, the click is Windows'.
+- **Press and release belong together.** The decision has to be there as the button goes down: Explorer waits for the release of a
+  press it has seen. To take every press and hand it on when an icon is under it would break dragging with the right button.
+  It is done only when Explorer names an icon at a point Hull had taken for free, which needs one to come there unheard.
+- "Show more options" is the click sent again, with Shift, which has Windows 11 show the long menu at once.
+- What the menu does is not Explorer's own background menu: that would load the other programs' menu entries into Hull. A folder is made in the
+  known folder, and Explorer's `ShellFolderView` is asked to open its name for typing; files are pasted with `IFileOperation`.
+- Windows takes a hook away with its process, so nothing has to be given back when Hull dies. While it is there every movement
+  of the mouse passes through Hull's thread, which is why it is there only while the setting is on.
+
 **Difficulty:** medium (easy for a first version; icon positions, drag and drop and context menus take the time).
 
 ### 4. Start, launcher and search
@@ -208,7 +237,7 @@ opens or advances our switcher; releasing Alt activates the chosen window; Esc c
 | External monitor brightness | DDC/CI: `GetPhysicalMonitorsFromHMONITOR` + `SetMonitorBrightness` (dxva2) | none |
 | Wi-Fi / Bluetooth on-off | WinRT `Windows.Devices.Radios.Radio` (`GetRadiosAsync`, `SetStateAsync`) | `Radio.StateChanged` |
 | Network name and status | WinRT `NetworkInformation.GetInternetConnectionProfile` | `NetworkStatusChanged` |
-| Battery | `GetSystemPowerStatus` | `RegisterPowerSettingNotification` |
+| Battery | `GetSystemPowerStatus` (`BatteryLifeTime`: seconds left; -1 while plugged in and while Windows does not know yet, as just after unplugging) | `RegisterPowerSettingNotification` |
 | Dark mode | `HKCU\...\Themes\Personalize\AppsUseLightTheme` / `SystemUsesLightTheme` + `WM_SETTINGCHANGE("ImmersiveColorSet")` broadcast | registry watch |
 | Night light, airplane mode, cast | no public API: open the Settings page (`ms-settings:nightlight`, ...) | - |
 
@@ -347,6 +376,13 @@ the safe assumption.
   (`sys::desktops::carry`). Meanwhile it carries a window property, by which the guard and `hull --restore` find it should
   Hull end. A window shown on all desktops is not hidden: `GetWindowDesktopId` names a desktop for it that is not in
   `VirtualDesktopIDs`.
+  Over several desktops each step is pressed once Windows has written the one before to that key (`RegNotifyChangeKeyValue`
+  wakes the worker), not after a fixed time. Nothing answers a press, so one without a change within 0.8 s is pressed once
+  more; since the first may only have been late, the desktop is looked at again at the end, and a step too many is taken
+  back. This loses no step, but is not faster: Windows does one desktop after another and keeps the presses that come
+  sooner. Measured with `hull selftest desktops --five` (build 26300, animations on, the middle of six): one step 217 ms,
+  four 1937 ms; with a fixed 180 ms between the presses 219 and 1962 ms. The first is written after about 0.2 s, each one
+  after it 0.55 to 0.6 s later. What Hull can do is show the desktop asked for at once.
 - Now playing: `GlobalSystemMediaTransportControlsSessionManager` on a worker, polled once a second while the control
   centre is open.
 - One UI thread owns every window, the shell hook and the keyboard hook, and runs the message loop. Slow work (search index,
@@ -422,6 +458,15 @@ the safe assumption.
   a new tab in an existing window instead of a new window.
 - **Hull's own cost** (release build, taskbar, desktop, pop-ups, search index, notification polling): 11 MB private
   memory, 49 MB working set (mostly shared system DLLs and the wallpaper), 18 threads, a 583 KB program.
+- **The processor's speed** is not what `CallNtPowerInformation(ProcessorInformation)` calls `CurrentMhz`: on this PC that
+  stays at the 2000 MHz it is made for while it runs at 4200. Task Manager's number is two performance counters
+  multiplied, `\Processor Information(_Total)\% Processor Performance` (above 100% when it goes beyond) and `Processor
+  Frequency`; it agrees with Windows' `Actual Frequency` for the same seconds. `PdhAddEnglishCounterW` takes these
+  names in every language. Opening them takes 0.1 s once, a reading 0.2 to 0.5 ms, so they are open only while the
+  processor's item or page shows. Reading and writing speed of the disks (`\PhysicalDisk(_Total)\Disk Read Bytes/sec`)
+  would come the same way; Hull does not show it.
+- **Free memory** is `ullAvailPhys`, the same as the counter `\Memory\Available Bytes` and Task Manager's "Available": what
+  Windows keeps of files there counts as free.
 
 ### Found while building Settings and fixing the first live run (11 Dec)
 
@@ -454,10 +499,32 @@ the safe assumption.
   and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
+- **Windows says when a window changes screens.** The shell hook has `HSHELL_MONITORCHANGED` (16) for it, with the window,
+  however it got there. Documented for `RegisterShellHookWindow`, not seen here (one screen), so Hull
+  also looks again at the end of every window drag, and every third second as before.
+- **Past an edge there can be another screen.** A bar that hides by sliding past its edge lands on the screen that
+  begins there (issue 43). With more than one screen, only the part on its own screen is handed to Windows, with
+  `pptSrc` of `UpdateLayeredWindowIndirect`. Hidden, one pixel is left of it, wholly transparent: `WindowFromPoint` goes
+  through that to the strip that wakes the bar (seen on a desktop of the test's own).
+- **`WM_DPICHANGED` can come while Hull draws.** Moving a window onto a screen with another scaling sends it, not posts
+  it. Hull's state is in use just then, and placing the dock without it put a hidden dock back in its resting place with
+  nothing to draw it again. It is placed afterwards now. Read from the code, not seen (one screen): it needs a dock that
+  slides onto, or nearest to, a screen with another scaling. Only the main dock and bar did this.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it
   is Hull's own, so it shows in the dock and Alt+Tab. Its header drags it (`HTCAPTION` outside the controls).
+- **Windows snaps only what can be resized.** Without `WS_THICKFRAME` and `WS_MAXIMIZEBOX` neither the screen's edges nor
+  Win+arrows do anything with a window (issue 48). Settings has both, and no frame: `WM_NCCALCSIZE` and `WM_NCPAINT`
+  answer 0. Tried on a desktop of a test's own:
+  - Maximized it would lie 12 pixels past every edge (at 200%), for the frame it does not have. `WM_GETMINMAXINFO` says the
+    work area instead.
+  - Its extended frame bounds are its window rectangle: a place given to it is filled to the pixel, with no invisible
+    border to add back. So the margin for its shadow goes while it is there.
+  - `SW_RESTORE` brings it back to where `UpdateLayeredWindowIndirect` had put it, as after `SetWindowPos`. Minimized from a
+    half it comes back to that half.
+  - Windows does not know of the places Hull's layouts give. So Hull brings the earlier size back itself, for every place,
+    before the drag begins (`DragDetect`, then the press goes on to `DefWindowProc`).
 - **Settings file.** Plain TOML (a small reader, no crate), at `%APPDATA%\Hull\hull.toml`. Hull checks its modification
   time once a second and applies a change live; take-over parts apply on restart.
 - **Where the file lands.** Processes started by the Claude desktop app may see a private copy of `%APPDATA%` and of
