@@ -20,7 +20,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, w};
+use windows::core::w;
 
 use super::anim::{Glow, Presence, Tween};
 use super::commands::{self, COMMANDS};
@@ -31,7 +31,7 @@ use super::menu::{self, Entry};
 use super::{gdi, with_app};
 use crate::util;
 use board::Board;
-use crate::sys::limits;
+use crate::sys::{limits, sign_in};
 use model::{P_CONTROL, P_LAYOUT, P_LIMITS, What};
 pub use model::{PAGES, UPDATES, page_of};
 use picture::Picture;
@@ -360,13 +360,12 @@ pub fn open() {
     let Some(hwnd) = with_app(|a| a.settings.hwnd) else { return };
     super::close_popups_except(hwnd);
     super::welcome::make_way(true);
-    let signed = sign_in_enabled();
+    ask_sign_in();
     let programs = super::topbar::tray_programs();
     with_app(|a| {
         let saved = config::get().settings_size;
         let size = fit((saved.0 as f32, saved.1 as f32), room(&a.settings));
         let st = &mut a.settings;
-        st.s.sign_in = signed;
         st.s.tray_programs = programs;
         st.s.ask_delete = false;
         if !st.s.pres.open {
@@ -503,26 +502,25 @@ pub fn close() {
 
 // ------------------------------------------------------------------------------------------------------- start at sign-in
 
-const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-
-pub fn sign_in_enabled() -> bool {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
-    let mut size = 0u32;
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Hull"), RRF_RT_REG_SZ, None, None, Some(&mut size)).is_ok() }
+/// Asks whether Hull starts at sign-in, off the UI thread, and shows it.
+fn ask_sign_in() {
+    super::spawn("hull-sign-in", || {
+        let on = sign_in::enabled();
+        super::ui_call(move || {
+            with(|s| s.sign_in = on);
+        });
+    });
 }
 
 fn set_sign_in(on: bool) {
-    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
-    unsafe {
-        if on {
-            let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-            let v: Vec<u16> = format!("\"{exe}\"").encode_utf16().chain([0]).collect();
-            let _ = RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Hull"), REG_SZ.0, Some(v.as_ptr() as *const _), (v.len() * 2) as u32);
-        } else {
-            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN), w!("Hull"));
+    // Shown at once, and put right by what came of it.
+    with(|s| s.sign_in = on);
+    super::spawn("hull-sign-in", move || {
+        if let Err(e) = sign_in::set(on) {
+            super::ui_call(move || super::island::hint(icon::WARN, e));
         }
-    }
-    crate::log!("settings: start at sign-in {on}");
+        ask_sign_in();
+    });
 }
 
 // --------------------------------------------------------------------------------------------------------------- changes
@@ -617,9 +615,7 @@ fn act(c: Ctl) {
             refresh();
         }
         Ctl::Toggle("sign_in") => {
-            set_sign_in(!sign_in_enabled());
-            let on = sign_in_enabled();
-            with(|s| s.sign_in = on);
+            set_sign_in(!with(|s| s.sign_in).unwrap_or(false));
         }
         Ctl::Toggle(key) => apply(|c| model::flip(c, key)),
         Ctl::Seg(key, i) => {

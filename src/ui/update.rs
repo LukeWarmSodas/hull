@@ -209,7 +209,6 @@ fn wait_an_hour() {
 /// `quietly`: only if still nobody is there once it is downloaded.
 fn install(v: Version, quietly: bool) {
     set(State::Installing(v));
-    let sign_in = settings::sign_in_enabled();
     spawn("hull-update", move || {
         let next = match update::fetch(v) {
             Ok(_) if quietly && update::untouched_for() < AWAY => State::Available(v),
@@ -220,7 +219,7 @@ fn install(v: Version, quietly: bool) {
                 }
                 update::mark_told(Told::Putting, v);
                 ui_call(move || TOLD.with(|t| t.set(Some((Told::Putting, v)))));
-                State::Failed(update::install(&setup, sign_in), Some(v))
+                State::Failed(update::install(&setup, crate::sys::sign_in::enabled()), Some(v))
             }
             Err(why) if quietly => {
                 crate::log!("update: {why}; again in an hour");

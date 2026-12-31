@@ -419,6 +419,7 @@ pub fn run(opts: Options) {
     if opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots") {
         crate::ipc::serve();
         update::start();
+        sys::sign_in::start();
         spawn("hull-launcher", crate::cli::refresh_launcher);
     }
     crate::log!("ready");

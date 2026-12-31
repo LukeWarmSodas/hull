@@ -89,7 +89,7 @@ pub fn fetch(v: Version) -> Result<PathBuf, String> {
 }
 
 /// Runs the installer, silently. It stops this Hull, so this returns only when it failed. `sign_in`: whether Hull starts at
-/// sign-in, which the installer would otherwise set as it was when Hull was first installed.
+/// sign-in, which the installer would otherwise set as it was when Hull was first installed (it leaves a task that does it alone).
 pub fn install(setup: &Path, sign_in: bool) -> String {
     let tasks = if sign_in { "/TASKS=signin" } else { "/TASKS=" };
     match std::process::Command::new(setup).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/KEEPPATH=1", tasks]).status() {
