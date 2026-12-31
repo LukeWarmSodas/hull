@@ -1357,6 +1357,38 @@ fn follows_the_dock(window: HWND) {
     unsafe {
         let _ = ShowWindow(window, SW_RESTORE);
     }
+
+    // Somebody sets another area, and Explorer leaves it so.
+    let right = area();
+    let mut all = RECT { left: 0, top: 0, right: w, bottom: h };
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut all as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    let set = area() == all;
+    let since = Instant::now();
+    let put = wait_until(5000, || area() == right);
+    check("an area that stays wrong is put right", set && put, format!("set {set}, after {} ms", since.elapsed().as_millis()));
+
+    // Explorer's hidden taskbar takes its strip at the bottom again: the dock still goes to the very edge, not above it.
+    let to = |edge| {
+        let mut c = ui::config::Config { dock_auto_hide: false, dock_reserve: true, bar_auto_hide: false, bar_reserve: true, ..own.clone() };
+        c.set_edge(true, edge);
+        ask(move || ui::config::preview(&c));
+    };
+    to(Edge::Left);
+    std::thread::sleep(Duration::from_millis(1500));
+    if let Some(tray) = sys::appbar::explorer_taskbars().into_iter().find(|t| util::class_name(*t) == "Shell_TrayWnd") {
+        use windows::Win32::UI::Shell::{ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
+        let mut d = APPBARDATA { cbSize: std::mem::size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
+        unsafe {
+            SHAppBarMessage(ABM_SETSTATE, &mut d);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    to(Edge::Bottom);
+    std::thread::sleep(Duration::from_millis(300));
+    let dock = ask(|| ui::with_app(|a| ui::taskbar::rest(a))).flatten().unwrap_or_default();
+    check("the dock goes to the edge though Explorer took its strip back", dock.bottom == h, format!("dock ends at {}, screen at {h}", dock.bottom));
     ask(move || ui::config::preview(&own));
     std::thread::sleep(Duration::from_millis(1500));
 }
