@@ -558,8 +558,8 @@ On a touch screen (a tablet, a handheld, a laptop's) fingers do what they do on 
 
 A dock that was swiped in goes after four seconds, when something else is touched, or when it is pushed back to its edge. The
 app under it is not told: it keeps the keyboard until something on the dock is opened. Windows opens Start for a swipe up from
-the bottom edge, and Hull knows of no setting that keeps it from that. So it closes that one again, and opens nothing in its place, so
-it can be seen for a moment. Where nothing hides at the bottom edge, such a swipe opens Hull's search, as Start would come.
+the bottom edge, and Hull knows of no setting that keeps it from that. So it closes that one again, and it can be seen for a
+moment. Nothing opens in its place: the search is for the Windows key and the start button, also the touch keyboard's Windows key.
 
 Three things are up to the game. In **exclusive full screen** a game draws straight to the screen and nothing can lie over it,
 or it is minimized when Start comes: choose borderless (also called windowed full screen) in its settings. The first touch lands

@@ -23,7 +23,7 @@
 //! - `fullscreen`: a test window covers the screen as games do; the dock, the bar and the island hide, stay hidden, and come
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `touch`: with fingers Windows makes for it, taps, holds and scrolling on the dock, the search and the notifications; and
-//!   the dock swiped in over a test window that covers the screen as games do. About 90 s.
+//!   the dock swiped in over a test window that covers the screen as games do. About 40 s.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
@@ -2226,16 +2226,21 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     wait_until(1500, || !visible(launcher));
     focus(dummy);
     put_away();
-    // The whole of it, as far as Windows lets a made finger go.
+    // The whole of it: Windows opens Start by itself for a made finger too, and the screen's raw input says nothing of it.
+    let look = std::thread::spawn(|| {
+        let mut seen = (false, false);
+        let end = Instant::now() + Duration::from_millis(3500);
+        while Instant::now() < end {
+            seen.0 |= start_in_front();
+            seen.1 |= visible(w!("HullLauncher"));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        seen
+    });
+    std::thread::sleep(Duration::from_millis(100));
     finger(&way((screen.left + 400, screen.bottom - 1), (screen.left + 400, screen.bottom - 420)), 0);
-    let mut seen = (false, false);
-    let end = Instant::now() + Duration::from_millis(3000);
-    while Instant::now() < end {
-        seen.0 |= start_in_front();
-        seen.1 |= visible(launcher);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    check("a made swipe from the edge never brings the search", !seen.1, format!("Windows opened Start for it: {}, the dock came: {}", seen.0, visible(dock)));
+    let (start, search) = look.join().unwrap_or_default();
+    check("a real swipe from the edge brings the dock and never the search", !search && !start_in_front() && (visible(dock) || !start) && fg() == dummy, format!("Windows opened Start for it: {start}, the dock came: {}, the search: {search}", visible(dock)));
     put_away();
     let back = swipe() && wait_until(1000, || visible(dock));
     std::thread::sleep(Duration::from_millis(450));
