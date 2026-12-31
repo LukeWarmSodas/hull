@@ -1536,7 +1536,9 @@ fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
             super::power_menu::toggle(None);
         }
         Hit::Search => {
-            super::screens::point_at(hwnd);
+            if let Some(r) = tile_rect(hwnd, Hit::Search) {
+                super::screens::anchor_at(hwnd, r, true);
+            }
             super::launcher::toggle()
         }
         Hit::Shelf => {

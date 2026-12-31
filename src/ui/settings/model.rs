@@ -327,7 +327,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "picker_left" => &["Copy", "Copy and show all", "Show all"],
         "picker_right" => &["Show all", "Copy", "Cancel"],
         "search_web" => &["Off", "Google", "DuckDuckGo", "Bing", "Brave"],
-        "search_pos" => &["Upper", "Centre", "At the dock"],
+        "search_pos" => &["Centre", "Follow icon"],
         "fahrenheit" => &["°C", "°F"],
         "remind" => &["Never", "5 min", "10 min", "15 min", "30 min"],
         "clipboard_days" => &["1 day", "1 week", "1 month", "1 year", "Always"],
@@ -353,7 +353,7 @@ fn set_delay(instant: &mut bool, ms: &mut u32, i: usize) {
 
 const NOTE_POS: [&str; 3] = ["top", "top-right", "bottom-right"];
 const ALIGN: [&str; 3] = ["start", "center", "end"];
-const SEARCH_POS: [&str; 3] = ["top", "center", "dock"];
+const SEARCH_POS: [&str; 2] = ["center", "icon"];
 const SHELF: [&str; 3] = ["auto", "always", "off"];
 const PICK_LEFT: [&str; 3] = ["copy", "both", "values"];
 const PICK_RIGHT: [&str; 3] = ["values", "copy", "cancel"];
@@ -418,7 +418,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "tray" => c.tray = if i == 1 { "all" } else { "windows" }.into(),
         "text_size" => c.text_size = SIZES[i.min(3)],
         "search_web" => c.search_web = if i == 0 { "off" } else { config::ENGINES[(i - 1).min(3)].0 }.into(),
-        "search_pos" => c.search_position = SEARCH_POS[i.min(2)].into(),
+        "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
         "remind" => c.remind = REMIND[i.min(4)],
         "clipboard_items" => c.clipboard_items = CLIP_ITEMS[i.min(4)],
@@ -770,7 +770,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 Row::Head("Search"),
                 toggle("search_everywhere", "Files on every disk", "Beside your own folders, everything Windows keeps an index of. More places are added in Windows' own settings, under Searching Windows.", "search find files drives index"),
                 seg("search_web", "Search the web with", "The last row of a search opens your browser with it. Nothing is sent before you choose it.", "search engine google duckduckgo bing brave internet"),
-                seg("search_pos", "Opens", "Where on the screen the search opens. Upper: a little under the top. Centre: in the middle. At the dock: against the dock, as Windows' Start is; in the middle when the dock is at a side.", "search position place where centre center middle bottom top start menu"),
+                seg("search_pos", "Opens", "Where the search opens. Centre: in the middle of the screen. Follow icon: beside the search icon, or the start button when there is none, wherever you put it.", "search position place where centre center middle icon start button menu dock bar"),
                 Row::Head("Clipboard"),
                 toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
