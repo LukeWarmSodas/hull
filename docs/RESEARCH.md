@@ -451,7 +451,7 @@ the safe assumption.
   it left a maximized window under a dock that went to another edge.
 - **Explorer's taskbar gives up its strip before the bars ask.** Asked while it still holds the bottom edge, the dock is
   put above it, and Explorer moves every window off both strips until the next answer. So it is set to auto-hide first,
-  and again before each strip is asked for (Explorer can drop the state).
+  and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the

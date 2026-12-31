@@ -80,8 +80,9 @@ unsafe fn say(message: u32, abd: &mut APPBARDATA) -> usize {
 
 /// Registers `hwnd` as an appbar of `size` on an edge of one screen (`monitor`, pixels) and returns its rectangle.
 pub fn register_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, monitor: RECT) -> RECT {
-    // Registered afresh: its strip is set again.
+    // Registered afresh: its strip is set again, and Explorer's own is looked at whenever that was last.
     GIVEN.with(|g| g.borrow_mut().remove(&(hwnd.0 as isize)));
+    LOOKED.with(|l| l.set(None));
     unsafe {
         let mut abd = appbar_data(hwnd, RECT::default(), callback, edge);
         say(ABM_NEW, &mut abd);
@@ -92,12 +93,18 @@ pub fn register_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, monitor: RE
 thread_local! {
     /// The strip each appbar of ours was last given.
     static GIVEN: std::cell::RefCell<std::collections::HashMap<isize, RECT>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// When `place_on` last looked whether Explorer's taskbar still gives its strip up.
+    static LOOKED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// Asks again for the strip on one screen.
 pub fn place_on(hwnd: HWND, edge: Edge, size: i32, callback: u32, m: RECT) -> RECT {
-    // Explorer's hidden taskbar gives its strip up first: asked while it holds it, the bar would be put beside it.
-    hold_strip();
+    // Explorer's hidden taskbar gives its strip up first: asked while it holds it, the bar would be put beside it. Once a
+    // second at most: giving it up moves the bars, which ask again, and would go on if Explorer did not keep to it.
+    if LOOKED.with(|l| l.get()).is_none_or(|t| t.elapsed().as_millis() >= 1000) {
+        LOOKED.with(|l| l.set(Some(std::time::Instant::now())));
+        hold_strip();
+    }
     let key = hwnd.0 as isize;
     let last = GIVEN.with(|g| g.borrow().get(&key).copied());
     let (rc, given) = settle(edge, size, m, last, |message, rc| unsafe {

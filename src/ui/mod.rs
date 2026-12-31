@@ -951,6 +951,20 @@ pub fn shell_work_area() {
     sys::mode::set_work_area(free_area());
 }
 
+/// An area for windows that is not as it should be: since when it was seen so, how it is and how it should be.
+type Wrong = (std::time::Instant, RECT, RECT);
+
+/// Whether the area is still as wrong as it was seen to be a tick of the clock ago, and what to remember of it. Pure.
+fn still_wrong(seen: Option<Wrong>, work: RECT, want: RECT, now: std::time::Instant) -> (Option<Wrong>, bool) {
+    if taskbar::same(&work, &want) {
+        return (None, false);
+    }
+    match seen {
+        Some((since, a, b)) if taskbar::same(&a, &work) && taskbar::same(&b, &want) => (seen, now.duration_since(since).as_millis() >= 900),
+        _ => (Some((now, work, want)), false),
+    }
+}
+
 /// With Explorer's taskbar hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
 /// or the screen's edge when it hides. Explorer works it out from the strips it gave (`appbar`); while it is behind (its
 /// taskbar still held the bottom edge, or it did not answer), maximized windows would stop at an empty strip: put it right.
@@ -972,8 +986,13 @@ pub fn beside_work_area() {
         u.set(v);
         v
     });
-    // While a full-screen app covers the dock, the strip is left as it is.
+    thread_local! {
+        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
+        static SEEN: std::cell::Cell<Option<Wrong>> = const { std::cell::Cell::new(None) };
+    }
+    // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
     if !with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) {
+        SEEN.with(|s| s.set(None));
         return;
     }
     let free = free_area();
@@ -990,27 +1009,14 @@ pub fn beside_work_area() {
     // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
     // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
     // is put right, and no more than ten times a minute, so the two never chase each other.
-    thread_local! {
-        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
-        static SEEN: std::cell::Cell<Option<(std::time::Instant, (i32, i32, i32, i32))>> = const { std::cell::Cell::new(None) };
-    }
-    if taskbar::same(&work, &want) {
-        // Right again: a wrong one seen later is a new one, however it looks.
-        SEEN.with(|s| s.set(None));
-    } else {
-        let now = std::time::Instant::now();
-        let is = (work.left, work.top, work.right, work.bottom);
+    let now = std::time::Instant::now();
+    let (seen, stayed) = still_wrong(SEEN.with(|s| s.get()), work, want, now);
+    SEEN.with(|s| s.set(seen));
+    if stayed {
         let go = MADE.with(|m| {
             let mut m = m.borrow_mut();
             m.retain(|t| now.duration_since(*t).as_secs() < 60);
-            let stayed = match SEEN.with(|s| s.get()) {
-                Some((since, r)) if r == is => now.duration_since(since).as_millis() >= 900,
-                _ => {
-                    SEEN.with(|s| s.set(Some((now, is))));
-                    false
-                }
-            };
-            let go = m.len() < 10 && stayed;
+            let go = m.len() < 10;
             if go {
                 m.push(now);
                 SEEN.with(|s| s.set(None));
@@ -1438,6 +1444,24 @@ mod tests {
         assert!(comes_back(&away, &[one], dock), "one that cannot be minimized");
         assert!(!comes_back(&away, &[one], one), "one that was opened again");
         assert!(!comes_back(&away, &[new], dock) && !comes_back(&away, &[new], new), "a new one");
+    }
+
+    #[test]
+    fn explorer_has_a_second_to_set_the_area_itself() {
+        let area = |bottom| RECT { left: 0, top: 0, right: 1920, bottom };
+        let (is, want, other) = (area(1080), area(1020), area(1000));
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let (seen, go) = still_wrong(None, is, want, at(0));
+        assert!(seen.is_some() && !go, "just seen");
+        assert!(!still_wrong(seen, is, want, at(500)).1, "Explorer may still be at it");
+        assert!(still_wrong(seen, is, want, at(1000)).1, "it stayed wrong");
+        assert!(still_wrong(seen, want, want, at(1000)).0.is_none(), "right again: forgotten");
+        // Another wrong one, or a dock that went somewhere else meanwhile: a second from then.
+        for (is, want) in [(other, want), (is, other)] {
+            let (seen, go) = still_wrong(seen, is, want, at(1000));
+            assert!(!go && !still_wrong(seen, is, want, at(1500)).1 && still_wrong(seen, is, want, at(2000)).1);
+        }
     }
 
     #[test]
