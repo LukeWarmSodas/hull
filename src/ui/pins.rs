@@ -58,9 +58,10 @@ pub fn is_store(pin: &str) -> bool {
 
 /// A file's path: a program, mostly. What is neither this nor a Store app is something else of "All apps", kept by the
 /// name the shell has for it: a game's shortcut from Steam (`steam://rungameid/1`), a console, a help file. Such a pin
-/// starts its app; the app's windows have a program of their own and stand beside it. Pure.
+/// starts its app; the app's windows have a program of their own and stand beside it. A program on another PC
+/// (`\\nas\tools\app.exe`) is a program too. Pure.
 pub fn is_program(pin: &str) -> bool {
-    matches!(apps::classify(pin), Target::Path(_))
+    pin.starts_with(r"\\") || matches!(apps::classify(pin), Target::Path(_))
 }
 
 /// What pinning a window keeps: its Store app's ID for a Store app, else its program's path. None for Hull's own windows
@@ -194,6 +195,8 @@ mod tests {
         let game = "steam://rungameid/1";
         assert!(!is_store(game) && !is_program(game));
         assert!(is_program(r"C:\Windows\notepad.exe") && !is_program("Calc_8!App") && is_store("Calc_8!App"));
+        assert!(is_program(r"\\nas\tools\app.exe"), "one on another PC is started by its path");
+        assert!(!is_program(r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe"), "the shell's own name for one");
         let index = vec![
             Entry { name: "A game".into(), target: apps::classify(game), is_app: true, link: None },
             Entry { name: "Notes".into(), target: apps::classify(r"{6D80}\Notes\notes.exe"), is_app: true, link: Some((r"C:\Notes\notes.exe".into(), String::new())) },
