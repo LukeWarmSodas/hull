@@ -90,6 +90,7 @@ you want them.
 |---|---|
 | **Notifications** | Slide out of the clock and collect behind the bell. Do not disturb, and a dot on the app's tile |
 | **Task View** | Every window, live, and your virtual desktops |
+| **Windows across desktops** | <kbd>Win</kbd> <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> take the window in front to that desktop, and you with it |
 | **Alt+Tab** | With live previews, and <kbd>Alt</kbd> <kbd>`</kbd> for one app's windows. Type to narrow it, 1 to 9 to go there, <kbd>Delete</kbd> to close one |
 | **Snap layouts** | <kbd>Win</kbd> <kbd>Z</kbd>, or drag a window to the top |
 | **Clipboard history** | <kbd>Win</kbd> <kbd>V</kbd>. Texts and pictures, with a preview and a search. Saved encrypted on your PC; what password managers mark private is skipped |

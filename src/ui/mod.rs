@@ -479,6 +479,7 @@ pub fn shutdown() {
         crate::log!("stopping took too long: ended");
         crate::util::end_process(1);
     });
+    sys::desktops::stop();
     sys::power::keep_awake(false);
     sys::clip_store::flush();
     sys::keys::uninstall();

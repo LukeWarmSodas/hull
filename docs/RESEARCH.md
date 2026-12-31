@@ -293,6 +293,12 @@ the safe assumption.
   makes every duration zero.
 - Virtual desktops: count and current one from `HKCU\...\Explorer\VirtualDesktops` (`VirtualDesktopIDs`,
   `CurrentVirtualDesktop`); moving is Ctrl+Win+Left/Right through `SendInput`, which Hull's keyboard layer lets through.
+  Taking a window to another desktop: `IVirtualDesktopManager::MoveWindowToDesktop` only moves the caller's own windows,
+  and the interface that moves any (`IVirtualDesktopManagerInternal`) is undocumented and changes with each Windows
+  release. A window belongs to the desktop it is shown on, so Hull hides it, changes the desktop and shows it again
+  (`sys::desktops::carry`). Meanwhile it carries a window property, by which the guard and `hull --restore` find it should
+  Hull end. A window shown on all desktops is not hidden: `GetWindowDesktopId` names a desktop for it that is not in
+  `VirtualDesktopIDs`.
 - Now playing: `GlobalSystemMediaTransportControlsSessionManager` on a worker, polled once a second while the control
   centre is open.
 - One UI thread owns every window, the shell hook and the keyboard hook, and runs the message loop. Slow work (search index,
