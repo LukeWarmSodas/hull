@@ -324,6 +324,7 @@ pub fn run(opts: Options) {
     let top_hwnd = app.topbar.hwnd;
     APP.with(|a| *a.borrow_mut() = Some(app));
     anim::init(tb_hwnd);
+    crate::log!("windows made");
 
     apply_config(&config::get(), true);
     topbar::start(top_hwnd);
@@ -332,6 +333,7 @@ pub fn run(opts: Options) {
     screens::sync();
     island::start();
     quick::screens_changed();
+    crate::log!("bars placed");
     if opts.open_settings {
         settings::open();
     }
