@@ -275,7 +275,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 39] = [
+pub const BAR_ITEMS: [(&str, &str); 40] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -305,6 +305,7 @@ pub const BAR_ITEMS: [(&str, &str); 39] = [
     ("record", "Screen recording"),
     ("color-picker", "Colour picker"),
     ("lock", "Lock screen"),
+    ("battery", "Battery"),
     ("cpu", "Processor"),
     ("memory", "Memory"),
     ("disk", "Disk space"),
@@ -319,7 +320,7 @@ pub const BAR_ITEMS: [(&str, &str); 39] = [
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 32] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 33] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -340,6 +341,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 32] = [
     ("record", SM),
     ("color-picker", SM),
     ("lock", SM),
+    ("battery", MS),
     ("awake", SM),
     ("search", SM),
     ("cpu", MSL),
@@ -1639,6 +1641,11 @@ mod tests {
         assert_eq!((c.item_size("cpu"), c.item_size("wifi")), (Size::Large, Size::Small), "not a size it has");
         c.set_item_size("cpu", Size::Medium);
         assert!(c.item_sizes.is_empty(), "as it comes: nothing to write down");
+        assert_eq!((sizes_offered("battery"), c.item_size("battery")), (vec![Size::Small, Size::Medium], Size::Medium), "with its number, as in the button");
+        c.set_item_size("battery", Size::Small);
+        c.set_zone("battery", Some(4));
+        let read = Config::parse(&c.to_toml());
+        assert_eq!((read.zone_of("battery"), read.item_size("battery")), (Some(4), Size::Small));
         for (id, sizes) in ITEM_SIZES {
             assert!(BAR_ITEMS.iter().any(|b| b.0 == id) && sizes.len() > 1, "{id}");
         }

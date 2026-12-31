@@ -84,7 +84,7 @@ style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
 # Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, memory, disk,
-# network, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -566,7 +566,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
-| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about 25 s |
+| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about 35 s |
 | `hull selftest desktops` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. Takes nothing over; needs two desktops, and changes between them for some seconds |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
@@ -643,6 +643,9 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   charges; on battery it is white above 20%, yellow from 20% to 10% and red below. Rest on it to read how long it lasts:
   "Battery 62%, 3 h 10 min left". The control centre says it too, at its foot and in its battery control when that is
   medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
+  It can be an item of its own too, anywhere on the bar and the dock (Settings > Layout, or dragged out of the control
+  centre): small is its picture, medium has the percentage. A click opens the control centre. On a PC without a battery
+  it is not offered and takes no room.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's

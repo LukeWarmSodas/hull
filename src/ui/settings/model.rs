@@ -57,7 +57,7 @@ pub const OLD_PAGES: [(&str, usize, Option<bool>); 12] = [
 /// What can be added to the bar and the dock, sorted for whoever looks through it: what is asked for most is first.
 pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
-    ("This PC", &["cpu", "memory", "network", "disk", "in-use", "limits"]),
+    ("This PC", &["cpu", "memory", "network", "disk", "battery", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
     ("Parts of Hull", &["search", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];
@@ -106,6 +106,11 @@ pub fn spots_for(z: Option<usize>) -> (&'static [&'static str], &'static [usize]
 /// The names of the sizes an item comes in.
 pub fn size_names(c: &Config, id: &str) -> Vec<&'static str> {
     config::sizes_offered(id).into_iter().map(|s| config::size_word(c, id, s)).collect()
+}
+
+/// Whether an item is offered on this PC: a battery only where there is one.
+pub fn offered(id: &str) -> bool {
+    id != "battery" || crate::sys::status::battery().is_some()
 }
 
 pub fn item_label(id: &str) -> &'static str {
@@ -888,7 +893,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf") && (offered(b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {

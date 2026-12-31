@@ -25,7 +25,7 @@
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
-//!   round. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
+//!   round; the battery has its place, says what Windows does and opens the control centre. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
 //!   and changes between them for some seconds.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
@@ -2060,6 +2060,7 @@ fn items() {
         }
         std::thread::sleep(Duration::from_secs(4));
         items_scrolled();
+        items_battery();
         unsafe {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -2141,6 +2142,44 @@ fn items_scrolled() {
     std::thread::sleep(Duration::from_millis(200));
     let now = volume();
     check("the volume is as it was", now.is_some_and(|v| (v.level - first.level).abs() < 0.01 && v.muted == first.muted), format!("{first:?}, now {now:?}"));
+}
+
+fn items_battery() {
+    let has = sys::status::battery().is_some_and(|b| b.percent.is_some());
+    for (host, zone) in [("bar", 2), ("dock", 4)] {
+        let mut long = Vec::new();
+        for size in [ui::config::Size::Small, ui::config::Size::Medium] {
+            items_with(move |c| {
+                (c.bar_auto_hide, c.dock_auto_hide) = (false, false);
+                c.set_item_size("battery", size);
+                c.set_zone("battery", Some(zone));
+            });
+            long.push(item_place("battery").map_or(0, |(_, r)| r.right - r.left));
+        }
+        check(&format!("the battery's item, {host}"), if has { long[0] > 0 && long[1] > long[0] } else { long == [0, 0] }, format!("a battery {has}; {} pixels small, {} medium", long[0], long[1]));
+        let Some((h, r)) = item_place("battery").filter(|_| has) else { continue };
+        let said = ask(|| ui::with_app(|a| ui::topbar::say(a, ui::topbar::Hit::Ctl("battery")).0)).flatten().unwrap_or_default();
+        let is = sys::status::battery().map(|b| b.said()).unwrap_or_default();
+        // It may have gone on by a minute or a percent since it was read.
+        check(&format!("what the battery says, {host}"), said == is || said.starts_with("Battery ") && said.contains(" left") == is.contains(" left"), format!("{said:?}, Windows now: {is:?}"));
+        let mut p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut p);
+        }
+        let open = || ask(|| ui::commands::is_open("control")).flatten() == Some(true);
+        let press = || unsafe {
+            for m in [WM_LBUTTONDOWN, WM_LBUTTONUP] {
+                let _ = PostMessageW(Some(h), m, WPARAM(0), LPARAM(((p.y as u16 as isize) << 16) | p.x as u16 as isize));
+            }
+        };
+        press();
+        let opened = wait_until(2000, open);
+        std::thread::sleep(Duration::from_millis(600));
+        press();
+        let closed = wait_until(2000, || !open());
+        check(&format!("the battery opens the control centre and closes it, {host}"), opened && closed, format!("opened {opened}, closed {closed}"));
+        std::thread::sleep(Duration::from_millis(400));
+    }
 }
 
 /// How long a frame takes: what motion has to get done between two refreshes of the screen.
