@@ -1254,9 +1254,10 @@ fn any_visible(hs: &[HWND]) -> bool {
     hs.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() })
 }
 
-/// How often Explorer's taskbar came back after Hull first hid it, and for how long in all, in the seconds Hull starts in.
+/// How often Explorer's taskbar could be seen again after Hull first hid it, and for how long in all, in the seconds Hull starts in.
 fn seen_while_starting() -> (u32, Duration) {
     let bars = sys::appbar::explorer_taskbars();
+    let any_visible = |bars: &[HWND]| bars.iter().any(|h| sys::appbar::can_be_seen(*h));
     wait_until(10_000, || !any_visible(&bars));
     let (hidden_at, mut times, mut seen, mut since) = (Instant::now(), 0, Duration::ZERO, None);
     while hidden_at.elapsed() < Duration::from_secs(4) {

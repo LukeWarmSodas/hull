@@ -9,7 +9,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, RECT};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -260,7 +260,10 @@ fn watch() {
                 return crate::log!("appbar: could not listen for Explorer's taskbar; looked at once a second");
             }
             // Shown before it was listened for.
-            explorer_taskbars().into_iter().for_each(shown);
+            for h in explorer_taskbars() {
+                shown(h);
+                clear(h);
+            }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 DispatchMessageW(&msg);
@@ -283,7 +286,65 @@ fn shown(hwnd: HWND) {
     }
     if unsafe { IsWindowVisible(hwnd) }.as_bool() && crate::util::is_explorer_window(hwnd) && hide(hwnd) {
         crate::log!("appbar: Explorer showed its taskbar; hidden again");
+        // A new Explorer's, or a new screen's.
+        clear(hwnd);
     }
+}
+
+/// What a taskbar that Hull made transparent carries, so that whoever gives it back (the guard, `hull --restore`) knows.
+const CLEAR: PCWSTR = w!("HullClear");
+
+/// Makes a taskbar of Explorer's see-through as well. Explorer hides it only when it gets to it, and it can be busy for
+/// seconds; Windows itself draws nothing of a window as transparent as this, whatever Explorer does meanwhile. Setting the
+/// style waits for Explorer: only on the thread that listens.
+fn clear(h: HWND) {
+    unsafe {
+        if GetPropW(h, CLEAR).is_invalid() {
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            // Another program's doing: it is left as it is.
+            if style & WS_EX_LAYERED.0 as isize != 0 {
+                return;
+            }
+            // Marked first: a window with the style alone is not drawn, and whoever gives it back has to know.
+            let _ = SetPropW(h, CLEAR, Some(HANDLE(1 as *mut _)));
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style | WS_EX_LAYERED.0 as isize);
+        }
+        {
+            let _held = HIDING.lock().unwrap_or_else(|e| e.into_inner());
+            if HIDDEN.load(Ordering::SeqCst) {
+                if let Err(e) = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA) {
+                    crate::log!("appbar: Explorer's taskbar could not be made transparent: {}", e.message());
+                }
+                return;
+            }
+        }
+        // Given back while Explorer was waited for.
+        solid(h);
+    }
+}
+
+/// Takes the transparency off: at once, then the style, which waits for Explorer.
+fn solid(h: HWND) {
+    unsafe {
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & !(WS_EX_LAYERED.0 as isize));
+        let _ = RemovePropW(h, CLEAR);
+    }
+}
+
+/// Takes it off where Hull put it on: this one, or one that crashed.
+fn unclear(h: HWND) {
+    if !unsafe { GetPropW(h, CLEAR) }.is_invalid() {
+        solid(h);
+    }
+}
+
+/// Whether anything of a taskbar can be seen (for the self-test).
+pub fn can_be_seen(h: HWND) -> bool {
+    let mut alpha = 255u8;
+    let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+    let given = unsafe { GetLayeredWindowAttributes(h, None, Some(&mut alpha), Some(&mut flags)) }.is_ok();
+    unsafe { IsWindowVisible(h) }.as_bool() && !(given && flags.contains(LWA_ALPHA) && alpha == 0)
 }
 
 /// Held while one of the taskbars is hidden, and while it is decided that they are given back: else the thread that listens
@@ -318,6 +379,7 @@ pub fn show_explorer_taskbar() {
     restore_strip();
     for h in explorer_taskbars() {
         set_visible(h, true);
+        unclear(h);
     }
     // Explorer re-applies its work area when told the taskbar was (re)created.
     unsafe {
