@@ -505,6 +505,10 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
+Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner` and `notes` need what only one Hull can have, so it stops for
+them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
+
 | Command | What it proves |
 |---|---|
 | `hull selftest tray` | Programs' `Shell_NotifyIcon` calls reach Hull (icon, tip, picture), a click reaches the program, removal works; an icon its program sent before Hull started, and never again, is found; `--alone` answers without Explorer, as in Shell mode |

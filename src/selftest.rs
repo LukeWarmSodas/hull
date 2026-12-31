@@ -30,6 +30,7 @@
 //!   minimized or has to start.
 //!
 //! Everything the tests change is put back: windows they open are closed, windows they move are restored, keys are released.
+//! The user's own Hull and its files are left alone, or stopped and started again (`aside`).
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
@@ -45,7 +46,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
-use crate::{sys, ui, util};
+use crate::{aside, sys, ui, util};
 
 static RESULTS: Mutex<Vec<(String, bool, String)>> = Mutex::new(Vec::new());
 
@@ -64,6 +65,11 @@ fn finish() -> ! {
     }
     let fails = r.iter().filter(|x| !x.1).count();
     println!("{} passed, {} failed", r.len() - fails, fails);
+    // Windows' Start or search that a check brought up and did not see go.
+    if ["StartMenuExperienceHost.exe", "SearchHost.exe"].contains(&exe_of(fg()).as_str()) {
+        tap(0x1B);
+    }
+    aside::tidy();
     let _ = std::io::stdout().flush();
     std::process::exit(if fails == 0 { 0 } else { 1 });
 }
@@ -139,7 +145,17 @@ fn exe_of(hwnd: HWND) -> String {
 }
 
 pub fn run(part: &str, args: &[String]) {
+    // Not the parts a test starts beside itself, nor Shell mode's, which go together and end Explorer.
+    let beside = ["tray-client", "tray-silent", "dummy", "dummy-dialog", "shelf-client", "startup-mark", "give-back"];
+    let shell_mode = ["exit-explorer", "store", "shell", "restore-explorer"];
+    if !part.is_empty() && !beside.contains(&part) {
+        aside::use_a_copy();
+        if !shell_mode.contains(&part) {
+            aside::make_room(part);
+        }
+    }
     match part {
+        "give-back" => aside::give_back(args),
         "tray" => tray(args.iter().any(|a| a == "--alone")),
         "tray-client" => tray_client(),
         "tray-silent" => tray_silent(),
