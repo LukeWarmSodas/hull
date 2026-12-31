@@ -47,7 +47,7 @@ accent = "#7c8cff"
 background = "#141417"   # panels and bars; every grey and border is mixed from it and the foreground
 foreground = "#fafafa"   # text and icons (a light background and dark foreground give a light theme)
 font = ""                # "" = Segoe UI Variable; any installed family
-corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles)
+corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles) | windows (as Windows 11's own: 8 on panels, 4 on buttons)
 mono_font = ""           # "" = JetBrains Mono
 text_size = 100          # percent, 80..130
 clock_24h = true
@@ -586,7 +586,7 @@ account whose shell is set to Hull, or exiting Explorer for a few minutes.
   colour; the space between them is see-through and click-through.
 - **floating**: one bar with a gap around it.
 - **hanging**: each part grows out of the screen's edge, flat there and rounded on the other side.
-- **bar**: one bar from edge to edge. The screen below it gets rounded corners.
+- **bar**: one bar from edge to edge. The screen below it gets rounded corners (none with `sharp` or `windows` corners).
 - **clear**: no background, only a faint shade behind the text so that it can be read on any wallpaper.
 
 On a bar in one piece (floating, bar, clear) the date and time are on the bar itself, and there is no island.

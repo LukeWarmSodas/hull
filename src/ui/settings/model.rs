@@ -312,7 +312,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "dock_style" => &["Islands", "One bar"],
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
-        "corners" => &["Sharp", "Soft", "Round"],
+        "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
         "dock_windows" => &["All windows", "This screen's"],
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top middle", "Top right", "Bottom right"],
@@ -405,7 +405,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
         "dock_align" => c.dock_align = ALIGN[i.min(2)].into(),
-        "corners" => c.corners = CORNERS[i.min(2)].0.into(),
+        "corners" => c.corners = CORNERS[i.min(CORNERS.len() - 1)].0.into(),
         "dock_windows" => c.dock_windows = if i == 1 { "here" } else { "all" }.into(),
         "osd_pos" => c.osd_pos = if i == 1 { "bottom" } else { "top" }.into(),
         "note_pos" => c.note_pos = NOTE_POS[i.min(2)].into(),
@@ -702,7 +702,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             seg("text_size", "Text size", "Every label in Hull.", "bigger smaller scale zoom"),
             toggle("clock_24h", "24-hour clock", "14:30 rather than 2:30 PM.", "time am pm"),
             Row::Head("Shape and motion"),
-            seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles.", "radius round square sharp"),
+            seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles. Windows 11: the corners Windows itself has.", "radius round square sharp windows native"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
             ];
             // Glass without Windows' blur: what is missing, right under it.
