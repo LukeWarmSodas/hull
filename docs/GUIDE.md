@@ -182,6 +182,9 @@ The Settings window has eleven pages:
 - A **small mark** says a setting was changed; click it to put that one back. **Reset page** puts the page back (pinned
   apps stay). **Undo** (Ctrl+Z) takes back the last change made in the window, and nothing that changed elsewhere since.
 - What needs a new start says so once, in a **bar along the bottom** with "Restart now".
+- **The window** snaps as any other: dragged to a side it takes that half, to the top it is maximized or goes to one of the
+  snap layouts, and Win+arrows and Win+Z move it too. It fills its place to the corners; where that is small, everything in
+  it is drawn smaller. Dragged away by its header it has its earlier size again. It always opens with its own size.
 - **Keys**: Tab and the arrows go through everything, Space or Enter presses, left and right change a choice or a slider,
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
@@ -545,8 +548,8 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner` and `notes` need what only one Hull can have, so it stops for
-them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes` and `settings` need what only one Hull can have, so it
+stops for them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
 |---|---|
@@ -559,6 +562,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
+| `hull selftest settings` | With the real mouse and keys: Settings dragged to the left, the right and the top, onto a place of Hull's layouts, and with Win+arrows: it is where any window would be, drawn to its corners, and has its own size again when it is dragged away |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
