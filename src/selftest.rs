@@ -1263,10 +1263,12 @@ fn seen_while_starting() -> (u32, Duration) {
         match (any_visible(&bars), since) {
             (true, None) => {
                 times += 1;
+                crate::log!("test: Explorer's taskbar is back");
                 since = Some(Instant::now());
             }
             (false, Some(at)) => {
                 seen += Instant::elapsed(&at);
+                crate::log!("test: Explorer's taskbar is gone");
                 since = None;
             }
             _ => {}
