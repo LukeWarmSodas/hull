@@ -476,3 +476,21 @@ the safe assumption.
   mixes of the first two and fills are the foreground at low alpha, so a light theme needs no separate colour list.
 - **Fonts change live.** DirectWrite formats are cached per (face, size, weight...); a settings change bumps a generation
   number and the cache is rebuilt with the new families and text scale on the next draw.
+
+### Touch screens (Dec 2026)
+
+- **Windows makes a mouse of a finger** for a window that passes `WM_POINTER` messages on: a tap is a click on lifting, a hold is
+  a right click, and moving is a drag from where it began; a list does not scroll, and the pointer is left where the finger was,
+  which held an auto-hidden bar out. A window has to take the whole of a touch or none of it. So Hull's message loop takes
+  fingers before their windows do and sends these what a mouse would have done. `GetCursorPos` stays the mouse's: what asks where
+  the pointer is goes through `gdi::pointer`, which answers with the finger while that was used last. Programs open their tray
+  menus at the real pointer, so for those it is put there.
+- **Swipes from the edges.** Over another program's window nobody tells Hull of fingers, and Windows keeps a swipe from an edge to
+  itself. Raw input does tell (usage page 0x0D, usage 0x04, `RIDEV_INPUTSINK`), beside what Windows and the program do with the
+  same fingers, as with the trackpad (usage 0x05): no hook, no polling, nothing in another process. The numbers are the panel's own;
+  `GetPointerDevices` says which screen it is and how that is turned.
+- **Start comes for the swipe up from the bottom**, and no setting against it was found for Windows 11 (the policies about edge
+  swipes are said to be for the left and right). Start in front is noticed as after a Windows key Hull did not hear, and asked to go with
+  Esc; for a moment it is the window in front, which must not be taken for the end of the full-screen app.
+- **Touches made by `InjectTouchInput` reach windows, not raw input**, so a self-test can tap and scroll but not swipe in from an
+  edge the way a real screen reports it.

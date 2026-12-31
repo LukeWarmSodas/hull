@@ -29,7 +29,7 @@ Hull draws on the processor, not the graphics card: that takes less memory and i
 Motion follows a few rules: what appears grows out of what it belongs to and settles like a spring, in about a third of a
 second; closing is faster than opening; what is moving and changes its mind keeps its speed; nothing is waited for (the
 search palette takes your typing from its first frame, and gives the keyboard back before it is gone); and with Windows'
-"Animation effects" off nothing moves at all. A frame draws only what moves, and nothing is drawn once it stands still. The top bar, island and dock hide while a full-screen app is in front.
+"Animation effects" off nothing moves at all. A frame draws only what moves, and nothing is drawn once it stands still. The top bar, island and dock hide while a full-screen app is in front; on a touch screen, a swipe in from its edge brings the dock over it (see [Touch](#touch)).
 
 Focus and Airplane are Hull's own: Focus keeps notifications from popping up (they still collect in the panel);
 Airplane switches both radios off and back to how they were.
@@ -144,6 +144,11 @@ three_finger_click = "search"         # none, search, notifications, control, ca
 four_finger_click = "notifications"   # desktop-next, desktop-previous, play, next, previous, volume-up, volume-down
 three_finger_left = "switch-windows"  # swipes: also _right, _up, _down, and four_finger_...
 
+[touch]
+gestures = true          # taps, holds, scrolling and swipes from the edge a hidden dock or bar is on
+larger = "touch"         # panels are a quarter larger: touch (when a finger opens them), always, off
+keyboard = true          # tapping a text field brings Windows' touch keyboard
+
 [keys]                   # only what differs from the defaults
 calendar = ["Win+C"]
 
@@ -172,7 +177,7 @@ The Settings window has eleven pages:
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
-| Shortcuts | The trackpad's taps and swipes, and every command's keys |
+| Shortcuts | The trackpad's taps and swipes, the touch screen, and every command's keys |
 | System | What Hull replaces, starting at sign-in, the `hull` command, restart and quit |
 | Updates and about | Updates, and the settings file |
 
@@ -540,12 +545,36 @@ window and quits; nothing is taken over). `--shots <folder> use-clipboard`, run 
 saved clipboard entries come back. `--shots <folder> use-settings` tries the Settings window out, only with
 `APPDATA` pointing at a folder named hull-test.
 
+## Touch
+
+On a touch screen (a tablet, a handheld, a laptop's) fingers do what they do on a phone:
+
+| Finger | What it does |
+|---|---|
+| Tap | A click, on the nearest thing when it falls just beside one. An app with several windows shows its menu, to pick one |
+| Hold | The right click: a tile's menu, a tray icon's, an app's or a file's in search, a control's. Going on from there drags it (tiles, items of the bar, pinned apps, controls) |
+| Move | Lists follow the finger and go on when it lets go; the control centre turns its pages; sliders go with it; the calendar goes to the next month; a notification, or its pop-up, is pushed aside |
+| Swipe in from the edge of a hidden dock or bar | It comes out. The dock also comes **over a full-screen app or game** |
+
+A dock that was swiped in goes after four seconds, when something else is touched, or when it is pushed back to its edge. The
+app under it is not told: it keeps the keyboard until something on the dock is opened. Windows opens Start for a swipe up from
+the bottom edge, and Hull knows of no setting that keeps it from that. So it closes that one again, and opens nothing in its place, so
+it can be seen for a moment. Where nothing hides at the bottom edge, such a swipe opens Hull's search, as Start would come.
+
+Three things are up to the game. In **exclusive full screen** a game draws straight to the screen and nothing can lie over it,
+or it is minimized when Start comes: choose borderless (also called windowed full screen) in its settings. The first touch lands
+in the game as well. And while a game runs as administrator Windows may tell no other program of its touches, as with its keys.
+
+What a finger opens is a quarter larger than with the mouse, where the screen has room, and tapping a text field brings up
+Windows' touch keyboard. Settings > Shortcuts > Touch screen has a switch for each. The shelf, the card of a screenshot and the
+colour picker leave fingers to Windows, which makes clicks of them.
+
 ## Self-tests
 
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner` and `notes` need what only one Hull can have, so it stops for
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `touch`, `banner` and `notes` need what only one Hull can have, so it stops for
 them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
@@ -559,6 +588,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. Covers the screen for some seconds at a time |
+| `hull selftest touch` | With fingers Windows makes for it: a tap opens the search and leaves the pointer where it was, lists follow the finger and go on, a tile that is held has its menu, a notification is pushed aside; over a window that covers the screen as games do, a swipe brings the dock on top, the window keeps the keyboard, the dock goes by itself, at a touch of the window or pushed back, and Windows' Start does not stay. The swipe itself is told to Hull: made fingers are not in the raw input a touch screen sends |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |

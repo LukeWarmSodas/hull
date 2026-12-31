@@ -2040,8 +2040,7 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let l = frame_of(launcher);
     let (cx, cy) = middle(l);
     let before = ask(ui::launcher::scrolled).unwrap_or_default();
-    // Its rows go up from the box, over a dock at the bottom: down brings what is above.
-    finger(&way((cx, cy - 60), (cx, cy + 60)), 0);
+    finger(&way((cx, cy + 60), (cx, cy - 60)), 0);
     let after = ask(ui::launcher::scrolled).unwrap_or_default();
     std::thread::sleep(Duration::from_millis(900));
     let rest = ask(ui::launcher::scrolled).unwrap_or_default();
