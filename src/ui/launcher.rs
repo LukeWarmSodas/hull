@@ -69,6 +69,8 @@ const TIMER_BACK: usize = 2;
 const MOST_H: f32 = INPUT_H + ROW * ROWS as f32 + GAP + FOOT;
 const SETTLES: f32 = 14.0;
 const WINDOW_H: f32 = MOST_H + M * 2.0 + SETTLES;
+/// The panel with all its rows (DIPs).
+pub const SIZE: (f32, f32) = (W, MOST_H);
 
 /// The first result's name after each search (read by the self-test).
 pub static FIRST_RESULT: Mutex<String> = Mutex::new(String::new());
@@ -278,7 +280,7 @@ pub struct Launcher {
     /// Where the caret was drawn, while nothing else moved: only that is drawn again when it blinks.
     caret_at: Option<R>,
     caret: bool,
-    surf: Surface,
+    pub surf: Surface,
     rows: Vec<(R, usize)>,
     origin: (i32, i32),
     /// The step it slides from as it opens (DIPs): from above, or from its icon.
@@ -1301,6 +1303,63 @@ fn box_pointer(hwnd: HWND, x: i32, y: i32, how: u8) -> bool {
     .unwrap_or(false)
 }
 
+pub fn is_open() -> bool {
+    with_app(|a| a.launcher.open).unwrap_or(false)
+}
+
+/// Whether a place in the window (pixels) is on the box, its sign and the room beside its words too.
+pub fn in_box(x: i32, y: i32) -> bool {
+    with_app(|a| {
+        let l = &a.launcher;
+        let ((dx, dy), f) = (l.surf.dip(x, y), l.field);
+        l.open && dy >= f.y && dy < f.bottom() && dx >= M && dx < M + W
+    })
+    .unwrap_or(false)
+}
+
+/// Whether there is something to press there.
+pub fn on(x: i32, y: i32) -> bool {
+    in_box(x, y)
+        || with_app(|a| {
+            let (dx, dy) = a.launcher.surf.dip(x, y);
+            a.launcher.rows.iter().any(|r| r.0.contains(dx, dy))
+        })
+        .unwrap_or(false)
+}
+
+/// What a finger does there.
+pub fn feel(x: i32, y: i32) -> super::touch::Feel {
+    use super::touch::{Does, Feel, Hold};
+    if in_box(x, y) {
+        return Feel { across: Does::Drag, twice: true, lights: false, ..Feel::taps() };
+    }
+    let tile = with_app(|a| {
+        let l = &a.launcher;
+        let (dx, dy) = l.surf.dip(x, y);
+        l.rows.iter().any(|r| r.1 < l.tiles.len() && r.0.contains(dx, dy))
+    });
+    Feel::list(ROW).held(if tile == Some(true) { Hold::MenuOrDrag } else { Hold::Menu })
+}
+
+/// How far the list is scrolled, in DIPs (read by the self-test).
+pub fn scrolled() -> f32 {
+    with_app(|a| a.launcher.scroll.target()).unwrap_or(0.0)
+}
+
+/// The touch keyboard has come over the lower half of the screen: the panel goes to the top, with its rows under the box.
+pub fn over_keyboard() {
+    with_app(|a| {
+        let l = &mut a.launcher;
+        if !l.open {
+            return;
+        }
+        let s = gdi::monitor_of(l.hwnd);
+        l.up = false;
+        l.origin.1 = s.top + l.surf.px(super::screens::GAP) - l.surf.px(M);
+        gdi::invalidate(l.hwnd);
+    });
+}
+
 /// Kept for the message loop: the palette has no child controls to steal keys from any more.
 pub fn pre_translate(_: &MSG) -> bool {
     false
@@ -1843,8 +1902,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     let ctrl = || unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
     let shift = || unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
     // On its way out it takes nothing any more.
-    if matches!(msg, WM_KEYDOWN | WM_CHAR | WM_SYSKEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEACTIVATE) && !with_app(|a| a.launcher.open).unwrap_or(true) {
-        return if msg == WM_MOUSEACTIVATE { LRESULT(MA_NOACTIVATE as isize) } else { LRESULT(0) };
+    if matches!(msg, WM_KEYDOWN | WM_CHAR | WM_SYSKEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEACTIVATE | WM_POINTERACTIVATE) && !with_app(|a| a.launcher.open).unwrap_or(true) {
+        return if matches!(msg, WM_MOUSEACTIVATE | WM_POINTERACTIVATE) { LRESULT(MA_NOACTIVATE as isize) } else { LRESULT(0) };
     }
     match msg {
         super::WM_HULL_REDRAW => {
@@ -2039,7 +2098,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 let max = l.extent().2;
                 let delta = if l.up { -delta } else { delta };
                 let to = (l.scroll.target() - delta / 120.0 * ROW).clamp(0.0, max);
-                l.scroll.to(to, 180, Curve::Out);
+                // A finger has the list in its hand.
+                if super::touch::scrolls() { l.scroll.set(to) } else { l.scroll.to(to, 180, Curve::Out) }
                 gdi::invalidate(hwnd);
             });
             LRESULT(0)

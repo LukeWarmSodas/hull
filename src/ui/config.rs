@@ -174,6 +174,13 @@ pub struct Config {
     pub four_click: String,
     /// What swipes with them do, in the order of `SWIPES`.
     pub swipes: [String; SWIPES.len()],
+    // [touch]
+    /// Fingers on a touch screen are Hull's to answer (off: Windows makes a mouse of them), and swipes from the edges.
+    pub touch: bool,
+    /// Panels are drawn larger: "touch" (when a finger opened them), "always", "off".
+    pub touch_size: String,
+    /// Windows' touch keyboard comes for a text field that was tapped.
+    pub touch_keyboard: bool,
     // [keys]
     /// Shortcuts that differ from the ones commands come with: command id, its chords (none: no shortcut).
     pub keys: Vec<(String, Vec<String>)>,
@@ -622,6 +629,9 @@ impl Default for Config {
             three_click: "search".into(),
             four_click: "notifications".into(),
             swipes: SWIPES.map(|s| s.comes.into()),
+            touch: true,
+            touch_size: "touch".into(),
+            touch_keyboard: true,
             keys: Vec::new(),
             keep_awake: false,
             airplane: false,
@@ -731,6 +741,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.three_click = d.three_click;
             c.four_click = d.four_click;
             c.swipes = d.swipes;
+            (c.touch, c.touch_size, c.touch_keyboard) = (d.touch, d.touch_size, d.touch_keyboard);
         }
         "notifications" => {
             c.dnd = d.dnd;
@@ -960,6 +971,10 @@ impl Config {
         for (s, v) in SWIPES.iter().zip(&self.swipes) {
             o += &format!("{} = {}\n", s.toml, q(v));
         }
+        o += "\n[touch]\n";
+        o += &format!("gestures = {}   # taps, holds, scrolling and swipes from the edge a hidden dock or bar is on\n", b(self.touch));
+        o += &format!("larger = {}   # panels are larger: touch (when a finger opens them), always, off\n", q(&self.touch_size));
+        o += &format!("keyboard = {}   # tapping a text field brings Windows' touch keyboard\n", b(self.touch_keyboard));
         o += "\n[keys]\n# Only what differs: command = [\"Win+Shift+C\", ...], [] for none. `hull keys` lists the commands.\n";
         for (id, k) in &self.keys {
             o += &format!("{id} = {}\n", l(k));
@@ -1190,6 +1205,9 @@ impl Config {
                         c.swipes[i] = s;
                     }
                 }
+                ("touch", "gestures") => c.touch = flag(),
+                ("touch", "larger") if ["touch", "always", "off"].contains(&s.as_str()) => c.touch_size = s,
+                ("touch", "keyboard") => c.touch_keyboard = flag(),
                 _ => {}
             }
         }
@@ -1491,6 +1509,7 @@ mod tests {
         (c.dock_hide_minimized, c.dock_preview_minimized) = (true, true);
         c.three_click = "control".into();
         c.swipes[3] = "volume-down".into();
+        (c.touch, c.touch_size, c.touch_keyboard) = (false, "always".into(), false);
         c.corners = "round".into();
         c.keep_awake = true;
         c.airplane = true;

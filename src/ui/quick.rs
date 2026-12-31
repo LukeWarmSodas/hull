@@ -261,7 +261,7 @@ pub struct Quick {
     pub hotspot: Option<bool>,
     pub layout: String,
     /// How the radios were before Airplane mode switched them off.
-    surf: Surface,
+    pub surf: Surface,
     hits: Vec<(R, Act)>,
     hover: Option<Act>,
     pressed: Option<Act>,
@@ -1983,7 +1983,8 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     let now = util::uptime();
     let Some((busy, detail)) = with_app(|a| (a.quick.swipe.busy(now), a.quick.detail.is_some())) else { return };
     let notch = delta % 120 == 0;
-    if let Some(which) = hit.filter(|h| !sideways && !busy && slides(*h)) {
+    // (A finger that scrolls began on it by chance: one that means it goes along it.)
+    if let Some(which) = hit.filter(|h| !sideways && !busy && slides(*h) && !super::touch::scrolls()) {
         // 5 a notch; two fingers move it as finely as they move.
         let cur = level_of(which);
         let mut next = cur + delta as f32 / 120.0 * 0.05;
@@ -2759,6 +2760,43 @@ fn hit_at(x: i32, y: i32) -> Option<(Act, f32)> {
         a.quick.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| (*h, dx))
     })
     .flatten()
+}
+
+/// What a finger does at a place of the panel.
+pub fn feel(x: i32, y: i32) -> super::touch::Feel {
+    use super::touch::{Does, Feel, Hold};
+    let hit = hit_at(x, y).map(|h| h.0);
+    let many = view::pages(&config::get().controls) > 1;
+    with_app(|a| {
+        let q = &a.quick;
+        let (dx, dy) = q.surf.dip(x, y);
+        let side = q.side.is_some_and(|s| s.contains(dx, dy));
+        // The pages go sideways, 420 of a wheel's steps to one, and what is longer than the panel up and down.
+        let list = Feel {
+            across: if many && !side && q.detail.is_none() { Does::Scroll } else { Does::Nothing },
+            along: if side || q.detail.is_some() || q.scroll_max > 0.0 { Does::Scroll } else { Does::Nothing },
+            notch: (W * 120.0 / 420.0, 60.0),
+            ..Feel::taps()
+        };
+        match hit {
+            Some(h) if slides(h) => Feel { across: Does::Drag, lights: false, ..list },
+            Some(Act::Slot(_)) => Feel::drags(),
+            Some(Act::Add(_)) => Feel { across: Does::Drag, lights: false, ..list }.held(Hold::Drag),
+            Some(Act::TodoType(_)) => Feel { across: Does::Drag, ..list },
+            Some(h) if q.detail.is_none() && !q.editing && control_of(h).is_some() => list.held(Hold::MenuOrDrag),
+            _ => list.held(Hold::Menu),
+        }
+    })
+    .unwrap_or(Feel::taps())
+}
+
+pub fn on(x: i32, y: i32) -> bool {
+    hit_at(x, y).is_some()
+}
+
+/// Whether something is typed into now: a password, or something to do.
+pub fn typing() -> bool {
+    with_app(|a| a.quick.pres.open && (a.quick.edit.is_some() || field_of(&a.quick).is_some())).unwrap_or(false)
 }
 
 /// The network whose password field shows.

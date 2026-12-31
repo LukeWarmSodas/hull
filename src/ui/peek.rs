@@ -155,11 +155,7 @@ fn dragging(p: &Peek) -> bool {
 }
 
 fn cursor() -> (i32, i32) {
-    let mut p = windows::Win32::Foundation::POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
+    gdi::pointer()
 }
 
 /// A press on a picture: past a few pixels it is dragged.
@@ -299,6 +295,8 @@ pub fn hover(on: Option<Target>) {
     if !super::config::get().dock_previews {
         return;
     }
+    // Nothing rests where a finger was.
+    let on = on.filter(|_| !super::touch::used());
     with_app(|a| {
         unsafe {
             let _ = KillTimer(Some(a.peek.hwnd), TIMER_OPEN);
@@ -629,7 +627,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             on_click(x, y, msg == WM_MBUTTONUP);
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => {
             super::request_quit();
             LRESULT(0)

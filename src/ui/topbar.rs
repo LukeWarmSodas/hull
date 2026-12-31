@@ -275,7 +275,7 @@ pub struct Topbar {
     pub tray_seen: Vec<(u32, u32, Option<u64>, bool)>,
     /// When the desktops were.
     desks_read: Option<std::time::Instant>,
-    flyout: Flyout,
+    pub flyout: Flyout,
     /// A tray icon being dragged: between the bar and the flyout, or to another place among the others.
     drag: Option<TrayDrag>,
     /// The bar's tray would take the icon being dragged, in front of the one at this place (drawn with the accent).
@@ -292,9 +292,9 @@ struct TrayDrag {
     active: bool,
 }
 
-struct Flyout {
-    hwnd: HWND,
-    surf: Surface,
+pub struct Flyout {
+    pub hwnd: HWND,
+    pub surf: Surface,
     pres: Presence,
     hits: Vec<(R, usize)>,
     hover: Option<usize>,
@@ -2034,6 +2034,13 @@ fn tray_click(i: usize, what: tray::Click, flyout: bool) {
     }
     super::trayhold::begin(util::window_pid(owner), flyout);
     let (x, y) = cursor();
+    if super::touch::used() {
+        // Most programs ask Windows where the pointer is rather than go by what they are told.
+        unsafe {
+            let _ = SetCursorPos(x, y);
+        }
+        super::touch::remember_mouse();
+    }
     tray::click(i, what, x, y);
 }
 
@@ -2120,11 +2127,7 @@ fn place_among(rects: &[RECT], pt: (i32, i32), vert: bool, per: usize) -> usize 
 }
 
 fn cursor() -> (i32, i32) {
-    let mut p = windows::Win32::Foundation::POINT::default();
-    unsafe {
-        let _ = GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
+    gdi::pointer()
 }
 
 /// Where a dragged icon would go: the place in the flyout's panel it is over, or the place among the bar's (or the dock's).
@@ -2364,6 +2367,30 @@ fn flyout_hit(x: i32, y: i32) -> Option<(usize, R)> {
     .flatten()
 }
 
+/// What a finger does at a place on a bar. `None`: it is Windows' (files are dragged off the shelf into other programs).
+pub fn feel(hwnd: HWND, x: i32, y: i32) -> Option<super::touch::Feel> {
+    use super::touch::{Does, Feel, Hold};
+    let edge = config::get().bar_edge;
+    // Towards its edge, what was swiped in goes back.
+    let back = Feel { across: if edge.vertical() { Does::Away(edge) } else { Does::Nothing }, along: if edge.vertical() { Does::Nothing } else { Does::Away(edge) }, ..Feel::taps() };
+    Some(match hit_at(hwnd, x, y).map(|h| h.0) {
+        Some(Hit::Shelf) => return None,
+        Some(Hit::Slide(_)) => Feel::drags(),
+        Some(Hit::Tray(_)) => Feel { twice: true, ..back.held(Hold::Menu) },
+        Some(_) => back.held(Hold::MenuOrDrag),
+        None => back.held(Hold::Menu),
+    })
+}
+
+pub fn on(hwnd: HWND, x: i32, y: i32) -> bool {
+    hit_at(hwnd, x, y).is_some()
+}
+
+/// Whether one of the tray's panel's icons is there.
+pub fn on_tray(x: i32, y: i32) -> bool {
+    flyout_hit(x, y).is_some()
+}
+
 unsafe extern "system" fn flyout_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         super::WM_HULL_REDRAW => {
@@ -2488,7 +2515,7 @@ pub fn slide_press(id: &'static str, r: R, x: f32) {
 pub fn slide_move(x: f32) -> bool {
     let Some((id, r)) = HELD.with(|h| h.get()) else { return false };
     // Let go where nobody told of it (another window took the pointer).
-    if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(1) } >= 0 {
+    if !super::touch::down() && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(1) } >= 0 {
         HELD.with(|h| h.set(None));
         return false;
     }
@@ -2636,7 +2663,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
@@ -2665,7 +2692,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             place(hwnd, shell, false);
             LRESULT(0)
         }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => {
             super::request_quit();
             LRESULT(0)

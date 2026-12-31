@@ -244,6 +244,7 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
     let (sel, hover, desktops) = (o.sel, o.hover, o.desktops);
     let mut hits = Vec::new();
     let mut thumbs: Vec<(usize, R)> = Vec::new();
+    let touched = super::touch::used();
     let picture = |c: &mut draw::Canvas| {
         c.rect(0.0, 0.0, sw, sh, theme::BLACK.alpha(0.62));
         // The desktops, along the top.
@@ -297,13 +298,14 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             let exe = t.exe.as_deref().map(util::file_name).unwrap_or("");
             let label = if t.title.is_empty() { exe.to_string() } else { t.title.clone() };
             c.text(&label, ir.right() + 8.0, card.y + 8.0, card.w - 72.0, 20.0, &Text::new(12.5, theme::text()).w(500));
-            if hov {
+            // A finger rests on nothing: they all show.
+            if hov || touched {
                 let xr = R::new(card.right() - 32.0, card.y + 5.0, 24.0, 24.0);
                 if hover == Some(Hit::Close(i)) {
                     c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::DANGER.alpha(0.9));
                 }
                 c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, theme::text(), 1.8);
-                hits.push((xr, Hit::Close(i)));
+                hits.push((super::touch::roomy(xr), Hit::Close(i)));
             }
             let pr = R::new(px_, py_, pw, ph);
             if t.minimized {
@@ -321,7 +323,7 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             }
             hits.push((card, Hit::Card(i)));
         }
-        c.text("Click a window to switch   ·   Esc to close", 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, ON_DARK).center());
+        c.text(if touched { "Tap a window to switch   ·   Tap beside them to close" } else { "Click a window to switch   ·   Esc to close" }, 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, ON_DARK).center());
     };
     if let Some(p) = part {
         if !o.surf.patch(p, picture) {
@@ -406,8 +408,8 @@ fn move_sel(vk: usize) {
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     // On its way out it takes nothing any more.
-    if matches!(msg, WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_MOUSEACTIVATE) && !with_app(|a| a.overview.open).unwrap_or(true) {
-        return LRESULT(if msg == WM_MOUSEACTIVATE { MA_NOACTIVATE as isize } else { 0 });
+    if matches!(msg, WM_KEYDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_MOUSEACTIVATE | WM_POINTERACTIVATE) && !with_app(|a| a.overview.open).unwrap_or(true) {
+        return LRESULT(if matches!(msg, WM_MOUSEACTIVATE | WM_POINTERACTIVATE) { MA_NOACTIVATE as isize } else { 0 });
     }
     match msg {
         super::WM_HULL_REDRAW => {

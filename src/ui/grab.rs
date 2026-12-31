@@ -36,6 +36,9 @@ thread_local! {
 /// The self test: what was read comes here, and the clipboard stays as it is.
 pub static TRYING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Its window's class (see `touch`).
+pub const CLASS: &str = "HullGrab";
+
 /// The box between two corners. Pure.
 fn between(a: (i32, i32), b: (i32, i32)) -> RECT {
     RECT { left: a.0.min(b.0), top: a.1.min(b.1), right: a.0.max(b.0), bottom: a.1.max(b.1) }
@@ -51,7 +54,7 @@ pub fn open() {
     }
     let before = unsafe { GetForegroundWindow() };
     super::close_popups_except(HWND::default());
-    let h = gdi::popup(gdi::register_class("HullGrab", Some(proc_)), WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
+    let h = gdi::popup(gdi::register_class(CLASS, Some(proc_)), WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
     if h.is_invalid() {
         return;
     }

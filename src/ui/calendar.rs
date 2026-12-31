@@ -48,7 +48,7 @@ enum Hit {
 pub struct Calendar {
     pub hwnd: HWND,
     pub open: bool,
-    surf: Surface,
+    pub surf: Surface,
     t: Tween,
     /// The month shown: (year, month 1..12).
     shown: (i32, u32),
@@ -506,6 +506,16 @@ fn hit_at(x: i32, y: i32) -> Option<Hit> {
         a.calendar.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| *h)
     })
     .flatten()
+}
+
+/// Whether there is something to press there.
+pub fn on(x: i32, y: i32) -> bool {
+    hit_at(x, y).is_some()
+}
+
+/// Whether an appointment is typed now.
+pub fn typing() -> bool {
+    with_app(|a| a.calendar.open && a.calendar.edit.is_some()).unwrap_or(false)
 }
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

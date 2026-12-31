@@ -18,14 +18,16 @@ use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Input::*;
 use windows::core::{PCWSTR, w};
 
-/// What is known of one trackpad.
-struct Pad {
+/// What is known of one trackpad (or touch screen, see `touchscreen`).
+pub(super) struct Pad {
     /// What Windows needs to read its reports.
-    prep: Vec<u64>,
+    pub(super) prep: Vec<u64>,
     /// The link collections with a finger each (X and Y, "tip"), and the one with the count.
-    fingers: Vec<u16>,
+    pub(super) fingers: Vec<u16>,
     /// X's range: distances are parts of the pad's width.
-    width: f32,
+    pub(super) width: f32,
+    /// Y's range.
+    pub(super) height: f32,
     /// One step of Y in steps of X (a pad may count them differently).
     tall: f32,
 }
@@ -264,7 +266,7 @@ impl Touchpad {
             let hid = &ri.data.hid;
             (ri.header.hDevice, hid.bRawData.as_ptr(), hid.dwSizeHid as usize, hid.dwCount as usize)
         };
-        let pad = self.pads.entry(dev.0 as isize).or_insert_with(|| describe(dev)).as_ref()?;
+        let pad = self.pads.entry(dev.0 as isize).or_insert_with(|| (usage(dev) != Some(super::touchscreen::USAGE)).then(|| describe(dev, 3)).flatten()).as_ref()?;
         let prep = PHIDP_PREPARSED_DATA(pad.prep.as_ptr() as isize);
         let mut out = Vec::new();
         let ms = crate::util::uptime() * 1000.0;
@@ -310,18 +312,26 @@ pub fn readable() -> bool {
             return true;
         }
         for d in list[..got as usize].iter().filter(|d| d.dwType == RIM_TYPEHID) {
-            let mut info = RID_DEVICE_INFO { cbSize: std::mem::size_of::<RID_DEVICE_INFO>() as u32, ..Default::default() };
-            let mut n = info.cbSize;
-            let ok = GetRawInputDeviceInfoW(Some(d.hDevice), RIDI_DEVICEINFO, Some(&mut info as *mut _ as *mut _), &mut n) != u32::MAX;
-            if ok && (info.Anonymous.hid.usUsagePage, info.Anonymous.hid.usUsage) == (0x0D, 0x05) {
-                pads.push(describe(d.hDevice).is_some());
+            if usage(d.hDevice) == Some(0x05) {
+                pads.push(describe(d.hDevice, 3).is_some());
             }
         }
     }
     pads.is_empty() || pads.contains(&true)
 }
 
-fn describe(dev: HANDLE) -> Option<Pad> {
+/// What kind of digitizer a device is (its usage on that page), if it is one.
+pub(super) fn usage(dev: HANDLE) -> Option<u16> {
+    let mut info = RID_DEVICE_INFO { cbSize: std::mem::size_of::<RID_DEVICE_INFO>() as u32, ..Default::default() };
+    let mut n = info.cbSize;
+    unsafe {
+        let ok = GetRawInputDeviceInfoW(Some(dev), RIDI_DEVICEINFO, Some(&mut info as *mut _ as *mut _), &mut n) != u32::MAX;
+        (ok && info.dwType == RIM_TYPEHID && info.Anonymous.hid.usUsagePage == 0x0D).then_some(info.Anonymous.hid.usUsage)
+    }
+}
+
+/// How to read a device that has room for at least this many fingers in a report.
+pub(super) fn describe(dev: HANDLE, least: usize) -> Option<Pad> {
     unsafe {
         let mut n = 0u32;
         GetRawInputDeviceInfoW(Some(dev), RIDI_PREPARSEDDATA, None, &mut n);
@@ -342,7 +352,7 @@ fn describe(dev: HANDLE) -> Option<Pad> {
         if HidP_GetValueCaps(HidP_Input, vals.as_mut_ptr(), &mut k, p) != HIDP_STATUS_SUCCESS {
             return None;
         }
-        let (mut fingers, mut width) = (Vec::new(), 1.0f32);
+        let (mut fingers, mut width, mut height) = (Vec::new(), 1.0f32, 1.0f32);
         // Millimetres (or whatever it measures in) a step, along and down.
         let (mut along, mut down) = (0.0f32, 0.0f32);
         let pitch = |v: &HIDP_VALUE_CAPS| (v.PhysicalMax - v.PhysicalMin) as f32 / (v.LogicalMax - v.LogicalMin).max(1) as f32;
@@ -355,13 +365,14 @@ fn describe(dev: HANDLE) -> Option<Pad> {
             }
             if v.UsagePage == 0x01 && u == 0x31 && v.LinkCollection != 0 {
                 down = pitch(v);
+                height = height.max(v.LogicalMax as f32);
             }
         }
         // A pad that reports each finger on its own (its buffer holds fewer than a frame's fingers) would need frames put
         // together; precision trackpads send five at once.
-        crate::log!("trackpad: reads {} fingers at once", fingers.len());
+        crate::log!("{}: reads {} fingers at once", if least > 1 { "trackpad" } else { "touch screen" }, fingers.len());
         let tall = if along > 0.0 && down > 0.0 { (down / along).clamp(0.25, 4.0) } else { 1.0 };
-        (fingers.len() >= 3).then_some(Pad { prep, fingers, width, tall })
+        (fingers.len() >= least).then_some(Pad { prep, fingers, width, height, tall })
     }
 }
 
