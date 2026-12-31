@@ -47,7 +47,7 @@ accent = "#7c8cff"
 background = "#141417"   # panels and bars; every grey and border is mixed from it and the foreground
 foreground = "#fafafa"   # text and icons (a light background and dark foreground give a light theme)
 font = ""                # "" = Segoe UI Variable; any installed family
-corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles)
+corners = "soft"         # sharp (squares) | soft (rounded rectangles) | round (pills and circles) | windows (as Windows 11's own: 8 on panels, 4 on buttons)
 mono_font = ""           # "" = JetBrains Mono
 text_size = 100          # percent, 80..130
 clock_24h = true
@@ -371,9 +371,16 @@ Files anywhere else come from Windows' own index, a moment after you stop typing
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before
 you choose it. An address such as `github.com/vyeos` opens as one.
 
+The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
+a click, a drag, a double click on a word.
+
 **A right click** (or Shift+F10) on an app or a file: open, run as administrator, pin to the dock, show in folder, copy its
 path, uninstall. Uninstall asks once more and then starts the app's own uninstaller; when Hull is not sure which that is (and
 for Store apps) it opens Windows' list of apps.
+
+Every app can be pinned to the dock from there. The dock keeps a program or a Store app, and its windows gather on the
+pin. An app that is neither (a game's shortcut from Steam, a console) is kept by its name in "All apps": the pin starts
+it, and its windows stand beside the pin.
 
 ## Commands about the app in front, sound, drives and text
 
@@ -513,7 +520,7 @@ While a window that runs as administrator is in front, Windows tells Hull of no 
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
 Other commands: `hull selftest <part>` (see below), `hull probe <part>` (tries one part with no UI: mode, tasks, apps, search, audio, brightness, status,
-notify, startup, taskbars, tray, update, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
+notify, startup, taskbars, tray, update, limits, pins, all), `hull startup` (lists startup apps; `--run` starts them, Shell mode only),
 `hull settings`, `hull stop`, `hull --restore` (brings Explorer's taskbar back if anything went wrong), `hull --shots <folder>` (saves a picture of each
 window and quits; nothing is taken over). `--shots <folder> use-clipboard`, run twice with `LOCALAPPDATA` naming a folder with `hull-test` in its path, tells whether
 saved clipboard entries come back. `--shots <folder> use-settings` tries the Settings window out, only with
@@ -586,7 +593,7 @@ account whose shell is set to Hull, or exiting Explorer for a few minutes.
   colour; the space between them is see-through and click-through.
 - **floating**: one bar with a gap around it.
 - **hanging**: each part grows out of the screen's edge, flat there and rounded on the other side.
-- **bar**: one bar from edge to edge. The screen below it gets rounded corners.
+- **bar**: one bar from edge to edge. The screen below it gets rounded corners (none with `sharp` or `windows` corners).
 - **clear**: no background, only a faint shade behind the text so that it can be read on any wallpaper.
 
 On a bar in one piece (floating, bar, clear) the date and time are on the bar itself, and there is no island.

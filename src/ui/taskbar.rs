@@ -1620,7 +1620,7 @@ fn tile_menu(dock: HWND, hit: Hit) {
         } else {
             e.push(Entry::item(PIN, icon::PIN, "Pin to dock"));
         }
-        if key.as_deref().is_some_and(|k| !super::pins::is_store(k)) {
+        if key.as_deref().is_some_and(super::pins::is_program) {
             e.push(Entry::item(FOLDER, icon::FOLDER, "Show in folder"));
         }
     }
