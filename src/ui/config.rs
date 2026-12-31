@@ -140,6 +140,9 @@ pub struct Config {
     // [dock]
     /// Apps kept on the dock, in order: a program's path, or a Store app's ID (`Publisher.App_hash!App`).
     pub dock_pinned: Vec<String>,
+    // [desktop]
+    /// A right click on the empty desktop opens Hull's own menu; false: Windows'.
+    pub desktop_menu: bool,
     // [clipboard]
     /// Keep what is copied (texts and pictures), to paste again from Win+V.
     pub clipboard_history: bool,
@@ -644,6 +647,7 @@ impl Default for Config {
             take_win_keys: true,
             take_banners: true,
             take_osd: true,
+            desktop_menu: false,
         }
     }
 }
@@ -760,6 +764,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_win_keys = d.take_win_keys;
             c.take_banners = d.take_banners;
             c.take_osd = d.take_osd;
+            c.desktop_menu = d.desktop_menu;
         }
         "about" | "updates" => c.updates = d.updates,
         _ => return false,
@@ -969,6 +974,8 @@ impl Config {
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
         o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
+        o += "\n[desktop]\n";
+        o += &format!("menu = {}   # true: a right click on the empty desktop opens Hull's own menu; Windows' is its last row\n", b(self.desktop_menu));
         o += "\n[clipboard]\n";
         o += &format!("history = {}   # Win+V lists what was copied\n", b(self.clipboard_history));
         o += &format!("max_entries = {}   # 10 to 1000; pinned ones do not count\nkeep_days = {}   # 0: always; pinned ones stay\n", self.clipboard_items, self.clipboard_days);
@@ -1187,6 +1194,7 @@ impl Config {
                 ("state", "airplane_off") => c.airplane_off = arr(),
                 ("state", "settings_width") => c.settings_size.0 = v.parse().unwrap_or(880).clamp(600, 4000),
                 ("state", "settings_height") => c.settings_size.1 = v.parse().unwrap_or(700).clamp(360, 4000),
+                ("desktop", "menu") => c.desktop_menu = flag(),
                 ("clipboard", "history") => c.clipboard_history = flag(),
                 ("clipboard", "max_entries") => c.clipboard_items = v.parse().unwrap_or(c.clipboard_items).clamp(10, 1000),
                 ("picker", "format") if super::picker::FORMATS.contains(&s.as_str()) => c.picker_format = s,
@@ -1524,6 +1532,7 @@ mod tests {
         c.swipes[3] = "volume-down".into();
         c.corners = "round".into();
         c.keep_awake = true;
+        c.desktop_menu = true;
         c.airplane = true;
         c.airplane_off = vec!["wifi".into()];
         c.settings_size = (1000, 800);
@@ -1551,6 +1560,7 @@ mod tests {
         assert_eq!(c.background, 0x141417, "a short hex is ignored");
         assert_eq!(c.right, vec!["bell".to_string(), "status".to_string()]);
         assert!(c.takeover && !c.take_alt_tab, "a part off keeps the rest");
+        assert!(!c.desktop_menu, "the desktop is Windows' own until somebody says otherwise");
     }
 
     #[test]

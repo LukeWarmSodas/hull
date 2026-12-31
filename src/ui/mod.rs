@@ -33,6 +33,7 @@ pub mod item_menu;
 pub mod codes;
 pub mod commands;
 pub mod config;
+pub mod desk_menu;
 pub mod draw;
 pub mod extras;
 pub mod film;
@@ -539,6 +540,7 @@ pub fn shutdown() {
     sys::power::keep_awake(false);
     sys::clip_store::flush();
     sys::keys::uninstall();
+    sys::desk_click::stop();
     drop(VOLUME.with(|v| v.take()));
     sys::audio::unfollow_output();
     sys::tray::stop();
@@ -1215,6 +1217,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
     let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
     sys::keys::set_chords(&commands::taken(c, shell));
     apply_trackpad(c);
+    desk_menu::follow(c);
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
     with_app(|a| {

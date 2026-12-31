@@ -528,6 +528,8 @@ pub fn refresh() {
         with_app(|a| a.topbar.desks_read = Some(std::time::Instant::now()));
         sys::desktops::read()
     });
+    // On the way to another one, that one: not each that is passed.
+    let desks = (desks.0, sys::desktops::heading().unwrap_or(desks.1));
     let fg = sys::tasks::front();
     let title = if super::film::on() || sys::tasks::is_task(fg) && util::window_pid(fg) != std::process::id() { app_name(fg) } else { String::new() };
     with_app(|a| {
@@ -535,12 +537,18 @@ pub fn refresh() {
         if t.desks != desks || t.title != title {
             if t.desks.1 != desks.1 {
                 t.desk_x.to(desks.1 as f32, 260, Curve::InOut);
+                gdi::invalidate(a.taskbar.hwnd);
             }
             t.desks = desks;
             t.title = title;
             gdi::invalidate(t.hwnd);
         }
     });
+}
+
+/// The desktop that is lit, and whether its light is still on its way.
+pub fn desk_lit(a: &App) -> (usize, bool) {
+    (a.topbar.desks.1, !a.topbar.desk_x.done())
 }
 
 /// Windows' list of desktops changed.
@@ -2022,13 +2030,8 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
     };
     match hit {
         Hit::Desk(i) => {
-            let cur = with_app(|a| a.topbar.desks.1).unwrap_or(0);
-            sys::desktops::switch(i as i32 - cur as i32);
-            with_app(|a| {
-                a.topbar.desks.1 = i;
-                a.topbar.desk_x.to(i as f32, 260, Curve::InOut);
-                gdi::invalidate(a.topbar.hwnd);
-            });
+            sys::desktops::go(i);
+            refresh();
         }
         Hit::Tray(i) => {
             let what = if double { tray::Click::Double } else if right { tray::Click::Right } else { tray::Click::Left };

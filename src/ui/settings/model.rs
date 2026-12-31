@@ -263,6 +263,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "take_win_keys" => c.take_win_keys,
         "take_banners" => c.take_banners,
         "take_osd" => c.take_osd,
+        "desktop_menu" => c.desktop_menu,
         "dock_attention" => c.dock_attention,
         "wallpaper_colours" => c.wallpaper_colours,
         "search_everywhere" => c.search_everywhere,
@@ -296,6 +297,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "take_win_keys" => &mut c.take_win_keys,
         "take_banners" => &mut c.take_banners,
         "take_osd" => &mut c.take_osd,
+        "desktop_menu" => &mut c.desktop_menu,
         "dock_attention" => &mut c.dock_attention,
         "wallpaper_colours" => &mut c.wallpaper_colours,
         "search_everywhere" => &mut c.search_everywhere,
@@ -856,6 +858,8 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 v.push(toggle("take_banners", "Notification banners", "Windows' banners are kept off the screen; Hull shows them.", "toast"));
                 v.push(toggle("take_osd", "Volume and brightness pop-ups", "Hull's small pop-up instead of Windows', for the keys too.", "osd"));
             }
+            v.push(Row::Head("Desktop"));
+            v.push(toggle("desktop_menu", "Hull's menu on the desktop", "A right click on an empty part of the desktop opens a short menu of Hull's own: new folder, paste, display settings, personalise and Hull settings. Its last row opens Windows' full menu, and so does Shift with the click. Files and folders keep Windows' menu.", "right click context menu wallpaper background"));
             v.push(Row::Head("Hull itself"));
             v.push(toggle("sign_in", "Start when I sign in", "Windows starts Hull as soon as you sign in. Task Manager's list of startup apps does not show it.", "startup boot login autostart"));
             v.push(toggle("cli_path", "The hull command in terminals", "Adds Hull's folder to your PATH, so a new terminal (or an agent) can run hull. Start with: hull help.", "command line cli path"));
@@ -949,8 +953,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 82] = [
-        "reverse_levels", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 83] = [
+        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
@@ -1086,6 +1090,17 @@ mod tests {
         for q in ["reverse scrolling", "wheel volume", "brightness natural scroll", "trackpad invert"] {
             assert!(find(q, &Config::default(), &st.s, &[]).iter().any(|r| matches!(r, Row::Set(s) if s.key == "reverse_levels")), "{q}");
         }
+    }
+
+    #[test]
+    fn the_desktop_menu_is_found() {
+        let (c, st) = (Config::default(), crate::ui::settings::Settings::create());
+        for q in ["right click menu", "desktop menu", "context"] {
+            let v = find(q, &c, &st.s, &[]);
+            assert!(v.iter().any(|r| matches!(r, Row::Set(s) if s.key == "desktop_menu")), "{q}");
+        }
+        let mut c = other();
+        assert!(c.desktop_menu && config::reset_page(&mut c, "system") && !c.desktop_menu);
     }
 
     #[test]

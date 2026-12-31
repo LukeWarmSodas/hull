@@ -27,8 +27,11 @@
 //! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
 //!   round; the battery has its place, says what Windows does and opens the control centre; the
 //!   processor's speed is read while its page or its item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
-//! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
-//!   and changes between them for some seconds.
+//! - `desktops [--five]`: a window of another program is taken to the next desktop and back, and the time to switch one and
+//!   several desktops is measured. Takes nothing over; needs two desktops, and changes between them for half a minute.
+//!   `--five` opens what is missing of five, for four steps at once, and closes it again.
+//! - `desktop-menu`: with the real mouse, a right click on the empty desktop opens Hull's menu, and Windows' where it should;
+//!   how long each takes. Minimizes every window meanwhile, and changes no files.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
 //!   minimized or has to start.
 //!
@@ -191,7 +194,8 @@ pub fn run(part: &str, args: &[String]) {
         "picker" => picker(),
         "swipes" => swipes(),
         "items" => items(),
-        "desktops" => desktops(),
+        "desktops" => desktops(args.iter().any(|a| a == "--five")),
+        "desktop-menu" => desktop_menu(),
         "desktops-away" => {
             if let Some((to, _)) = next_desktop() {
                 let _ = util::with_mta(|| sys::desktops::carry(unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() }, to));
@@ -204,7 +208,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops | dock | items | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | items | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -2755,7 +2759,7 @@ fn next_desktop() -> Option<(usize, usize)> {
 }
 
 /// A window of another program is taken to the next desktop and back, the way the shortcut does it.
-fn desktops() {
+fn desktops(five: bool) {
     let (mut dummy, out) = helper("dummy-dialog");
     let win = || unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
     if !wait_until(10_000, || out.lock().unwrap().iter().any(|l| l == "ready") && !win().is_invalid()) {
@@ -2766,7 +2770,94 @@ fn desktops() {
         println!("one desktop: taking a window to another is not tried");
     }
     let _ = dummy.kill();
+    desktop_times(five);
     finish();
+}
+
+/// How long it takes from asking for a desktop until Windows says it is there (its slide goes on a little longer), for one step
+/// and for four, or for as many as there are.
+fn desktop_times(five: bool) {
+    let (had, home) = sys::desktops::read();
+    // Windows' own keys: a new one comes after the last and is gone to; closing the one shown goes back to its neighbour.
+    let windows = |vk: u16| {
+        press(0xA2, false, 0);
+        press(WIN, false, 0);
+        tap_unheard(vk);
+        press(WIN, true, 0);
+        press(0xA2, true, 0);
+    };
+    // How many are open meanwhile: only what surely came of it is closed again.
+    let mut now = had;
+    if five {
+        for n in had..5 {
+            windows(0x44);
+            if !wait_until(3000, || sys::desktops::read() == (n + 1, n)) {
+                break;
+            }
+            now = n + 1;
+            std::thread::sleep(Duration::from_millis(800));
+        }
+    }
+    let n = sys::desktops::read().0;
+    if n > 1 {
+        for steps in if n > 2 { vec![1, (n - 1).min(4)] } else { vec![1] } {
+            let mut times = Vec::new();
+            let mut lost = 0;
+            for round in 0..8 {
+                let want = if round % 2 == 0 { 0 } else { steps };
+                // The first only goes to where the others begin.
+                match time_to_desktop(want) {
+                    Some(ms) if round > 1 => times.push(ms),
+                    None => lost += 1,
+                    _ => {}
+                }
+            }
+            times.sort();
+            let middle = times.get(times.len() / 2).copied().unwrap_or_default();
+            check(&format!("{steps} step(s) between desktops, none lost or too many"), lost == 0, format!("{middle} ms in the middle of {times:?}, {lost} did not end where asked"));
+        }
+        if n < 5 {
+            println!("{n} desktops: four steps at once need five (--five opens them meanwhile)");
+        }
+    }
+    while now > had && sys::desktops::read().0 == now {
+        if time_to_desktop(now - 1).is_none() {
+            break;
+        }
+        windows(0x73);
+        if !wait_until(3000, || sys::desktops::read().0 == now - 1) {
+            break;
+        }
+        now -= 1;
+        std::thread::sleep(Duration::from_millis(800));
+    }
+    let _ = time_to_desktop(home);
+    if five {
+        let now = sys::desktops::read();
+        check("the desktops are as they were", now == (had, home), format!("{} desktops, on {}; before {had}, on {}", now.0, now.1 + 1, home + 1));
+    }
+}
+
+/// Switches to a desktop: how long until Windows says it is there (ms). None when it did not come, or did not stay.
+fn time_to_desktop(want: usize) -> Option<u128> {
+    let from = sys::desktops::read().1;
+    let t = Instant::now();
+    sys::desktops::switch(want as i32 - from as i32);
+    let mut ways = Vec::new();
+    let mut at = from;
+    while at != want && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+        let now = sys::desktops::read().1;
+        if now != at {
+            at = now;
+            ways.push(format!("{} after {}", at + 1, t.elapsed().as_millis()));
+        }
+    }
+    let took = t.elapsed().as_millis();
+    println!("desktop {} to {}: {} ms", from + 1, want + 1, if ways.is_empty() { "0".into() } else { ways.join(", ") });
+    // Windows' slide ends, and a step too many shows.
+    std::thread::sleep(Duration::from_millis(900));
+    (at == want && sys::desktops::read().1 == want).then_some(took)
 }
 
 fn desktop_checks(h: HWND, to: usize, at: usize) {
@@ -2826,6 +2917,166 @@ fn desktop_checks(h: HWND, to: usize, at: usize) {
     std::thread::sleep(Duration::from_millis(500));
     let _ = sys::desktops::carry(h, at);
     check("a window left hidden by a Hull that died is shown again", hidden && left && shown && arrives(at), format!("hidden {hidden}, left so {left}, shown {shown}"));
+}
+
+/// Hull's menu on the empty desktop, beside Windows' own: which of them a right click opens, and how soon it is there.
+fn desktop_menu() {
+    use sys::desk_click::{self, Icons};
+    /// Explorer's own menus, and whatever else it shows over its desktop now.
+    fn popups() -> Vec<isize> {
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetWindowRect(h, &mut r);
+                if IsWindowVisible(h).as_bool() && r.right - r.left > 40 && r.bottom - r.top > 40 && util::window_pid(h) == util::window_pid(desk_click::window()) && !sys::tasks::is_cloaked(h) && util::class_name(h) != "tooltips_class32" {
+                    (*(l.0 as *mut Vec<isize>)).push(h.0 as isize);
+                }
+            }
+            windows::core::BOOL(1)
+        }
+        let mut v = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize));
+        }
+        v
+    }
+    /// A right click here: how long until Hull's menu, or a new window of Explorer's, is there (ms).
+    fn right_click(at: (i32, i32), before: &[isize]) -> (Option<u128>, Option<u128>) {
+        for off in [40, 3, 0] {
+            point(at.0 - off, at.1, Default::default());
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        point(at.0, at.1, MOUSEEVENTF_RIGHTDOWN);
+        std::thread::sleep(Duration::from_millis(60));
+        point(at.0, at.1, MOUSEEVENTF_RIGHTUP);
+        let t = Instant::now();
+        let (mut hull, mut explorer) = (None, None);
+        // Once one is there, the other has as long again to come too, which would be one too many.
+        let mut until = Duration::from_secs(3);
+        while t.elapsed() < until {
+            let ms = t.elapsed().as_millis();
+            if hull.is_none() && visible(w!("HullMenu")) {
+                hull = Some(ms);
+                until = t.elapsed() + Duration::from_millis(600);
+            }
+            if explorer.is_none() && popups().iter().any(|h| !before.contains(h)) {
+                explorer = Some(ms);
+                until = t.elapsed() + Duration::from_millis(600);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (hull, explorer)
+    }
+    fn away(before: &[isize]) -> bool {
+        (0..4).any(|_| {
+            tap_unheard(0x1B);
+            wait_until(700, || !visible(w!("HullMenu")) && popups().iter().all(|h| before.contains(h)))
+        })
+    }
+    let middle = |mut v: Vec<u128>| {
+        v.sort();
+        v.get(v.len() / 2).copied()
+    };
+    sys::keys::accept_test_input(true);
+    let driver = std::thread::spawn(move || {
+        if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
+            check("setup", false, "Hull did not start");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2500));
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        let gone = sys::tasks::minimize_all();
+        std::thread::sleep(Duration::from_millis(1200));
+        util::with_mta(|| {
+            let icons = Icons::find();
+            let places = icons.as_ref().and_then(Icons::places);
+            let s = ui::gdi::screen();
+            let (cx, cy) = ((s.left + s.right) / 2, (s.top + s.bottom) / 2);
+            // The free place that is nearest to the middle of the screen, with room around it.
+            let clear = |x: i32, y: i32| places.as_ref().is_some_and(|p| [(-45, 0), (45, 0), (0, 45), (0, -45), (0, 0)].iter().all(|o| desk_click::is_desktop((x + o.0, y + o.1)) && desk_click::clear(p, (x + o.0, y + o.1))));
+            let mut spots: Vec<(i32, i32)> = (s.top + 50..s.bottom - 50).step_by(30).flat_map(|y| (s.left + 50..s.right - 50).step_by(30).map(move |x| (x, y))).collect();
+            spots.sort_by_key(|p| (p.0 - cx).abs() + (p.1 - cy).abs());
+            let Some(at) = spots.into_iter().find(|p| clear(p.0, p.1)) else {
+                check("setup", false, "no empty part of the desktop is free, or Explorer does not say where its icons are");
+                return;
+            };
+            let before = popups();
+            let _ = ask(|| ui::desk_menu::listen(true));
+            std::thread::sleep(Duration::from_millis(300));
+
+            let mut hulls = Vec::new();
+            let mut wrong = 0;
+            for _ in 0..5 {
+                match right_click(at, &before) {
+                    (Some(ms), None) => hulls.push(ms),
+                    _ => wrong += 1,
+                }
+                away(&before);
+            }
+            check("a right click on the empty desktop opens Hull's menu, and only that", wrong == 0, format!("{wrong} of 5 did not"));
+
+            let (hull, _) = right_click(at, &before);
+            // Up goes to the last row.
+            tap_unheard(0x26);
+            std::thread::sleep(Duration::from_millis(100));
+            tap_unheard(0x0D);
+            let more = wait_until(3000, || popups().iter().any(|h| !before.contains(h)));
+            std::thread::sleep(Duration::from_millis(700));
+            let hull_gone = !visible(w!("HullMenu"));
+            check("\"Show more options\" opens Windows' menu", hull.is_some() && more && hull_gone, format!("Hull's menu {}, Windows' {more}, Hull's went {hull_gone}", hull.is_some()));
+            let closed = away(&before);
+
+            press(0xA0, false, 0);
+            let (hull, explorer) = right_click(at, &before);
+            press(0xA0, true, 0);
+            check("with Shift it is Windows' at once", closed && hull.is_none() && explorer.is_some(), format!("Hull's {hull:?}, Windows' {explorer:?} (ms)"));
+            away(&before);
+
+            let icon = places.iter().flatten().map(|r| ((r.left + r.right) / 2, r.top + (r.bottom - r.top) / 3)).find(|p| desk_click::is_desktop(*p) && icons.as_ref().and_then(|i| i.at(*p)) == Some(true));
+            if let Some(at) = icon {
+                let r: Vec<_> = (0..3)
+                    .map(|_| {
+                        let r = right_click(at, &before);
+                        away(&before);
+                        r
+                    })
+                    .collect();
+                check("a right click on a file or folder opens Windows' menu", r.iter().all(|r| r.0.is_none() && r.1.is_some()), format!("Hull's and Windows', in ms: {r:?}"));
+            } else {
+                println!("no icon is free on the desktop, or Windows hides them: a right click on one is not tried");
+            }
+
+            let _ = ask(|| ui::desk_menu::listen(false));
+            let mut windows = Vec::new();
+            for _ in 0..5 {
+                if let (None, Some(ms)) = right_click(at, &before) {
+                    windows.push(ms);
+                }
+                away(&before);
+            }
+            check("switched off, the desktop is Windows' again", !desk_click::running() && windows.len() == 5, format!("hook gone {}, Windows' menu {} times of 5", !desk_click::running(), windows.len()));
+            let (h, w) = (middle(hulls.clone()), middle(windows.clone()));
+            check("Hull's menu is there sooner than Windows'", h.zip(w).is_some_and(|(h, w)| h < w), format!("ms after the button came up, in the middle: Hull's {h:?} of {hulls:?}, Windows' {w:?} of {windows:?}"));
+        });
+        for h in gone.iter().rev() {
+            unsafe {
+                let _ = ShowWindowAsync(*h, SW_RESTORE);
+            }
+        }
+        point(saved.x, saved.y, Default::default());
+        std::thread::sleep(Duration::from_millis(500));
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(100), ..Default::default() });
+    let _ = driver.join();
+    sys::keys::accept_test_input(false);
+    finish();
 }
 
 /// Swipes of three and four fingers, from the moment Hull has understood them (there is no sending a trackpad's reports), and
@@ -2896,7 +3147,16 @@ fn swipes() {
         if n > 1 {
             // To the left is the desktop on the right; from the last one, the other way about.
             let (go, home, want) = if at + 1 < n { (Dir::Left, Dir::Right, at + 1) } else { (Dir::Right, Dir::Left, at - 1) };
+            let t = Instant::now();
             hear(Heard::Swipe(4, go));
+            let lit = || {
+                let (tx, rx) = std::sync::mpsc::channel();
+                ui::ui_call(move || _ = tx.send(ui::with_app(|a| ui::topbar::desk_lit(a).0)));
+                rx.recv_timeout(Duration::from_millis(500)).ok().flatten() == Some(want)
+            };
+            let shown = wait_until(1000, lit);
+            let ms = t.elapsed().as_millis();
+            check("the bar shows the new desktop at once", shown && ms < 150, format!("after {ms} ms"));
             let went = wait_until(2500, || sys::desktops::read().1 == want);
             std::thread::sleep(Duration::from_millis(800));
             hear(Heard::Swipe(4, home));
