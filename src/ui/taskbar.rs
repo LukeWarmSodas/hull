@@ -789,7 +789,7 @@ pub fn latest_of(h: HWND) -> HWND {
     with_app(|a| latest(&windows_of(a, a.taskbar.hwnd, Hit::Task(h)), &a.mru)).flatten().unwrap_or(h)
 }
 
-/// Win+1..9: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
+/// Win+1..9 and 0: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
 /// app's windows.
 pub fn activate_nth(n: usize) {
     let pins = super::config::get().dock_pinned.clone();
@@ -2152,7 +2152,7 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
     let r = tile_rect(dock, hit)?;
     let c = super::config::get();
     let (text, command) = with_app(|a| {
-        // Win+1 to Win+9 go by the main dock's order.
+        // Win+1 to Win+0 go by the main dock's order.
         let nth = || {
             let n = tiles(&a.taskbar, &c.dock_pinned, |_| true).iter().position(|t| t.is(hit) || t.hit == hit)?;
             super::commands::find(&format!("app-{}", n + 1)).map(|c| c.id)
