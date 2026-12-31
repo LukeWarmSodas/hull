@@ -74,7 +74,7 @@ fn lost() -> bool {
         return true;
     }
     // A finger or a pen may count as no button, but the window it is on has the pointer as long as it is down.
-    let held = !unsafe { GetCapture() }.is_invalid() || [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
+    let held = super::touch::down() || !unsafe { GetCapture() }.is_invalid() || [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0);
     let looks = if held { 0 } else { looks + 1 };
     HELD.with(|h| h.set((began, looks)));
     looks >= LOOKS
@@ -181,7 +181,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_NCHITTEST => LRESULT(-1), // HTTRANSPARENT
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }

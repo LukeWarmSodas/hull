@@ -85,7 +85,7 @@ struct Shown {
 pub struct Clip {
     pub hwnd: HWND,
     pub open: bool,
-    surf: Surface,
+    pub surf: Surface,
     t: Tween,
     /// Newest first.
     items: Vec<Entry>,
@@ -936,7 +936,7 @@ fn scroll_text(by: f32) {
     with_app(|a| {
         let c = &mut a.clip;
         let to = (c.text_scroll.target() + by).clamp(0.0, c.text_most());
-        c.text_scroll.to(to, 180, Curve::Out);
+        if super::touch::scrolls() { c.text_scroll.set(to) } else { c.text_scroll.to(to, 180, Curve::Out) }
         gdi::invalidate(c.hwnd);
     });
 }
@@ -945,7 +945,8 @@ fn scroll_list(by: f32) {
     with_app(|a| {
         let c = &mut a.clip;
         let to = (c.scroll.target() + by).clamp(0.0, c.list_most());
-        c.scroll.to(to, 180, Curve::Out);
+        // A finger has the list in its hand.
+        if super::touch::scrolls() { c.scroll.set(to) } else { c.scroll.to(to, 180, Curve::Out) }
         gdi::invalidate(c.hwnd);
     });
 }
@@ -1042,6 +1043,29 @@ fn typed(ch: u32) {
         }
         _ => {}
     }
+}
+
+pub fn is_open() -> bool {
+    with_app(|a| a.clip.open).unwrap_or(false)
+}
+
+/// Whether a place of the window (pixels) is on the search, and not on what stands at its end.
+pub fn in_box(x: i32, y: i32) -> bool {
+    let free = matches!(hit_at(x, y), None | Some(Hit::Panel));
+    with_app(|a| {
+        let c = &a.clip;
+        let (dx, dy) = c.surf.dip(x, y);
+        free && c.open && c.ask.is_none() && (M..M + HEAD).contains(&dy) && (M..M + c.size.0).contains(&dx)
+    })
+    .unwrap_or(false)
+}
+
+/// What a finger does there: the list, or what the right pane shows.
+pub fn feel(x: i32) -> super::touch::Feel {
+    use super::touch::{Feel, Hold};
+    let right = with_app(|a| a.clip.surf.dip(x, 0).0 > M + a.clip.size.0 * LIST);
+    // Held, a row is shown and not pasted, with what can be done with it.
+    if right == Some(true) { Feel::list(60.0) } else { Feel::list(ROW).held(Hold::Look) }
 }
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

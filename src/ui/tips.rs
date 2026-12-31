@@ -90,7 +90,8 @@ pub fn hover(tip: Option<Tip>) {
         return;
     }
     // While something is dragged, the pointer is passing by.
-    let tip = tip.filter(|_| unsafe { GetKeyState(0x01) >= 0 && GetKeyState(0x02) >= 0 });
+    // Nothing rests where a finger was.
+    let tip = tip.filter(|_| !super::touch::used() && unsafe { GetKeyState(0x01) >= 0 && GetKeyState(0x02) >= 0 });
     with_app(|a| {
         let tip = tip.filter(|t| !lines(&t.text).is_empty() && !(t.at.host.is_some() && panel_open(a)));
         let p = &mut a.tips;

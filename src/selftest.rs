@@ -22,6 +22,8 @@
 //!   holds nothing but plain text, which is put back).
 //! - `fullscreen`: a test window covers the screen as games do; the dock, the bar and the island hide, stay hidden, and come
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
+//! - `touch`: with fingers Windows makes for it, taps, holds and scrolling on the dock, the search and the notifications; and
+//!   the dock swiped in over a test window that covers the screen as games do. About 40 s.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
@@ -178,6 +180,7 @@ pub fn run(part: &str, args: &[String]) {
         "panels" => panels(),
         "glass" => glass(),
         "fullscreen" => fullscreen(),
+        "touch" => touch(),
         "speed" => speed(),
         "frames" => frames(),
         "commands" => commands(),
@@ -199,7 +202,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | touch | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1936,6 +1939,210 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(300));
     let at = |r: [RECT; 2]| r.map(|r| r.top);
     check("auto-hidden and out when covered: away after it", out[0].top < away[0].top - 20 && out[1].top > away[1].top + 20 && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
+}
+
+/// Fingers, as Windows' own touch injection makes them: on the dock, the search and the notifications, and the dock out over a
+/// test window that covers the screen as games do. (An injected finger is not in the raw input a real touch screen sends, so
+/// the swipe itself is told to Hull; how one is read from the reports is a test of its own, see `sys::touchscreen`.)
+fn touch() {
+    sys::keys::accept_test_input(true);
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        drive_touch(&dummy_out);
+        unsafe {
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { win_keys: true, no_startup: true, quit_after: Some(120), sample_notes: 14, ..Default::default() });
+    let _ = driver.join();
+    let _ = dummy_proc.kill();
+    sys::keys::accept_test_input(false);
+    finish();
+}
+
+/// One finger, down at the first of these places, along the others 12 ms apart, resting `hold` ms before it moves on or lifts.
+fn finger(at: &[(i32, i32)], hold: u64) -> bool {
+    use windows::Win32::UI::Input::Pointer::*;
+    let send = |(x, y): (i32, i32), flags: POINTER_FLAGS| {
+        let mut t = POINTER_TOUCH_INFO { touchMask: 0x01, rcContact: RECT { left: x - 4, top: y - 4, right: x + 4, bottom: y + 4 }, ..Default::default() };
+        t.pointerInfo.pointerType = PT_TOUCH;
+        t.pointerInfo.pointerFlags = flags;
+        t.pointerInfo.ptPixelLocation = POINT { x, y };
+        unsafe { InjectTouchInput(&[t]) }.is_ok()
+    };
+    let on = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+    let mut ok = send(at[0], POINTER_FLAG_DOWN | on);
+    // Windows wants to hear of one that rests, too, or takes it away.
+    let end = Instant::now() + Duration::from_millis(hold);
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(12));
+        ok &= send(at[0], POINTER_FLAG_UPDATE | on);
+    }
+    for p in &at[1..] {
+        std::thread::sleep(Duration::from_millis(12));
+        ok &= send(*p, POINTER_FLAG_UPDATE | on);
+    }
+    std::thread::sleep(Duration::from_millis(12));
+    ok && send(*at.last().unwrap(), POINTER_FLAG_UP)
+}
+
+/// The places of a finger that goes from `a` to `b`.
+fn way(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    (0..=24).map(|i| (a.0 + (b.0 - a.0) * i / 24, a.1 + (b.1 - a.1) * i / 24)).collect()
+}
+
+fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    use ui::touch;
+    use windows::Win32::UI::Input::Pointer::{InitializeTouchInjection, TOUCH_FEEDBACK_NONE};
+    let ready = wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) && wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
+    let can = unsafe { InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE) }.is_ok();
+    if !check("setup", ready && can, format!("Hull and the test window: {ready}, Windows lets fingers be made: {can}")) {
+        return;
+    }
+    ask(|| ui::config::preview(&ui::config::Config::default()));
+    std::thread::sleep(Duration::from_millis(3000));
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    let (dock, menu, launcher, notes) = (w!("HullTaskbar"), w!("HullMenu"), w!("HullLauncher"), w!("HullNotifPanel"));
+    let middle = |r: RECT| ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    let item = |name: &'static str, on_dock: bool| {
+        ask(move || {
+            let s = ui::gdi::screen();
+            (if on_dock { ui::taskbar::item_rect(name, &s) } else { ui::topbar::item_rect(name, &s) }).map(|x| x.1)
+        })
+        .flatten()
+        .map(middle)
+    };
+    let tile = || {
+        let me = ui::pins::own_exe();
+        ask(move || ui::taskbar::tile_of(&me)).flatten()
+    };
+    let pointer = || {
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        (p.x, p.y)
+    };
+    focus(dummy);
+
+    // The search: a tap on the start button, a list that follows the finger, and a tap elsewhere.
+    let was = pointer();
+    let Some(start) = item("start", true) else {
+        check("the start button is found", false, "");
+        return;
+    };
+    let sent = finger(&[start], 40);
+    let opened = wait_until(2000, || visible(launcher));
+    check("a tap on the start button opens the search", sent && opened, format!("finger made: {sent}, open: {opened}"));
+    check("the pointer stays where it was", pointer() == was, format!("{was:?}, now {:?}", pointer()));
+    std::thread::sleep(Duration::from_millis(700));
+    let l = frame_of(launcher);
+    let (cx, cy) = middle(l);
+    let before = ask(ui::launcher::scrolled).unwrap_or_default();
+    finger(&way((cx, cy + 60), (cx, cy - 60)), 0);
+    let after = ask(ui::launcher::scrolled).unwrap_or_default();
+    std::thread::sleep(Duration::from_millis(900));
+    let rest = ask(ui::launcher::scrolled).unwrap_or_default();
+    let still = ui::anim::reduced();
+    check("the search's list follows a finger, and goes on", visible(launcher) && after > before + 40.0 && (rest > after || still), format!("scrolled {before}, {after}, and {rest} after it{}", if still { " (Windows' animations are off)" } else { "" }));
+    finger(&[(60, 300)], 40);
+    check("a tap elsewhere closes it", wait_until(2000, || !visible(launcher)), "");
+
+    // The dock: held, a tile has its menu; tapped, its window goes and comes.
+    focus(dummy);
+    std::thread::sleep(Duration::from_millis(300));
+    let Some(t) = tile() else {
+        check("the test window's tile is found", false, "");
+        return;
+    };
+    finger(&[t], 700);
+    let opened = wait_until(1500, || visible(menu));
+    check("a tile that is held opens its menu", opened, "");
+    std::thread::sleep(Duration::from_millis(500));
+    let open_still = visible(menu);
+    finger(&[(60, 300)], 40);
+    let closed = wait_until(1500, || !visible(menu));
+    check("the menu stays after the finger, until a tap elsewhere", open_still && closed, format!("stayed {open_still}, closed {closed}"));
+    focus(dummy);
+    std::thread::sleep(Duration::from_millis(300));
+    let iconic = || unsafe { IsIconic(dummy).as_bool() };
+    let mut there = Vec::new();
+    for want in [true, false] {
+        if let Some(t) = tile() {
+            finger(&[t], 40);
+        }
+        there.push(wait_until(2000, || iconic() == want));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    check("a tap on a tile puts its window away, and brings it back", there == [true, true], format!("{there:?}"));
+
+    // The notifications: the list follows the finger, and a card goes with it.
+    if let Some(b) = item("bell", false) {
+        finger(&[b], 40);
+    }
+    let opened = wait_until(2000, || visible(notes));
+    std::thread::sleep(Duration::from_millis(700));
+    let (cx, cy) = middle(frame_of(notes));
+    finger(&way((cx, cy + 50), (cx, cy - 50)), 0);
+    let scrolled = wait_until(1000, || ui::notif::SCROLL_Y.load(SeqCst) > 40);
+    check("the notifications follow a finger", opened && scrolled, format!("open {opened}, scrolled {} DIPs", ui::notif::SCROLL_Y.load(SeqCst)));
+    std::thread::sleep(Duration::from_millis(1200));
+    let count = ui::notif::ITEM_COUNT.load(SeqCst);
+    finger(&way((cx, cy), (cx + 260, cy)), 0);
+    let gone = wait_until(1500, || ui::notif::ITEM_COUNT.load(SeqCst) + 1 == count);
+    check("a notification pushed aside goes", gone, format!("{count}, then {}", ui::notif::ITEM_COUNT.load(SeqCst)));
+    finger(&[(60, 300)], 40);
+    wait_until(1500, || !visible(notes));
+
+    // The dock over a game: swiped in, on top, the game keeps the keyboard; and away again.
+    let screen = ui::gdi::monitor_of(dummy);
+    let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
+        SetWindowLongW(dummy, GWL_STYLE, (style | WS_VISIBLE).0 as i32);
+        let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    };
+    let swipe = || ask(move || touch::swiped(sys::touchscreen::Side::Bottom, screen)) == Some(true);
+    let on_top = || tile().is_some_and(|(x, y)| unsafe { WindowFromPoint(POINT { x, y }) } == ours(dock));
+    focus(dummy);
+    wear(WS_POPUP, screen);
+    check("a full-screen window hides the dock", wait_until(2500, || !visible(dock)), "");
+    let took = swipe();
+    let out = wait_until(1000, || visible(dock));
+    std::thread::sleep(Duration::from_millis(450));
+    check("a swipe brings the dock over it", took && out && on_top(), format!("taken {took}, there {out}, on top {}", on_top()));
+    check("nothing else comes, and the window keeps the keyboard", fg() == dummy && !visible(w!("HullTopbar")) && !visible(launcher), format!("in front: {}, the top bar {}", fg() == dummy, visible(w!("HullTopbar"))));
+    // Longer than Hull looks at what is full-screen.
+    std::thread::sleep(Duration::from_millis(1800));
+    check("it stays a while", visible(dock), "");
+    check("and goes by itself", wait_until(4000, || !visible(dock)) && fg() == dummy, format!("there {}", visible(dock)));
+    let again = swipe() && wait_until(1000, || visible(dock));
+    std::thread::sleep(Duration::from_millis(400));
+    ask(move || touch::on_screen(sys::touchscreen::Heard::Landed(screen.left + 300, screen.top + 300), screen));
+    check("a touch of the window puts it away", again && wait_until(900, || !visible(dock)), format!("it had come {again}"));
+    let again = swipe() && wait_until(1000, || visible(dock));
+    std::thread::sleep(Duration::from_millis(450));
+    if let Some(t) = tile() {
+        finger(&way(t, (t.0, screen.bottom - 2)), 0);
+    }
+    check("a finger pushes it back", again && wait_until(900, || !visible(dock)) && fg() == dummy, format!("it had come {again}"));
+
+    // Windows opens Start for the same swipe: it goes, and nothing comes in its place.
+    let again = swipe();
+    tap_unheard(WIN);
+    let came = wait_until(2500, start_in_front);
+    let back = wait_until(6000, || fg() == dummy);
+    std::thread::sleep(Duration::from_millis(500));
+    check("Start, which comes for the same swipe, goes again", again && back && fg() == dummy && !visible(launcher), format!("it came {came}, the window is in front {}, Hull's search {}", fg() == dummy, visible(launcher)));
+    check("and the dock is still there", visible(dock) && on_top(), "");
+    // From there an app: the test window's own tile puts it away.
+    if let Some(t) = tile() {
+        finger(&[t], 40);
+    }
+    check("a tap on the dock works there", wait_until(2000, iconic), "");
+    focus(dummy);
+    wear(WS_OVERLAPPEDWINDOW, RECT { left: 300, top: 200, right: 900, bottom: 640 });
+    std::thread::sleep(Duration::from_millis(1500));
+    check("the dock is back after the window", wait_until(5000, || visible(dock)), "");
 }
 
 /// Where one of Hull's own windows is, whatever is drawn in it.

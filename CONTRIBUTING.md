@@ -39,6 +39,7 @@ end and restart `explorer.exe` from Task Manager (<kbd>Ctrl</kbd> <kbd>Shift</kb
 | `src/ui/` | Hull's windows, one file each: `topbar`, `taskbar` (the dock), `launcher` (search), `quick` (the control centre), `notif`, `overview` (Task View), `switcher` (Alt+Tab), `settings/` |
 | `src/ui/draw.rs` | Everything is drawn through this: Direct2D into layered windows, colours, text, icons |
 | `src/ui/anim.rs` | Motion, and the rules for it |
+| `src/ui/touch.rs` | Fingers: taps, holds, scrolling, and swipes from the edges (heard in `src/sys/touchscreen.rs`) |
 | `src/ui/config.rs` | The settings and their file |
 | `src/ui/commands.rs` | The one list of commands that search, shortcuts and `hull run` share |
 | `src/ui/looks.rs` | The themes |

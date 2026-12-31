@@ -167,6 +167,9 @@ pub fn areas_at(x: i32, y: i32) -> (RECT, RECT) {
 /// Where the pointer is. A window that opens under it is told of a move that was none: a list chooses what is under the
 /// pointer only when this has changed.
 pub fn pointer() -> (i32, i32) {
+    if let Some(p) = super::touch::at() {
+        return p;
+    }
     let mut p = windows::Win32::Foundation::POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut p);

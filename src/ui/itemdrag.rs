@@ -41,11 +41,7 @@ thread_local! {
 }
 
 fn cursor() -> (i32, i32) {
-    let mut p = windows::Win32::Foundation::POINT::default();
-    unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
-    }
-    (p.x, p.y)
+    super::gdi::pointer()
 }
 
 /// The name it has as an item of the bar, when it can be one.

@@ -101,6 +101,7 @@ you want them.
 | **Volume and brightness** | A small pop-up of Hull's instead of Windows'. External screens too, over their cable |
 | **Coding agents** | The island says when Claude Code or Codex is done or waits for you |
 | **Trackpad** | Three-finger tap for search, four for notifications. Swipe up for Task View, three fingers sideways to switch windows, four to switch desktops |
+| **Touch** | Tap, hold for the menu, scroll with a finger. Swipe up from the bottom edge and the dock comes, over a full-screen game too |
 
 <p>
 <img src="docs/screenshots/task-view.webp" width="445" alt="Task View with four windows and four desktops">

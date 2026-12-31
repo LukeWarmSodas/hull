@@ -239,6 +239,8 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "bar_auto_hide" => c.bar_auto_hide,
         "dock_reserve" => c.dock_reserve,
         "dock_previews" => c.dock_previews,
+        "touch" => c.touch,
+        "touch_keyboard" => c.touch_keyboard,
         "dock_preview_minimized" => c.dock_preview_minimized,
         "dock_apps" => c.dock_apps,
         "dock_hide_minimized" => c.dock_hide_minimized,
@@ -271,6 +273,8 @@ pub fn flip(c: &mut Config, key: &str) {
         "bar_auto_hide" => &mut c.bar_auto_hide,
         "dock_reserve" => &mut c.dock_reserve,
         "dock_previews" => &mut c.dock_previews,
+        "touch" => &mut c.touch,
+        "touch_keyboard" => &mut c.touch_keyboard,
         "dock_preview_minimized" => &mut c.dock_preview_minimized,
         "dock_apps" => &mut c.dock_apps,
         "dock_hide_minimized" => &mut c.dock_hide_minimized,
@@ -310,6 +314,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
     match key {
         "bar_style" => &["Islands", "Floating", "Hanging", "One bar", "Clear"],
         "dock_style" => &["Islands", "One bar"],
+        "touch_size" => &["With a finger", "Always", "Never"],
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
@@ -354,6 +359,7 @@ fn set_delay(instant: &mut bool, ms: &mut u32, i: usize) {
 
 const NOTE_POS: [&str; 3] = ["top", "top-right", "bottom-right"];
 const ALIGN: [&str; 3] = ["start", "center", "end"];
+const TOUCH_SIZE: [&str; 3] = ["touch", "always", "off"];
 const SEARCH_POS: [&str; 2] = ["center", "icon"];
 const SHELF: [&str; 3] = ["auto", "always", "off"];
 const PICK_LEFT: [&str; 3] = ["copy", "both", "values"];
@@ -367,6 +373,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "bar_style" => config::BAR_FORMS.iter().position(|f| f.1 == c.bar_form()).unwrap_or(0),
         "bar_size" => of(&c.bar_size, &DOCK_SIZE, 1),
         "dock_style" => c.dock_is_bar() as usize,
+        "touch_size" => of(&c.touch_size, &TOUCH_SIZE, 0),
         "bar_edge" => EDGES.iter().position(|e| e.0 == c.bar_edge).unwrap_or(0),
         "dock_edge" => EDGES.iter().position(|e| e.0 == c.dock_edge).unwrap_or(0),
         "dock_align" => of(&c.dock_align, &ALIGN, 1),
@@ -402,6 +409,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
     match key {
         "bar_style" => c.bar_style = config::BAR_FORMS[i.min(4)].0.into(),
         "bar_size" => c.bar_size = DOCK_SIZE[i.min(2)].into(),
+        "touch_size" => c.touch_size = TOUCH_SIZE[i.min(2)].into(),
         "dock_style" => c.dock_style = if i == 1 { "bar" } else { "islands" }.into(),
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
@@ -812,6 +820,10 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 };
                 set(Kind::Pick, s.key, s.label, info, "trackpad touchpad gesture swipe slide")
             }));
+            v.push(Row::Head("Touch screen"));
+            v.push(toggle("touch", "Touch gestures", "Tap, hold for the menu, scroll with a finger, and swipe in from the edge a hidden dock or bar is on; the dock comes over a full-screen app or game too. Off: Windows turns fingers into clicks.", "touchscreen finger tap hold swipe edge tablet handheld full screen game dock"));
+            v.push(seg("touch_size", "Larger panels", "Search, the control centre, menus and the other panels are a quarter larger, where the screen has room.", "touchscreen finger size big scale tablet handheld"));
+            v.push(toggle("touch_keyboard", "Touch keyboard", "Tapping a text field of Hull's brings up Windows' touch keyboard.", "touchscreen on-screen keyboard type tablet handheld"));
             let mut group = "";
             for (i, cmd) in COMMANDS.iter().enumerate() {
                 if cmd.group != group {
@@ -935,7 +947,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 79] = [
+    const SETTINGS: [&str; 82] = [
+        "touch", "touch_size", "touch_keyboard",
         "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
