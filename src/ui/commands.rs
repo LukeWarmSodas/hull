@@ -36,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 74] = [
+pub const COMMANDS: [Command; 75] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -76,6 +76,7 @@ pub const COMMANDS: [Command; 74] = [
     cmd(DOCK, "app-7", "App 7 on the dock", icon::DOCK, &["Win+7"]),
     cmd(DOCK, "app-8", "App 8 on the dock", icon::DOCK, &["Win+8"]),
     cmd(DOCK, "app-9", "App 9 on the dock", icon::DOCK, &["Win+9"]),
+    cmd(DOCK, "app-10", "App 10 on the dock", icon::DOCK, &["Win+0"]),
     cmd(SWITCH, "wifi", "Wi-Fi on or off", icon::WIFI, &[]),
     cmd(SWITCH, "bluetooth", "Bluetooth on or off", icon::BLUETOOTH, &[]),
     cmd(SWITCH, "airplane", "Airplane mode", icon::PLANE, &[]),
@@ -439,6 +440,14 @@ pub fn bindings(c: &Config) -> Vec<(u32, &'static str)> {
     out
 }
 
+/// The shortcuts Hull takes from Windows: all in use, but Win with an arrow while Explorer is there (`shell`: it is not).
+/// Windows' own snapping has quarters, the next screen and what to put beside the window. Given to another command, or other
+/// keys given to these, they are Hull's. Pure.
+pub fn taken(c: &Config, shell: bool) -> Vec<u32> {
+    let windows_own = |(k, id): &(u32, &'static str)| id.starts_with("snap-") && k & !0xFFFF == WINKEY && (0x25..=0x28).contains(&(k & 0xFFFF));
+    bindings(c).into_iter().filter(|b| shell || !windows_own(b)).map(|b| b.0).collect()
+}
+
 /// Gives a command its shortcuts (as chords). Taken from whichever other commands had them; returns those commands. What
 /// matches how a command comes is not written down. Pure.
 pub fn set_keys(c: &mut Config, id: &'static str, chords: Vec<u32>) -> Vec<&'static str> {
@@ -515,6 +524,26 @@ mod tests {
         let mut c = c;
         set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap()]);
         assert!(c.keys.is_empty() && on(&c, "Win+R").is_none());
+    }
+
+    #[test]
+    fn win_with_an_arrow_is_windows_own_beside_explorer() {
+        let takes = |c: &Config, shell, k: &str| taken(c, shell).contains(&parse_chord(k).unwrap());
+        let mut c = Config::default();
+        for k in ["Win+Left", "Win+Right", "Win+Up", "Win+Down"] {
+            assert!(!takes(&c, false, k) && takes(&c, true, k), "{k}");
+        }
+        assert!(takes(&c, false, "Win+Z") && takes(&c, false, "Win+0"));
+        c.keys = vec![("play".into(), vec!["Win+Up".into()]), ("snap-left".into(), vec!["Win+H".into()])];
+        assert!(takes(&c, false, "Win+Up") && takes(&c, false, "Win+H") && !takes(&c, false, "Win+Left"));
+    }
+
+    #[test]
+    fn win_and_a_digit_is_that_app_on_the_dock() {
+        for n in 1..=10 {
+            let k = parse_chord(&format!("Win+{}", n % 10)).unwrap();
+            assert!(bindings(&Config::default()).iter().any(|b| b.0 == k && b.1 == format!("app-{n}")), "{n}");
+        }
     }
 
     #[test]

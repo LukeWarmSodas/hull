@@ -186,7 +186,7 @@ opens or advances our switcher; releasing Alt activates the chosen window; Esc c
   open `SetForegroundWindow` is refused, whatever trick comes before it (an empty mouse event, joined input queues, a hotkey of one's
   own); Esc closes it in about 200 ms, and then it works.
 - Keys Hull takes: Win (tap) → launcher, Win+E → file manager, Win+D → show desktop, Win+S → launcher, Win+A → quick
-  settings, Win+N → notifications, Win+1..9 → taskbar app, Win+Z → snap layouts, Win+arrows → snap.
+  settings, Win+N → notifications, Win+1..9 and 0 → taskbar app, Win+Z → snap layouts, Win+arrows → snap (Shell mode only: Explorer does it better).
 
 **Difficulty:** medium. Edge cases (elevated window in front, remote sessions, games) are listed in RustyFiles' `shell-gaps.md`.
 

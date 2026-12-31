@@ -484,7 +484,7 @@ With RustyFiles' Dock on, leave `--tray-host`, `--alt-tab` and `--win-keys` off:
 hooks those keys, and the two fight over them.
 
 Shortcuts with `--win-keys`: Win (search), Win+E (files), Win+D (desktop), Win+S (search), Win+A (control centre),
-Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 (dock apps), Win+arrows (snap).
+Win+N (notifications), Win+Z (snap layouts), Win+M (minimise all), Win+Shift+M (bring them back), Win+1..9 and 0 (dock apps). Win+arrows are Windows' own snapping (Hull's in Shell mode, halves only).
 While a window that runs as administrator is in front, Windows tells Hull of no key: Win then opens Windows' Start, and Hull
 takes its place as soon as it comes. Ctrl+Esc always opens Windows' own.
 
@@ -502,7 +502,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 | Command | What it proves |
 |---|---|
 | `hull selftest tray` | Programs' `Shell_NotifyIcon` calls reach Hull (icon, tip, picture), a click reaches the program, removal works; an icon its program sent before Hull started, and never again, is found; `--alone` answers without Explorer, as in Shell mode |
-| `hull selftest keys --edge` | Win, Win+S (and typing a search), Win+R (Windows' Run box), Win+A, Win+N, Win+arrows, Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D (also after a window was opened again), Win+M and Win+Shift+M, Win+X then R, Win+E, drag-to-edge; a Win tap Hull did not hear still ends in Hull's search, and Ctrl+Esc in Windows' Start; no taken key reaches the app; no key left held |
+| `hull selftest keys --edge` | Win, Win+S (and typing a search), Win+R (Windows' Run box), Win+A, Win+N, Win+arrows (Windows' own, quarters too), Win+Z, Alt+Tab (open, cancel, switch, switch back), Win+1, Win+D (also after a window was opened again), Win+M and Win+Shift+M, Win+X then R, Win+E, drag-to-edge; a Win tap Hull did not hear still ends in Hull's search, and Ctrl+Esc in Windows' Start; no taken key reaches the app; no key left held |
 | `hull selftest launch` | A Store app, a desktop app from its shortcut and a Control Panel item start and show their windows |
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
@@ -578,7 +578,7 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
 ## The dock
 
 - **One tile per app.** Its windows are in the preview and at the top of its menu. A click minimizes the app's window
-  when it is in front, and brings the one used last forward when none is. Win+1…9 goes through them.
+  when it is in front, and brings the one used last forward when none is. Win+1…9 and 0 go through them.
   A browser's profiles share its tile; a site installed as an app has its own.
 - **Window previews** (`[dock] previews`): rest on a tile for a quarter of a second and the window's live picture rises
   above it; the next tile's shows at once. With the pointer on a picture, it is lit and its window shows at full size
@@ -744,7 +744,7 @@ Explorer keeps running hidden (Store apps need it on Windows Home). Beside it, t
 | Search (Win+S) | The search palette |
 | Alt+Tab | Hull's switcher, with live previews (DWM thumbnails). While it is open: letters narrow it, 1 to 9 go to a card, Delete closes the chosen window. What is typed goes nowhere else, not even to the log |
 
-Still Windows': the Run box (Win+R), most Win+Shift chords (Win+Shift+S snips), Widgets (Win+W), virtual desktop switching itself, File Explorer windows.
+Still Windows': the Run box (Win+R), snapping with Win+arrows, most Win+Shift chords (Win+Shift+S snips), Widgets (Win+W), virtual desktop switching itself, File Explorer windows.
 
 ## The icon
 

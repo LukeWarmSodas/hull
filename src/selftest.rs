@@ -678,11 +678,52 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     chord(WIN, 0x25);
     std::thread::sleep(Duration::from_millis(500));
     let want = sys::snap::zone_rect(work, sys::snap::Zone(0.0, 0.0, 0.5, 1.0));
+    wait_until(1500, || near(frame(dummy), want));
     check("Win+Left snaps to the left half", near(frame(dummy), want), format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+    // Beside Explorer they are Windows' own, which has quarters and offers the other windows for the rest of the screen.
+    let windows_own = explorer_is_shell();
+    if windows_own {
+        // With Win held all the while: once it is let go of, what is offered beside the window has the keyboard.
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        focus(dummy);
+        key(WIN, false);
+        for (vk, name, zone) in [
+            (0x26, "Win+Up then is the upper left quarter", sys::snap::Zone(0.0, 0.0, 0.5, 0.5)),
+            (0x28, "Win+Down is the left half again", sys::snap::Zone(0.0, 0.0, 0.5, 1.0)),
+            (0x28, "Win+Down then is the lower left quarter", sys::snap::Zone(0.0, 0.5, 0.5, 0.5)),
+        ] {
+            tap(vk);
+            let want = sys::snap::zone_rect(work, zone);
+            let there = wait_until(2000, || near(frame(dummy), want));
+            std::thread::sleep(Duration::from_millis(300));
+            check(name, there, format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+        }
+        key(WIN, true);
+        std::thread::sleep(Duration::from_millis(300));
+        // Whatever is offered beside it goes, and the window is an ordinary one again.
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe {
+            let _ = SetWindowPos(dummy, None, 300, 200, 900, 640, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        focus(dummy);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     chord(WIN, 0x27);
     std::thread::sleep(Duration::from_millis(500));
     let want = sys::snap::zone_rect(work, sys::snap::Zone(0.5, 0.0, 0.5, 1.0));
+    wait_until(1500, || near(frame(dummy), want));
     check("Win+Right snaps to the right half", near(frame(dummy), want), format!("window {} want {}", fmt(frame(dummy)), fmt(want)));
+    if windows_own {
+        tap(0x1B);
+        std::thread::sleep(Duration::from_millis(300));
+        unsafe {
+            let _ = SetWindowPos(dummy, None, 300, 200, 900, 640, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        focus(dummy);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     chord(WIN, 0x26);
     let max = wait_until(1500, || unsafe { IsZoomed(dummy).as_bool() });
     chord(WIN, 0x28);
@@ -802,7 +843,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
 
     // No key Hull took reached the app, and nothing is left held down.
     std::thread::sleep(Duration::from_millis(300));
-    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x41, 0x44, 0x45, 0x4D, 0x4E, 0x53, 0x58, 0x5A];
+    let taken = [0x09usize, 0x31, 0x41, 0x44, 0x45, 0x4D, 0x4E, 0x53, 0x58, 0x5A];
     let got: Vec<usize> = dummy_out.lock().unwrap().iter().filter_map(|l| l.strip_prefix("key 0x")).filter_map(|h| usize::from_str_radix(h, 16).ok()).collect();
     let leaked: Vec<String> = got.iter().filter(|k| taken.contains(k)).map(|k| format!("{k:#x}")).collect();
     check("keys Hull takes never reach the app", leaked.is_empty(), if leaked.is_empty() { format!("the test window saw {} other key presses", got.len()) } else { format!("leaked {}", leaked.join(" ")) });

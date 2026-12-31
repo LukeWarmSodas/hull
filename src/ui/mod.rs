@@ -1135,7 +1135,8 @@ pub fn apply_config(c: &config::Config, first: bool) {
         wallpaper_changed();
     }
     quick::apply_state(c);
-    sys::keys::set_chords(&commands::bindings(c).iter().map(|b| b.0).collect::<Vec<_>>());
+    let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
+    sys::keys::set_chords(&commands::taken(c, shell));
     apply_trackpad(c);
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();

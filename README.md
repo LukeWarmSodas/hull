@@ -117,7 +117,7 @@ you want them.
 | <kbd>Win</kbd> <kbd>V</kbd> | Clipboard history |
 | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd> | Colour picker |
 | <kbd>Win</kbd> <kbd>Z</kbd> | Snap layouts |
-| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd> | Apps on the dock |
+| <kbd>Win</kbd> <kbd>1</kbd> … <kbd>9</kbd>, <kbd>0</kbd> | Apps on the dock |
 | <kbd>Win</kbd> <kbd>X</kbd> | Power menu |
 
 All of them, and dozens of commands without keys, can be changed in Settings > Shortcuts.
