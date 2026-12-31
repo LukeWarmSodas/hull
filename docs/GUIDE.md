@@ -103,6 +103,8 @@ shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
 position = "center"      # where it opens: center (the middle of the screen) | icon (at the icon that opens it)
 everywhere = true        # files on every disk Windows keeps an index of
 web = "google"           # google | duckduckgo | bing | brave | off
+pinned = []              # apps before all others while nothing is typed: right-click one in the search
+pinned_size = "medium"   # small | medium | large
 
 [weather]
 place = ""               # empty: nobody is asked
@@ -350,6 +352,11 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   Before the first Tab, and at the end of a line, left and right turn the page.
 
 ## What search finds
+
+With nothing typed, all apps. A right click on one has **Pin to search**: pinned apps are tiles at the beginning of that list,
+and the first one is chosen, so Win and then Enter starts it. The arrows go through the tiles and on into the list. Drag a tile
+to put it elsewhere among them; a right click unpins it. Settings > Search and tools > Pinned app size makes them smaller or
+larger.
 
 Apps, and every file and folder in your own folder (`C:\Users\you`), with Documents, Pictures and so on where they are
 somewhere else. Left out is what nobody looks for:
