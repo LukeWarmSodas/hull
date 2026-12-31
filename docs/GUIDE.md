@@ -84,7 +84,7 @@ style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
 # Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, memory, disk,
-# network, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -110,6 +110,9 @@ pinned_size = "medium"   # small | medium | large
 place = ""               # empty: nobody is asked
 at = ""                  # where that is, filled in by Hull
 fahrenheit = false
+
+[scroll]
+reverse_levels = false   # true: scrolling up turns volume and brightness down
 
 [calendar]
 calendars = []           # .ics files or https addresses, only read
@@ -269,7 +272,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk |
+| Processor, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free" |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
@@ -567,6 +570,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
+| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre; the processor's speed is read while its page or its item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about a minute |
 | `hull selftest desktops` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. Takes nothing over; needs two desktops, and changes between them for some seconds |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
 | `hull selftest commands` | The search palette's commands do what they say, run by name with Enter (not those that would cut the PC off; sleep and shut down up to where Windows would be told) |
@@ -640,7 +644,12 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   card and its window moves to where you let go, on another screen too; Esc gives up.
 - **An app that wants your attention** (`[dock] attention`) has its tile lit in amber until you go to it.
 - **The battery** (the bar's and the dock's button, the control centre) is green while plugged in, with a bolt while it
-  charges; on battery it is white above 20%, yellow from 20% to 10% and red below.
+  charges; on battery it is white above 20%, yellow from 20% to 10% and red below. Rest on it to read how long it lasts:
+  "Battery 62%, 3 h 10 min left". The control centre says it too, at its foot and in its battery control when that is
+  medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
+  It can be an item of its own too, anywhere on the bar and the dock (Settings > Layout, or dragged out of the control
+  centre): small is its picture, medium has the percentage. A click opens the control centre. On a PC without a battery
+  it is not offered and takes no room.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's
@@ -737,6 +746,9 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   control centre's toggles) go on the bar or the dock (see "Where things go"). Drag them along the bar or the dock to order them, from one to the other, or well away (half
   an inch or more) to take them off. Settings > Layout does the same in a picture. On the dock the clock shows
   the time over the date. The wheel over a volume or brightness item turns it.
+- **Scrolling turns volume and brightness the wrong way for you?** Turn on "Reverse scrolling for volume and brightness"
+  (Settings > Control centre, or `[scroll] reverse_levels`). It counts on the bar, on the dock and for every volume and
+  brightness in the control centre. Lists, pages and the place in what plays scroll as they did.
 - **The control centre's controls**: the pencil at its foot (or Settings > Control centre > Arrange) lets you
   arrange them. Hidden controls wait in a panel of their own beside the control centre: drag one across to show it, or
   back to hide it, or click its "+" or "−". Drag within the control centre to order them. The panel opens on whichever side

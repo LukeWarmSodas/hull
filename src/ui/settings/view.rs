@@ -1184,7 +1184,7 @@ impl Page<'_> {
     /// What can be added to the one that is chosen.
     fn adder(&mut self, c: &mut Canvas, y: f32) -> f32 {
         let to = if self.s.dock { "Add to the dock" } else { "Add to the top bar" };
-        let of = |ids: &[&'static str]| -> Vec<_> { ids.iter().copied().filter(|id| self.cfg.zone_of(id).is_none()).map(|id| (model::item_label(id).to_string(), topbar::icon_of(id), Ctl::Add(id))).collect() };
+        let of = |ids: &[&'static str]| -> Vec<_> { ids.iter().copied().filter(|id| self.cfg.zone_of(id).is_none() && model::offered(id)).map(|id| (model::item_label(id).to_string(), topbar::icon_of(id), Ctl::Add(id))).collect() };
         let groups: Vec<_> = ADDS.iter().map(|(name, ids)| (*name, of(ids))).filter(|g| !g.1.is_empty()).collect();
         let mut y = y + 12.0;
         if groups.is_empty() {

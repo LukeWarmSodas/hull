@@ -141,8 +141,8 @@ pub enum Hit {
 }
 
 /// The control centre's controls that can sit on the bar (or the dock), and their icons.
-pub const BAR_CONTROLS: [&str; 18] = [
-    "wifi", "bluetooth", "airplane", "dnd", "dark", "nightlight", "volume", "brightness", "mic", "mixer", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "color-picker", "lock",
+pub const BAR_CONTROLS: [&str; 19] = [
+    "wifi", "bluetooth", "airplane", "dnd", "dark", "nightlight", "volume", "brightness", "mic", "mixer", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "color-picker", "lock", "battery",
 ];
 
 fn ctl_id(name: &str) -> Option<&'static str> {
@@ -773,6 +773,17 @@ fn bat(cx: &Ctx) -> Option<(u8, Battery)> {
     cx.status.as_ref().and_then(|s| s.battery).and_then(|b| b.percent.map(|p| (p, b)))
 }
 
+/// The length of the battery's own item: none without a battery. Pure.
+fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> f32 {
+    match percent {
+        None => 0.0,
+        Some(_) if size == Size::Small => one,
+        // Its number under it.
+        Some(_) if vertical => one + 14.0,
+        Some(p) => 34.0 + draw::measure(&format!("{p}%"), &bat_text()) + 8.0,
+    }
+}
+
 fn bat_text() -> Text {
     Text::new(12.0, theme::text_2()).w(500).num()
 }
@@ -1033,6 +1044,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
             8.0 + 26.0 + 26.0 + b + 8.0
         }
         "bell" | "shelf" => cx.one(),
+        "battery" => battery_length(bat(cx).map(|b| b.0), cx.size("battery"), v, cx.one()),
         "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + draw::measure("100%", &word_t()) + 8.0,
         name if ctl_id(name).is_some() => worded(name),
         name if extras::is_mine(name) => extra_width(name, cx),
@@ -1252,6 +1264,26 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                     }
                 }
             });
+        }
+        "battery" => {
+            let Some((p, b)) = bat(cx) else { return };
+            let h = Hit::Ctl("battery");
+            let (hv, pr) = is(h);
+            // Without the control centre's button it is what the open control centre belongs to.
+            let open = cx.quick_open && cx.cfg.zone_of("status").is_none();
+            let ink = if hv || open { theme::text() } else { theme::text_2() };
+            button(c, cx, slot, hv, pr, open, |c| match cx.size("battery") {
+                Size::Small => battery(c, slot.cx() - 11.0, slot.cy(), p, b),
+                _ if v => {
+                    battery(c, slot.cx() - 11.0, slot.cy() - 8.0, p, b);
+                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::new(10.5, ink).w(500).num().center());
+                }
+                _ => {
+                    battery(c, slot.x + 7.0, slot.cy(), p, b);
+                    c.text(&format!("{p}%"), slot.x + 34.0, slot.y, slot.w - 34.0, slot.h, &bat_text().color(ink));
+                }
+            });
+            hits.push((slot, h));
         }
         name if ctl_id(name).is_some() => {
             let id = ctl_id(name).unwrap_or("wifi");
@@ -1807,7 +1839,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = (util::hiword(wparam.0) as i16) > 0;
+    let up = config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
     match hit_at(hwnd, pt.x, pt.y).map(|(h, _)| h) {
         Some(Hit::Ctl("volume") | Hit::Slide("volume") | Hit::Sound) => super::quick::nudge("volume", up),
         Some(Hit::Ctl("brightness") | Hit::Slide("brightness")) => super::quick::nudge("brightness", up),
@@ -1825,11 +1857,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Awake => ("Keep awake".into(), "awake"),
         Hit::Net => (a.taskbar.status.as_ref().and_then(|s| s.network.as_ref()).map(|n| if n.internet { n.name.clone() } else { format!("{}\nNo internet", n.name) }).unwrap_or_else(|| "Not connected".into()), "control"),
         Hit::Sound => (volume_said(a.taskbar.volume), "control"),
-        Hit::Battery => {
-            let b = a.taskbar.status.as_ref().and_then(|s| s.battery);
-            let said = b.and_then(|b| b.percent.map(|p| format!("Battery {p}%{}", if b.charging { ", charging" } else if b.on_ac { ", plugged in" } else { "" })));
-            (said.unwrap_or_else(|| "Battery".into()), "control")
-        }
+        Hit::Battery | Hit::Ctl("battery") => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
         Hit::Search => ("Search".into(), "search"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
@@ -1914,7 +1942,7 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Hit::Bell if !right => super::notif::toggle_panel(),
         Hit::Clock if !right => super::calendar::toggle(),
         Hit::Search if !right => super::launcher::toggle(),
-        Hit::Ctl("volume" | "brightness") if !right => super::quick::toggle(),
+        Hit::Ctl("volume" | "brightness" | "battery") if !right => super::quick::toggle(),
         Hit::Slide(_) => {}
         Hit::Live(id) => super::island::part_click(id),
         Hit::Extra("event") => super::calendar::toggle(),
@@ -2736,10 +2764,20 @@ mod tests {
 
     #[test]
     fn what_a_charge_means() {
-        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false });
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false, left: None });
         assert_eq!([100, 21, 20, 10, 9, 0].map(on_battery), [Charge::Plenty, Charge::Plenty, Charge::Low, Charge::Low, Charge::Empty, Charge::Empty]);
-        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true }), Charge::Plugged);
-        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true }), Charge::Plugged, "held at a limit");
+        // An item of its own takes no room where there is none.
+        for v in [false, true] {
+            assert_eq!([Size::Small, Size::Medium].map(|s| battery_length(None, s, v, 30.0)), [0.0, 0.0]);
+            assert!(battery_length(Some(62), Size::Small, v, 30.0) == 30.0 && battery_length(Some(62), Size::Medium, v, 30.0) > 40.0);
+        }
+        assert_eq!(item_of(Hit::Ctl("battery")), Some("battery"), "not the control centre's button");
+        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true, left: None }), Charge::Plugged);
+        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true, left: None }), Charge::Plugged, "held at a limit");
     }
 
     #[test]

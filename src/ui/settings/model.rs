@@ -57,7 +57,7 @@ pub const OLD_PAGES: [(&str, usize, Option<bool>); 12] = [
 /// What can be added to the bar and the dock, sorted for whoever looks through it: what is asked for most is first.
 pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
-    ("This PC", &["cpu", "memory", "network", "disk", "in-use", "limits"]),
+    ("This PC", &["cpu", "memory", "network", "disk", "battery", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
     ("Parts of Hull", &["search", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];
@@ -106,6 +106,11 @@ pub fn spots_for(z: Option<usize>) -> (&'static [&'static str], &'static [usize]
 /// The names of the sizes an item comes in.
 pub fn size_names(c: &Config, id: &str) -> Vec<&'static str> {
     config::sizes_offered(id).into_iter().map(|s| config::size_word(c, id, s)).collect()
+}
+
+/// Whether an item is offered on this PC: a battery only where there is one.
+pub fn offered(id: &str) -> bool {
+    id != "battery" || crate::sys::status::battery().is_some()
 }
 
 pub fn item_label(id: &str) -> &'static str {
@@ -259,6 +264,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_attention" => c.dock_attention,
         "wallpaper_colours" => c.wallpaper_colours,
         "search_everywhere" => c.search_everywhere,
+        "reverse_levels" => c.reverse_levels,
         k => k.strip_prefix("island_").is_some_and(|i| c.island_shows(i)),
     }
 }
@@ -289,6 +295,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_attention" => &mut c.dock_attention,
         "wallpaper_colours" => &mut c.wallpaper_colours,
         "search_everywhere" => &mut c.search_everywhere,
+        "reverse_levels" => &mut c.reverse_levels,
         k => {
             let Some(id) = k.strip_prefix("island_") else { return };
             // Always in the same order: a switch turned twice changes nothing.
@@ -720,6 +727,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             Row::Controls,
             set(Kind::Button("Open"), "edit_controls", "Arrange it in place", "Opens the control centre itself to do the same there. Drag a control out onto the bar or the dock to keep it there too.", "controls edit resize move quick settings"),
             set(Kind::Place, "status", "Its button", "Where the button that opens the control centre is.", "control centre quick settings"),
+            toggle("reverse_levels", "Reverse scrolling for volume and brightness", "Scrolling up over a volume or a brightness turns it down, on the bar, on the dock and in the control centre. Lists and pages scroll as they did.", "scroll wheel mouse trackpad touchpad natural invert inverted direction sound louder quieter"),
         ],
         P_ISLAND => {
             let mut v = vec![Row::Note("The island is for what goes on right now: a running timer, a code to copy, what uses your microphone. Each shows while it lasts and leaves when it is over. The island has the date and time too, unless a Clock is on the dock or the bar: then there is just that one.")];
@@ -885,7 +893,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf")).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf") && (offered(b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {
@@ -935,8 +943,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 79] = [
-        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 80] = [
+        "reverse_levels", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
@@ -1060,6 +1068,18 @@ mod tests {
         assert!(!waits(&claude, &[a("claude-0123abcd.json", "Ana@b.example")]));
         assert!(!waits(&p(Tool::Codex, true, "", Link::Ours), &[a("codex", "")]) && waits(&p(Tool::Codex, false, "", Link::Ours), &[a("codex", "")]));
         assert!(!waits(&p(Tool::Claude, true, "", Link::Can), &[]), "not connected");
+    }
+
+    #[test]
+    fn the_search_finds_reversed_scrolling() {
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let st = crate::ui::settings::Settings::create();
+        for q in ["reverse scrolling", "wheel volume", "brightness natural scroll", "trackpad invert"] {
+            assert!(find(q, &Config::default(), &st.s, &[]).iter().any(|r| matches!(r, Row::Set(s) if s.key == "reverse_levels")), "{q}");
+        }
     }
 
     #[test]
