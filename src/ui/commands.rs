@@ -36,8 +36,8 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 73] = [
-    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S", "Win+R"]),
+pub const COMMANDS: [Command; 75] = [
+    cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
     cmd(OPEN, "notifications", "Notifications", icon::BELL, &["Win+N"]),
@@ -56,6 +56,7 @@ pub const COMMANDS: [Command; 73] = [
     cmd(OPEN, "windows-settings", "Windows settings", icon::SETTINGS, &[]),
     cmd(WIN, "desktop", "Show desktop", icon::DESKTOP, &["Win+D"]),
     cmd(WIN, "minimize-all", "Minimize all windows", icon::MINIMIZE, &["Win+M"]),
+    cmd(WIN, "restore-all", "Bring minimized windows back", icon::WINDOW, &["Win+Shift+M"]),
     cmd(WIN, "snap", "Snap layouts", icon::WINDOW, &["Win+Z"]),
     cmd(WIN, "snap-left", "Snap left", icon::WINDOW, &["Win+Left"]),
     cmd(WIN, "snap-right", "Snap right", icon::WINDOW, &["Win+Right"]),
@@ -75,6 +76,7 @@ pub const COMMANDS: [Command; 73] = [
     cmd(DOCK, "app-7", "App 7 on the dock", icon::DOCK, &["Win+7"]),
     cmd(DOCK, "app-8", "App 8 on the dock", icon::DOCK, &["Win+8"]),
     cmd(DOCK, "app-9", "App 9 on the dock", icon::DOCK, &["Win+9"]),
+    cmd(DOCK, "app-10", "App 10 on the dock", icon::DOCK, &["Win+0"]),
     cmd(SWITCH, "wifi", "Wi-Fi on or off", icon::WIFI, &[]),
     cmd(SWITCH, "bluetooth", "Bluetooth on or off", icon::BLUETOOTH, &[]),
     cmd(SWITCH, "airplane", "Airplane mode", icon::PLANE, &[]),
@@ -220,11 +222,11 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
             super::opening::uri("ms-settings:");
         }
         "desktop" => super::show_desktop(),
-        "minimize-all" => {
-            let done = sys::tasks::minimize_all();
-            with_app(|a| a.shown_desktop = done);
-        }
+        "minimize-all" => super::minimize_all(),
+        "restore-all" => super::restore_all(),
         "snap" => super::snap_picker::open(fg),
+        // After Win+D the dock or the desktop is in front: not for the arrows to move.
+        id if id.starts_with("snap-") && !sys::snap::moves(fg) => {}
         "snap-left" => sys::snap::arrow(fg, sys::snap::Arrow::Left),
         "snap-right" => sys::snap::arrow(fg, sys::snap::Arrow::Right),
         "snap-up" => sys::snap::arrow(fg, sys::snap::Arrow::Up),
@@ -438,6 +440,14 @@ pub fn bindings(c: &Config) -> Vec<(u32, &'static str)> {
     out
 }
 
+/// The shortcuts Hull takes from Windows: all in use, but Win with an arrow while Explorer is there (`shell`: it is not).
+/// Windows' own snapping has quarters, the next screen and what to put beside the window. Given to another command, or other
+/// keys given to these, they are Hull's. Pure.
+pub fn taken(c: &Config, shell: bool) -> Vec<u32> {
+    let windows_own = |(k, id): &(u32, &'static str)| id.starts_with("snap-") && k & !0xFFFF == WINKEY && (0x25..=0x28).contains(&(k & 0xFFFF));
+    bindings(c).into_iter().filter(|b| shell || !windows_own(b)).map(|b| b.0).collect()
+}
+
 /// Gives a command its shortcuts (as chords). Taken from whichever other commands had them; returns those commands. What
 /// matches how a command comes is not written down. Pure.
 pub fn set_keys(c: &mut Config, id: &'static str, chords: Vec<u32>) -> Vec<&'static str> {
@@ -493,6 +503,46 @@ mod tests {
         }
         for g in super::super::config::GESTURES.iter().filter(|g| g.0 != "none") {
             assert!(find(g.0).is_some(), "gesture {}", g.0);
+        }
+    }
+
+    #[test]
+    fn win_r_is_windows_own_until_it_is_given_to_search() {
+        let r = parse_chord("Win+R").unwrap();
+        let on = |c: &Config, k: &str| bindings(c).iter().find(|b| b.0 == parse_chord(k).unwrap()).map(|b| b.1);
+        let mut c = Config::default();
+        assert_eq!((on(&c, "Win"), on(&c, "Win+S"), on(&c, "Win+R")), (Some("search"), Some("search"), None));
+        // Keys of one's own from when search came with Win+R: they stay as they are written.
+        let old = Config::parse("[keys]\nsearch = [\"Win\", \"Win+S\", \"Win+R\", \"Alt+Space\"]\n");
+        assert_eq!((on(&old, "Win+R"), on(&old, "Alt+Space")), (Some("search"), Some("search")));
+        // Own keys on another command do not bring it back.
+        assert_eq!(on(&Config::parse("[keys]\ncalendar = [\"Win+C\"]\n"), "Win+R"), None);
+        // Put on search, it is written down and read again. Search as it comes now is not.
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap(), r]);
+        let c = Config::parse(&c.to_toml());
+        assert_eq!((on(&c, "Win"), on(&c, "Win+R")), (Some("search"), Some("search")));
+        let mut c = c;
+        set_keys(&mut c, "search", vec![WINKEY, parse_chord("Win+S").unwrap()]);
+        assert!(c.keys.is_empty() && on(&c, "Win+R").is_none());
+    }
+
+    #[test]
+    fn win_with_an_arrow_is_windows_own_beside_explorer() {
+        let takes = |c: &Config, shell, k: &str| taken(c, shell).contains(&parse_chord(k).unwrap());
+        let mut c = Config::default();
+        for k in ["Win+Left", "Win+Right", "Win+Up", "Win+Down"] {
+            assert!(!takes(&c, false, k) && takes(&c, true, k), "{k}");
+        }
+        assert!(takes(&c, false, "Win+Z") && takes(&c, false, "Win+0"));
+        c.keys = vec![("play".into(), vec!["Win+Up".into()]), ("snap-left".into(), vec!["Win+H".into()])];
+        assert!(takes(&c, false, "Win+Up") && takes(&c, false, "Win+H") && !takes(&c, false, "Win+Left"));
+    }
+
+    #[test]
+    fn win_and_a_digit_is_that_app_on_the_dock() {
+        for n in 1..=10 {
+            let k = parse_chord(&format!("Win+{}", n % 10)).unwrap();
+            assert!(bindings(&Config::default()).iter().any(|b| b.0 == k && b.1 == format!("app-{n}")), "{n}");
         }
     }
 

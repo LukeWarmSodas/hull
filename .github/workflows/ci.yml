@@ -1,4 +1,5 @@
-# Builds and tests Hull on each push and pull request.
+# Builds and tests Hull on each push and pull request: on the owner's laptop when it is free, else on
+# GitHub's machine (see machine.yml).
 
 name: CI
 
@@ -8,12 +9,25 @@ on:
   pull_request:
 
 jobs:
+  # Not for pull requests from forks: whoever sends one decides what it runs, so they always go to GitHub's machine.
+  machine:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/machine.yml
+    permissions: {}
+    secrets:
+      RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
+
   build:
-    runs-on: windows-latest
+    needs: machine
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.machine.outputs.windows || 'windows-latest' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # The laptop keeps its build folder.
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Build
         run: cargo build --locked
@@ -22,8 +36,9 @@ jobs:
         run: cargo test --locked --bins
 
       # Hull itself, started and drawn: nothing is taken over, it only saves pictures of its windows and quits. To look at;
-      # it does not decide whether the build is good.
+      # it does not decide whether the build is good. Not on the laptop: they would show the owner's own apps and files.
       - name: Pictures
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         timeout-minutes: 10
         run: |
@@ -35,7 +50,7 @@ jobs:
           }
           Get-ChildItem shots | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
           name: pictures
