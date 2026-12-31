@@ -1914,19 +1914,22 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(1500));
     check("an ordinary maximized window hides none", shown() == all, format!("{} of {all} show", shown()));
     small();
-    ask(|| {
-        ui::with_app(|a| {
-            // Out as if just reached for, with the whole of their delay before them.
-            for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
-                *r = ui::autohide::Reveal::new();
-                r.enabled = true;
-            }
-            ui::gdi::invalidate(a.taskbar.hwnd);
-            ui::gdi::invalidate(a.topbar.hwnd);
+    // Out as if just reached for, with the whole of their delay before them.
+    let come_out = || {
+        ask(|| {
+            ui::with_app(|a| {
+                for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
+                    *r = ui::autohide::Reveal::new();
+                    r.enabled = true;
+                }
+                ui::gdi::invalidate(a.taskbar.hwnd);
+                ui::gdi::invalidate(a.topbar.hwnd);
+            });
+            ui::autohide::wake();
         });
-        ui::autohide::wake();
-    });
-    std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    come_out();
     let out = places();
     wear(WS_POPUP, screen);
     let hid = wait_until(2000, || shown() == 0);
@@ -1936,6 +1939,26 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(300));
     let at = |r: [RECT; 2]| r.map(|r| r.top);
     check("auto-hidden and out when covered: away after it", out[0].top < away[0].top - 20 && out[1].top > away[1].top + 20 && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
+
+    // Hidden as on a PC with several screens: past the edge there could be another one.
+    ui::screens::TRYING.store(true, std::sync::atomic::Ordering::SeqCst);
+    ask(ui::place_bars);
+    std::thread::sleep(Duration::from_millis(500));
+    let kept = places();
+    let inside = |r: &RECT| r.left >= screen.left && r.top >= screen.top && r.right <= screen.right && r.bottom <= screen.bottom;
+    let speck = |r: &RECT| r.right - r.left == 1 && r.bottom - r.top == 1;
+    check("beside other screens: hidden within its own", kept.iter().chain([&frame_of(w!("HullIsland"))]).all(|r| inside(r) && speck(r)), format!("dock {}, bar {}, island {}", fmt(kept[0]), fmt(kept[1]), fmt(frame_of(w!("HullIsland")))));
+    // Its strip is under the pointer there, not the dock or the bar.
+    let under = |x: i32, y: i32| util::class_name(unsafe { WindowFromPoint(POINT { x, y }) });
+    let ends = [(screen.left, screen.bottom - 1), ((screen.left + screen.right) / 2, screen.bottom - 1), (screen.left, screen.top), ((screen.left + screen.right) / 2, screen.top)].map(|(x, y)| under(x, y));
+    check("the edge can be touched all along", ends.iter().all(|c| c == "HullEdge"), format!("{ends:?}"));
+    come_out();
+    let again = places();
+    check("out as ever", again == out, format!("dock {} and bar {}, were {} and {}", fmt(again[0]), fmt(again[1]), fmt(out[0]), fmt(out[1])));
+    std::thread::sleep(Duration::from_millis(3500));
+    let gone = places();
+    check("and hidden within it again after sliding", gone == kept, format!("dock {}, bar {}", fmt(gone[0]), fmt(gone[1])));
+    ui::screens::TRYING.store(false, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Where one of Hull's own windows is, whatever is drawn in it.

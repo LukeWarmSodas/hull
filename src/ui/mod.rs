@@ -1107,7 +1107,7 @@ pub fn check_empty() {
 
 /// The screen `s` a dock or bar's strip is taken from: one on a side edge starts beside the other one, when that lies along
 /// the top or bottom and stays shown.
-pub fn beside_other(s: RECT, dock: bool, hwnd: HWND) -> RECT {
+pub fn beside_other(s: RECT, dock: bool) -> RECT {
     let c = config::get();
     let (dock_empty, bar_empty) = config::empty();
     let (me, other) = if dock { (c.dock_edge, c.bar_edge) } else { (c.bar_edge, c.dock_edge) };
@@ -1115,7 +1115,7 @@ pub fn beside_other(s: RECT, dock: bool, hwnd: HWND) -> RECT {
     if !me.vertical() || other.vertical() || hidden || !(everywhere || taskbar::same(&s, &gdi::screen())) {
         return s;
     }
-    let t = gdi::px(hwnd, t as i32);
+    let t = gdi::px_on(&s, t as i32);
     let mut r = s;
     if other == config::Edge::Top { r.top += t } else { r.bottom -= t }
     r

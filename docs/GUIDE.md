@@ -558,7 +558,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest banner` | A notification posted through Windows shows in a pop-up with its app's logo (the test removes it again) |
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
-| `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. Covers the screen for some seconds at a time |
+| `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
@@ -768,7 +768,8 @@ Written, not yet tried on a second screen (this machine has one).
   in its place.
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one
   under the pointer.
-- A full-screen app hides only its own screen's bars. Auto-hide wakes from the edge of each screen.
+- A full-screen app hides only its own screen's bars. Auto-hide wakes from the edge of each screen. A bar
+  that is hidden, or on its way, is never seen on the screen beyond that edge.
 
 ## Idle, and if Hull dies
 

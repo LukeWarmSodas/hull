@@ -457,6 +457,14 @@ the safe assumption.
 - **Windows says when a window changes screens.** The shell hook has `HSHELL_MONITORCHANGED` (16) for it, with the window,
   however it got there. Documented for `RegisterShellHookWindow`, not seen here (one screen), so Hull
   also looks again at the end of every window drag, and every third second as before.
+- **Past an edge there can be another screen.** A bar that hides by sliding past its edge lands on the screen that
+  begins there (issue 43). With more than one screen, only the part on its own screen is handed to Windows, with
+  `pptSrc` of `UpdateLayeredWindowIndirect`. Hidden, one pixel is left of it, wholly transparent: `WindowFromPoint` goes
+  through that to the strip that wakes the bar (seen on a desktop of the test's own).
+- **`WM_DPICHANGED` can come while Hull draws.** Moving a window onto a screen with another scaling sends it, not posts
+  it. Hull's state is in use just then, and placing the dock without it put a hidden dock back in its resting place with
+  nothing to draw it again. It is placed afterwards now. Read from the code, not seen (one screen): it needs a dock that
+  slides onto, or nearest to, a screen with another scaling. Only the main dock and bar did this.
 - **`taskkill /im hull.exe` did nothing.** It sends WM_CLOSE to every top-level window of the process, and only the
   dock's window treated that as "stop". Every Hull window now asks the dock to stop; `hull stop` does the same.
 - **Settings is a real window.** It is a layered `WS_EX_APPWINDOW` window that the task list lets through even though it

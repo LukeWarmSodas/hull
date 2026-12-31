@@ -378,7 +378,10 @@ fn render(a: &mut App) {
     (is.row, is.hits) = (row, hits);
     let (sx, sy) = origin(&is.surf);
     let s = is.surf.scale;
-    is.surf.present(sx + (is.dx * s) as i32, sy - ((1.0 - reveal) * (geo.strip + 10.0) * s) as i32, 1.0);
+    let off = ((1.0 - reveal) * (geo.strip + 10.0) * s) as i32;
+    // Off its own screen it could be seen on one above it.
+    is.surf.keep_on(super::screens::bounds(gdi::screen(), off));
+    is.surf.present(sx + (is.dx * s) as i32, sy - off, 1.0);
     if moving {
         anim::frame(hwnd);
     }
@@ -452,7 +455,7 @@ fn origin(s: &Surface) -> (i32, i32) {
 fn on_click(x: i32, y: i32, right: bool) {
     // None: beside it. What is live beside the clock, when that was clicked.
     let what = with_app(|a| {
-        let (dx, dy) = a.island.surf.dip(x, y);
+        let (dx, dy) = a.island.surf.spot(x, y);
         a.island.pill.contains(dx, dy).then(|| a.island.hits.iter().find(|h| h.0.contains(dx, dy)).map(|h| h.1).filter(|id| *id != "clock"))
     })
     .flatten();
