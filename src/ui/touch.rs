@@ -943,7 +943,12 @@ pub fn on_screen(h: Heard, screen: RECT) {
         return;
     }
     match h {
-        Heard::Landed(x, y) => landed(x, y),
+        Heard::Landed(x, y) => {
+            if near_edge((x, y), &screen, Edge::Bottom, (screen.bottom - screen.top) / 20) {
+                super::start::finger_at_edge();
+            }
+            landed(x, y);
+        }
         Heard::Swiped(s) => _ = swiped(s, screen),
     }
 }
@@ -970,6 +975,9 @@ pub fn swiped(side: Side, screen: RECT) -> bool {
     let bar = here(c.bar_edge, bar_empty, c.bar_all_monitors) && c.bar_auto_hide && !covered;
     crate::log!("touch: a swipe from the {side:?}: {}", if dock { "the dock" } else if bar { "the top bar" } else { "nothing hides there" });
     if !dock && !bar {
+        if side == Side::Bottom {
+            super::start::finger_at_edge();
+        }
         return false;
     }
     if side == Side::Bottom {
@@ -984,6 +992,12 @@ pub fn swiped(side: Side, screen: RECT) -> bool {
     super::autohide::poll();
     out_timer(true);
     true
+}
+
+/// Start came for a swipe that Hull was not told of, or not yet: the dock comes all the same.
+pub fn unheard() {
+    let screen = super::covered_lately().unwrap_or_else(|| gdi::monitor_of(unsafe { GetForegroundWindow() }));
+    swiped(Side::Bottom, screen);
 }
 
 /// A finger landed somewhere: on nothing of Hull's, what was swiped in goes.
