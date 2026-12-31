@@ -263,8 +263,10 @@ impl Shape {
             Shape::Round if square && r < half - 0.6 => (r * 1.6).min(half * 0.75).max(r),
             // No more than a panel's contents leave room for.
             Shape::Round => (r * 1.6).min(half).min(30.0f32.max(r)),
-            // A switch or a count stays a pill; a longer thing that asks to be one is a button, and gets a button's corner.
-            Shape::Windows if r >= half - 0.6 && half <= WIN_ROUND && w.max(h) <= w.min(h) * 2.5 => half,
+            // A switch or a count stays a pill; a longer thing that asks to be one is a button, and gets a button's corner. So
+            // does an upright one, the first part of a slider, and a round button.
+            Shape::Windows if r >= half - 0.6 && half <= WIN_ROUND && w >= h - 0.6 && w <= h * 2.5 => half,
+            Shape::Windows if square && r >= half - 0.6 => WIN_IN.min(half),
             Shape::Windows if r >= round::SMALL - 0.5 => WIN_OVER.min(half),
             Shape::Windows => WIN_IN.min(half),
         }
@@ -2723,6 +2725,8 @@ mod tests {
         for (x, y, r) in [(150.0, 52.0, round::CARD), (230.0, 32.0, round::ROW), (40.0, 24.0, round::CHIP), (90.0, 30.0, 15.0), (64.0, 26.0, 13.0), (40.0, 40.0, 40.0 * LOGO_CORNER)] {
             assert_eq!(w.corner(x, y, r), 4.0, "{x} by {y}, {r}");
         }
+        // In the control centre: the least a slider is filled, and the round button beside it.
+        assert_eq!((w.corner(24.0, 40.0, round::CARD), w.corner(40.0, 40.0, 20.0)), (4.0, 4.0));
         // A switch is a pill with a circle in it, and so is a count; a line stays round; a round button is a rounded square.
         assert_eq!((w.corner(42.0, 24.0, 12.0), w.knob(9.0), w.corner(18.0, 18.0, 9.0)), (12.0, 9.0, 9.0));
         assert_eq!((w.corner(300.0, 6.0, 3.0), w.knob(26.0)), (3.0, 4.0));
