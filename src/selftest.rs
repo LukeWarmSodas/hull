@@ -24,7 +24,8 @@
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
-//! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops.
+//! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
+//!   and changes between them for some seconds.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
 //!   minimized or has to start.
 //!
@@ -143,7 +144,8 @@ pub fn run(part: &str, args: &[String]) {
         "tray-client" => tray_client(),
         "tray-silent" => tray_silent(),
         "keys" => keys(args.iter().any(|a| a == "--edge")),
-        "dummy" => dummy(),
+        "dummy" => dummy(false),
+        "dummy-dialog" => dummy(true),
         "launch" => launch(args.iter().any(|a| a == "--with-ui")),
         "exit-explorer" => exit_explorer(),
         "store" => store(),
@@ -169,6 +171,11 @@ pub fn run(part: &str, args: &[String]) {
         "picker" => picker(),
         "swipes" => swipes(),
         "desktops" => desktops(),
+        "desktops-away" => {
+            if let Some((to, _)) = next_desktop() {
+                let _ = util::with_mta(|| sys::desktops::carry(unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() }, to));
+            }
+        }
         "show-desktop" => {
             unsafe {
                 let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -431,7 +438,7 @@ fn tray(alone: bool) {
 const TO_READ: [&str; 2] = ["The quick brown fox", "jumps over 12 lazy dogs"];
 
 /// The test app: a plain window from another process that prints every key it receives.
-fn dummy() {
+fn dummy(dialog: bool) {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -462,6 +469,9 @@ fn dummy() {
     }
     let h = make_window(w!("HullTestWindow"), w!("Hull test window"), Some(proc_), WS_OVERLAPPEDWINDOW | WS_VISIBLE, Default::default(), (300, 200, 900, 640));
     unsafe {
+        if dialog {
+            let _ = CreateWindowExW(Default::default(), w!("STATIC"), w!("Hull test dialog"), WS_POPUP | WS_CAPTION | WS_VISIBLE, 420, 320, 400, 200, Some(h), None, None, None);
+        }
         let _ = SetForegroundWindow(h);
     }
     println!("ready");
@@ -719,6 +729,26 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
     };
     check("Win+1 activates the first taskbar app", ok, format!("first button: {}", exe_of(first)));
 
+    // Win+Ctrl+2 and back without letting go of Win and Ctrl: the test window goes along, in front.
+    if let Some((to, at)) = next_desktop().filter(|(to, at)| to.max(at) < &9) {
+        focus(dummy);
+        key(WIN, false);
+        key(0xA2, false);
+        tap(0x31 + to as u16);
+        let went = wait_until(4000, || on_desktop(dummy, to) && fg() == dummy);
+        // Longer than Hull believes in held keys without asking Windows.
+        std::thread::sleep(Duration::from_millis(1800));
+        tap(0x31 + at as u16);
+        let came = wait_until(4000, || on_desktop(dummy, at) && fg() == dummy);
+        key(0xA2, true);
+        key(WIN, true);
+        std::thread::sleep(Duration::from_millis(500));
+        let quiet = fg() == dummy;
+        check("Win+Ctrl+a number takes the window to that desktop, in front", went && came && quiet, format!("there {went}, back {came}, nothing opened after {quiet}"));
+    } else {
+        println!("one desktop: taking a window to another is not tried");
+    }
+
     // Win+D twice: everything minimized, then everything back.
     focus(dummy);
     show_desktop_check(dummy);
@@ -766,7 +796,7 @@ fn drive(edge: bool, dummy_out: &Arc<Mutex<Vec<String>>>) {
 
     // No key Hull took reached the app, and nothing is left held down.
     std::thread::sleep(Duration::from_millis(300));
-    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x41, 0x44, 0x45, 0x4E, 0x52, 0x5A];
+    let taken = [0x09usize, 0x25, 0x26, 0x27, 0x28, 0x31, 0x32, 0x41, 0x44, 0x45, 0x4E, 0x52, 0x5A];
     let got: Vec<usize> = dummy_out.lock().unwrap().iter().filter_map(|l| l.strip_prefix("key 0x")).filter_map(|h| usize::from_str_radix(h, 16).ok()).collect();
     let leaked: Vec<String> = got.iter().filter(|k| taken.contains(k)).map(|k| format!("{k:#x}")).collect();
     check("keys Hull takes never reach the app", leaked.is_empty(), if leaked.is_empty() { format!("the test window saw {} other key presses", got.len()) } else { format!("leaked {}", leaked.join(" ")) });
@@ -1967,29 +1997,89 @@ fn commands() {
     finish();
 }
 
+/// Whether a window is on desktop `d`, and that one is shown: one left behind would be cloaked.
+fn on_desktop(h: HWND, d: usize) -> bool {
+    sys::desktops::read().1 == d && unsafe { IsWindowVisible(h).as_bool() } && !sys::tasks::is_cloaked(h)
+}
+
+/// The desktop beside the one shown, and that one. None when there is only one.
+fn next_desktop() -> Option<(usize, usize)> {
+    let (n, at) = sys::desktops::read();
+    (n > 1).then_some((if at + 1 < n { at + 1 } else { at.saturating_sub(1) }, at))
+}
+
 /// A window of another program is taken to the next desktop and back, the way the shortcut does it.
 fn desktops() {
-    let (mut dummy, out) = helper("dummy");
+    let (mut dummy, out) = helper("dummy-dialog");
     let win = || unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
     if !wait_until(10_000, || out.lock().unwrap().iter().any(|l| l == "ready") && !win().is_invalid()) {
         check("setup", false, "the test window did not open");
-    } else if let (h, (n, at)) = (win(), sys::desktops::read())
-        && n > 1
-    {
-        let to = if at + 1 < n { at + 1 } else { at - 1 };
-        // On the desktop that is shown a window is not cloaked: one left behind would be.
-        let with = |d: usize| sys::desktops::read().1 == d && unsafe { IsWindowVisible(h).as_bool() } && !sys::tasks::is_cloaked(h);
-        let there = sys::desktops::carry(h, to);
-        let went = wait_until(1500, || with(to));
-        let back = sys::desktops::carry(h, at);
-        let came = wait_until(1500, || with(at));
-        let none = sys::desktops::carry(h, n);
-        check("a window is taken to another desktop and back", went && came && none.is_err(), format!("{n} desktops; there {there:?} {went}, back {back:?} {came}, to one that is not there {none:?}"));
+    } else if let Some((to, at)) = next_desktop() {
+        util::with_mta(|| desktop_checks(win(), to, at));
     } else {
         println!("one desktop: taking a window to another is not tried");
     }
     let _ = dummy.kill();
     finish();
+}
+
+fn desktop_checks(h: HWND, to: usize, at: usize) {
+    let dialog = unsafe { FindWindowW(PCWSTR::null(), w!("Hull test dialog")).unwrap_or_default() };
+    let arrives = |d: usize| wait_until(1500, || on_desktop(h, d) && on_desktop(dialog, d));
+    let there = sys::desktops::carry(h, to);
+    let went = arrives(to);
+    let back = sys::desktops::carry(h, at);
+    let came = arrives(at);
+    check("a window is taken to another desktop and back, with its dialog", went && came, format!("there {there:?} {went}, back {back:?} {came}; window, dialog here: {} {}", on_desktop(h, at), on_desktop(dialog, at)));
+
+    let none = sys::desktops::carry(h, sys::desktops::read().0);
+    check("a desktop that is not there takes none", none.is_err() && on_desktop(h, at), format!("{none:?}"));
+
+    let zoomed = || unsafe { IsZoomed(h).as_bool() };
+    unsafe {
+        let _ = ShowWindowAsync(h, SW_MAXIMIZE);
+    }
+    wait_until(1500, zoomed);
+    let _ = sys::desktops::carry(h, to);
+    let went = arrives(to) && zoomed();
+    let _ = sys::desktops::carry(h, at);
+    let came = arrives(at) && zoomed();
+    unsafe {
+        let _ = ShowWindowAsync(h, SW_RESTORE);
+    }
+    check("a maximized window stays maximized", went && came, format!("there {went}, back {came}"));
+
+    // The shortcut's own keys are still down.
+    let (ctrl, down) = (0xA2u16, |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+    press(ctrl, false, 0);
+    press(WIN, false, 0);
+    let _ = sys::desktops::carry(h, to);
+    let (went, kept) = (arrives(to), down(ctrl) && down(WIN));
+    press(WIN, true, 0);
+    press(ctrl, true, 0);
+    let _ = sys::desktops::carry(h, at);
+    let free = !down(ctrl) && !down(WIN);
+    check("held keys stay the user's", went && kept && free && arrives(at), format!("there {went}, still held {kept}, free in the end {free}"));
+
+    // Asked back before it has arrived.
+    let away = h.0 as isize;
+    let first = std::thread::spawn(move || util::with_mta(|| sys::desktops::carry(HWND(away as *mut _), to)));
+    let seen = wait_until(1500, || sys::desktops::under_way() == Some(h));
+    let second = sys::desktops::carry(h, at);
+    let first = first.join();
+    check("the second of two quick presses counts", seen && arrives(at), format!("seen on its way {seen}, {first:?}, {second:?}"));
+
+    // Hull is ended with the window hidden: what the guard does shows it.
+    let (mut hull, _) = helper("desktops-away");
+    let hidden = wait_until(5000, || unsafe { !IsWindowVisible(h).as_bool() });
+    let _ = hull.kill();
+    let _ = hull.wait();
+    let left = unsafe { !IsWindowVisible(h).as_bool() };
+    sys::desktops::show_left();
+    let shown = wait_until(1500, || unsafe { IsWindowVisible(h).as_bool() });
+    std::thread::sleep(Duration::from_millis(500));
+    let _ = sys::desktops::carry(h, at);
+    check("a window left hidden by a Hull that died is shown again", hidden && left && shown && arrives(at), format!("hidden {hidden}, left so {left}, shown {shown}"));
 }
 
 /// Swipes of three and four fingers, from the moment Hull has understood them (there is no sending a trackpad's reports), and

@@ -84,6 +84,7 @@ fn main() {
         Some("--restore") => {
             sys::appbar::show_explorer_taskbar();
             sys::shell_hide::restore_settings();
+            sys::desktops::show_left();
             println!("Explorer's taskbar and snap settings shown again");
         }
         Some(first) if cli::takes(first) => std::process::exit(cli::main(&args)),

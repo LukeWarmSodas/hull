@@ -143,7 +143,10 @@ pub fn words(id: &str) -> &'static str {
 
 /// Whether this PC can do it (it is not offered where it cannot).
 pub fn usable(c: &Command) -> bool {
-    c.id != "hibernate" || sys::power::can_hibernate()
+    match c.id.strip_prefix(TO_DESKTOP) {
+        Some(n) => n.parse().is_ok_and(|n: usize| n <= sys::desktops::read().0),
+        None => c.id != "hibernate" || sys::power::can_hibernate(),
+    }
 }
 
 /// What a command that loses what is not saved asks first, so that one press too many does not do it. `on`: the window it is
@@ -322,7 +325,12 @@ const TO_DESKTOP: &str = "window-to-desktop-";
 
 /// Takes a window along to another desktop (`to` counted from 0), goes there with it, and says why when it cannot.
 fn to_desktop(fg: HWND, to: usize) {
-    if !sys::tasks::is_task(fg) {
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetLastActivePopup, IsWindowVisible};
+    // Pressed again before the window has arrived, that one is meant, not the one that has the front meanwhile.
+    let again = sys::desktops::under_way();
+    // From a dialog, its app's window goes.
+    let fg = again.unwrap_or_else(|| if sys::tasks::is_task(fg) { fg } else { unsafe { GetAncestor(fg, GA_ROOTOWNER) } });
+    if again.is_none() && !sys::tasks::is_task(fg) {
         return super::island::hint(icon::WARN, "No window is in front");
     }
     if sys::tasks::out_of_reach(fg) {
@@ -331,9 +339,16 @@ fn to_desktop(fg: HWND, to: usize) {
     let h = fg.0 as isize;
     super::spawn("hull-to-desktop", move || {
         let r = sys::desktops::carry(HWND(h as *mut _), to);
-        super::ui_call(move || match r {
-            Ok(()) => sys::tasks::activate(HWND(h as *mut _)),
-            Err(e) => super::island::hint(icon::WARN, e),
+        super::ui_call(move || {
+            // Hiding it gave the front to another window, also when it then stayed where it was.
+            let h = HWND(h as *mut _);
+            if sys::desktops::under_way().is_none() && !sys::tasks::in_front(h) {
+                let dialog = unsafe { GetLastActivePopup(h) };
+                sys::tasks::activate(if unsafe { IsWindowVisible(dialog).as_bool() } { dialog } else { h });
+            }
+            if let Err(e) = r {
+                super::island::hint(icon::WARN, e);
+            }
         });
     });
 }
