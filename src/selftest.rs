@@ -24,8 +24,9 @@
 //!   back where they belong. Covers the screen for some seconds at a time, about 25 s in all.
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
-//! - `desktops`: a window of another program is taken to the next desktop and back. Takes nothing over; needs two desktops,
-//!   and changes between them for some seconds.
+//! - `desktops [--five]`: a window of another program is taken to the next desktop and back, and the time to switch one and
+//!   several desktops is measured. Takes nothing over; needs two desktops, and changes between them for half a minute.
+//!   `--five` opens what is missing of five, for four steps at once, and closes it again.
 //! - `notes`: a click on a notification brings its app to the front, from each place one shows and whether the app runs, is
 //!   minimized or has to start.
 //!
@@ -186,7 +187,7 @@ pub fn run(part: &str, args: &[String]) {
         "shelf-client" => shelf_client(),
         "picker" => picker(),
         "swipes" => swipes(),
-        "desktops" => desktops(),
+        "desktops" => desktops(args.iter().any(|a| a == "--five")),
         "desktops-away" => {
             if let Some((to, _)) = next_desktop() {
                 let _ = util::with_mta(|| sys::desktops::carry(unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() }, to));
@@ -199,7 +200,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops | dock | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | swipes | desktops [--five] | dock | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -2422,7 +2423,7 @@ fn next_desktop() -> Option<(usize, usize)> {
 }
 
 /// A window of another program is taken to the next desktop and back, the way the shortcut does it.
-fn desktops() {
+fn desktops(five: bool) {
     let (mut dummy, out) = helper("dummy-dialog");
     let win = || unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
     if !wait_until(10_000, || out.lock().unwrap().iter().any(|l| l == "ready") && !win().is_invalid()) {
@@ -2433,7 +2434,94 @@ fn desktops() {
         println!("one desktop: taking a window to another is not tried");
     }
     let _ = dummy.kill();
+    desktop_times(five);
     finish();
+}
+
+/// How long it takes from asking for a desktop until Windows says it is there (its slide goes on a little longer), for one step
+/// and for four, or for as many as there are.
+fn desktop_times(five: bool) {
+    let (had, home) = sys::desktops::read();
+    // Windows' own keys: a new one comes after the last and is gone to; closing the one shown goes back to its neighbour.
+    let windows = |vk: u16| {
+        press(0xA2, false, 0);
+        press(WIN, false, 0);
+        tap_unheard(vk);
+        press(WIN, true, 0);
+        press(0xA2, true, 0);
+    };
+    // How many are open meanwhile: only what surely came of it is closed again.
+    let mut now = had;
+    if five {
+        for n in had..5 {
+            windows(0x44);
+            if !wait_until(3000, || sys::desktops::read() == (n + 1, n)) {
+                break;
+            }
+            now = n + 1;
+            std::thread::sleep(Duration::from_millis(800));
+        }
+    }
+    let n = sys::desktops::read().0;
+    if n > 1 {
+        for steps in if n > 2 { vec![1, (n - 1).min(4)] } else { vec![1] } {
+            let mut times = Vec::new();
+            let mut lost = 0;
+            for round in 0..8 {
+                let want = if round % 2 == 0 { 0 } else { steps };
+                // The first only goes to where the others begin.
+                match time_to_desktop(want) {
+                    Some(ms) if round > 1 => times.push(ms),
+                    None => lost += 1,
+                    _ => {}
+                }
+            }
+            times.sort();
+            let middle = times.get(times.len() / 2).copied().unwrap_or_default();
+            check(&format!("{steps} step(s) between desktops, none lost or too many"), lost == 0, format!("{middle} ms in the middle of {times:?}, {lost} did not end where asked"));
+        }
+        if n < 5 {
+            println!("{n} desktops: four steps at once need five (--five opens them meanwhile)");
+        }
+    }
+    while now > had && sys::desktops::read().0 == now {
+        if time_to_desktop(now - 1).is_none() {
+            break;
+        }
+        windows(0x73);
+        if !wait_until(3000, || sys::desktops::read().0 == now - 1) {
+            break;
+        }
+        now -= 1;
+        std::thread::sleep(Duration::from_millis(800));
+    }
+    let _ = time_to_desktop(home);
+    if five {
+        let now = sys::desktops::read();
+        check("the desktops are as they were", now == (had, home), format!("{} desktops, on {}; before {had}, on {}", now.0, now.1 + 1, home + 1));
+    }
+}
+
+/// Switches to a desktop: how long until Windows says it is there (ms). None when it did not come, or did not stay.
+fn time_to_desktop(want: usize) -> Option<u128> {
+    let from = sys::desktops::read().1;
+    let t = Instant::now();
+    sys::desktops::switch(want as i32 - from as i32);
+    let mut ways = Vec::new();
+    let mut at = from;
+    while at != want && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+        let now = sys::desktops::read().1;
+        if now != at {
+            at = now;
+            ways.push(format!("{} after {}", at + 1, t.elapsed().as_millis()));
+        }
+    }
+    let took = t.elapsed().as_millis();
+    println!("desktop {} to {}: {} ms", from + 1, want + 1, if ways.is_empty() { "0".into() } else { ways.join(", ") });
+    // Windows' slide ends, and a step too many shows.
+    std::thread::sleep(Duration::from_millis(900));
+    (at == want && sys::desktops::read().1 == want).then_some(took)
 }
 
 fn desktop_checks(h: HWND, to: usize, at: usize) {
@@ -2563,7 +2651,16 @@ fn swipes() {
         if n > 1 {
             // To the left is the desktop on the right; from the last one, the other way about.
             let (go, home, want) = if at + 1 < n { (Dir::Left, Dir::Right, at + 1) } else { (Dir::Right, Dir::Left, at - 1) };
+            let t = Instant::now();
             hear(Heard::Swipe(4, go));
+            let lit = || {
+                let (tx, rx) = std::sync::mpsc::channel();
+                ui::ui_call(move || _ = tx.send(ui::with_app(|a| ui::topbar::desk_lit(a).0)));
+                rx.recv_timeout(Duration::from_millis(500)).ok().flatten() == Some(want)
+            };
+            let shown = wait_until(1000, lit);
+            let ms = t.elapsed().as_millis();
+            check("the bar shows the new desktop at once", shown && ms < 150, format!("after {ms} ms"));
             let went = wait_until(2500, || sys::desktops::read().1 == want);
             std::thread::sleep(Duration::from_millis(800));
             hear(Heard::Swipe(4, home));
