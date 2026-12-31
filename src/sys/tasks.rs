@@ -293,6 +293,20 @@ pub fn activate(hwnd: HWND) {
     }
 }
 
+/// Brings one of Hull's own windows to the front, or gives the front back to where it was: as `activate`, without its last
+/// resort, so no other program's input is joined to Hull's. Whether it came.
+pub fn come_forward(hwnd: HWND) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+    unsafe {
+        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            return true;
+        }
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], std::mem::size_of::<INPUT>() as i32);
+        let _ = SetForegroundWindow(hwnd);
+        GetForegroundWindow() == hwnd
+    }
+}
+
 pub fn minimize(hwnd: HWND) {
     unsafe {
         let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);

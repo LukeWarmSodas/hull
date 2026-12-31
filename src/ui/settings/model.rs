@@ -7,6 +7,7 @@ use crate::ui::config::{self, BAR_ITEMS, Config, EDGES};
 use crate::ui::picker::FORMATS;
 use crate::ui::draw::icon;
 use crate::ui::looks::{CORNERS, LOOKS};
+use crate::sys::gamepad::CALLS;
 use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
@@ -240,6 +241,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_reserve" => c.dock_reserve,
         "dock_previews" => c.dock_previews,
         "touch" => c.touch,
+        "controller" => c.controller,
         "touch_keyboard" => c.touch_keyboard,
         "dock_preview_minimized" => c.dock_preview_minimized,
         "dock_apps" => c.dock_apps,
@@ -274,6 +276,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_reserve" => &mut c.dock_reserve,
         "dock_previews" => &mut c.dock_previews,
         "touch" => &mut c.touch,
+        "controller" => &mut c.controller,
         "touch_keyboard" => &mut c.touch_keyboard,
         "dock_preview_minimized" => &mut c.dock_preview_minimized,
         "dock_apps" => &mut c.dock_apps,
@@ -315,6 +318,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "bar_style" => &["Islands", "Floating", "Hanging", "One bar", "Clear"],
         "dock_style" => &["Islands", "One bar"],
         "touch_size" => &["With a finger", "Always", "Never"],
+        "controller_open" => &["View + Menu", "View + down", "LB + RB + down", "None"],
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
@@ -374,6 +378,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "bar_size" => of(&c.bar_size, &DOCK_SIZE, 1),
         "dock_style" => c.dock_is_bar() as usize,
         "touch_size" => of(&c.touch_size, &TOUCH_SIZE, 0),
+        "controller_open" => of(&c.controller_open, &CALLS.map(|x| x.0), 0),
         "bar_edge" => EDGES.iter().position(|e| e.0 == c.bar_edge).unwrap_or(0),
         "dock_edge" => EDGES.iter().position(|e| e.0 == c.dock_edge).unwrap_or(0),
         "dock_align" => of(&c.dock_align, &ALIGN, 1),
@@ -410,6 +415,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "bar_style" => c.bar_style = config::BAR_FORMS[i.min(4)].0.into(),
         "bar_size" => c.bar_size = DOCK_SIZE[i.min(2)].into(),
         "touch_size" => c.touch_size = TOUCH_SIZE[i.min(2)].into(),
+        "controller_open" => c.controller_open = CALLS[i.min(3)].0.into(),
         "dock_style" => c.dock_style = if i == 1 { "bar" } else { "islands" }.into(),
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
@@ -822,8 +828,11 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             }));
             v.push(Row::Head("Touch screen"));
             v.push(toggle("touch", "Touch gestures", "Tap, hold for the menu, scroll with a finger, and swipe in from the edge a hidden dock or bar is on; the dock comes over a full-screen app or game too. Off: Windows turns fingers into clicks.", "touchscreen finger tap hold swipe edge tablet handheld full screen game dock"));
-            v.push(seg("touch_size", "Larger panels", "Search, the control centre, menus and the other panels are a quarter larger, where the screen has room.", "touchscreen finger size big scale tablet handheld"));
+            v.push(seg("touch_size", "Larger panels", "Search, the control centre, menus and the other panels are a quarter larger, where the screen has room. With a finger: when a finger opened them, or a controller.", "touchscreen finger size big scale tablet handheld"));
             v.push(toggle("touch_keyboard", "Touch keyboard", "Tapping a text field of Hull's brings up Windows' touch keyboard.", "touchscreen on-screen keyboard type tablet handheld"));
+            v.push(Row::Head("Game controller"));
+            v.push(toggle("controller", "Use Hull with a controller", "The dock, the bar, the search and every panel, while Hull is in front. In a game Hull only looks for the buttons below, and the rest are the game's. Turn it off where another program already makes a mouse or keys of the controller.", "gamepad joystick xbox handheld ally steam deck stick buttons xinput"));
+            v.push(seg("controller_open", "Bring the dock with", "Held together for a moment, anywhere, also over a full-screen game; again, or B, goes back to it. The command Go to the dock, below, does the same with a shortcut, for buttons a handheld's own app can give keys to.", "gamepad joystick xbox handheld open button combination view menu bumper d-pad full screen game"));
             let mut group = "";
             for (i, cmd) in COMMANDS.iter().enumerate() {
                 if cmd.group != group {
@@ -947,8 +956,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 82] = [
-        "touch", "touch_size", "touch_keyboard",
+    const SETTINGS: [&str; 84] = [
+        "touch", "touch_size", "touch_keyboard", "controller", "controller_open",
         "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",

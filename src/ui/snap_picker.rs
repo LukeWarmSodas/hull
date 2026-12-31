@@ -288,6 +288,12 @@ fn pick(layout: usize, zone: usize) {
     }
 }
 
+/// The places a window can go to, for the controller.
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let s = &a.snap;
+    s.zones.iter().map(|(r, l, z)| super::pad::Spot::new(s.hwnd, s.origin, s.surf.scale, *r, &(l, z))).collect()
+}
+
 fn zone_at(x: i32, y: i32) -> Option<(usize, usize)> {
     with_app(|a| {
         let (dx, dy) = a.snap.surf.dip(x, y);

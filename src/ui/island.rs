@@ -449,6 +449,17 @@ fn origin(s: &Surface) -> (i32, i32) {
     (scr.left + (scr.right - scr.left - s.px(WIN_W)) / 2, scr.top)
 }
 
+/// The island and what is live on it, for the controller.
+pub fn spots(a: &App) -> Vec<super::pad::Spot> {
+    let i = &a.island;
+    if !gdi::visible(i.hwnd) || i.away || i.pill.w < 1.0 {
+        return Vec::new();
+    }
+    let w = gdi::window_rect(i.hwnd);
+    let spot = |r: R, what: &str| super::pad::Spot::new(i.hwnd, (w.left, w.top), i.surf.scale, r, &what);
+    if i.hits.is_empty() { vec![spot(i.pill, "clock")] } else { i.hits.iter().map(|(r, id)| spot(*r, id)).collect() }
+}
+
 fn on_click(x: i32, y: i32, right: bool) {
     // None: beside it. What is live beside the clock, when that was clicked.
     let what = with_app(|a| {

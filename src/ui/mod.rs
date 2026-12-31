@@ -16,6 +16,7 @@
 //! | Hull settings | `settings` | Win+Ctrl+I |
 //! | welcome | `welcome` | the first start, "Show the welcome" |
 //! | snap layouts | `snap_picker` | Win+Z |
+//! | what the game controller is on, and what its buttons do | `pad` | View and Menu held together |
 //! | wallpaper | `backdrop` | Shell mode only: beside Explorer the desktop is Windows' own |
 
 pub mod anim;
@@ -47,6 +48,7 @@ pub mod icons;
 pub mod idle;
 pub mod opening;
 pub mod overview;
+pub mod pad;
 pub mod peek;
 pub mod looks;
 pub mod menu;
@@ -193,6 +195,7 @@ pub struct App {
     pub picker: picker::Picker,
     pub ghost: ghost::Ghost,
     pub tips: tips::Tips,
+    pub pad: pad::Pad,
     pub welcome: welcome::Welcome,
     pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
@@ -310,6 +313,7 @@ pub fn run(opts: Options) {
         picker: picker::Picker::create(),
         ghost: ghost::Ghost::create(),
         tips: tips::Tips::create(),
+        pad: pad::Pad::create(),
         welcome: welcome::Welcome::create(),
         update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
@@ -819,6 +823,7 @@ fn apply_trackpad(c: &config::Config) {
     if let Some(h) = with_app(|a| a.taskbar.hwnd) {
         touch::follow(c, h);
     }
+    pad::follow(c);
     // Windows has one switch for all four ways of as many fingers.
     let swipes = |n: usize| config::SWIPES.iter().zip(&c.swipes).any(|(s, v)| s.fingers == n && v != "none");
     let mut want = [c.three_click != "none", c.four_click != "none", swipes(3), swipes(4)];
