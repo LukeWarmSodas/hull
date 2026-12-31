@@ -24,3 +24,7 @@ foreach ($n in 'settings-shortcuts-1', 'settings-shortcuts-2') {
   $p = Get-ChildItem pictures/shots -Filter "$n*" | Select-Object -First 1
   if ($p) { Show $n (New-Object System.Drawing.Bitmap $p.FullName) }
 }
+
+foreach ($i in 34, 36, 53, 56, 62, 71, 113, 117, 122) {
+  if ($i -lt $f.Count) { Show "frame$i" (New-Object System.Drawing.Bitmap $f[$i].FullName) }
+}
