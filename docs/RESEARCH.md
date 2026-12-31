@@ -285,6 +285,9 @@ So nearly all of it was the `Run` key, and Hull is started by a task now (`sys/s
   not know of the task. The task runs `hull.exe sign-in`, which an older Hull answers with "no such command" and ends.
 - **Hiding Explorer's taskbar** was the last thing Hull did, after all its windows were made. It is the first now. If Hull dies
   before its bars are there the guard gives the taskbar back, and if they are not there after 10 s Hull does.
+- **Hull's bars** are drawn before Explorer is asked for their strips. It can take 2.2 s over one (it was the same each time;
+  most likely it tells every window of the new work area and waits for those that do not answer), and Hull stood still with
+  nothing to see: the bars were there after 2.8 s, and are after 0.6 s now.
 - **Not ready yet**: the sound (asked again every 30 s until it answers) and Windows' list of apps (read once more after 30 s).
 
 Explorer started again later is another matter: it announces its new taskbar with `TaskbarCreated`.
