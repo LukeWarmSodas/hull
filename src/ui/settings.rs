@@ -1315,6 +1315,11 @@ pub fn turn(d: i32) {
     go((p as i32 + d).rem_euclid(PAGES.len() as i32) as usize, None);
 }
 
+/// It waits for a new shortcut, which a controller cannot press.
+pub fn records() -> bool {
+    with(|s| s.recording.is_some()).unwrap_or(false)
+}
+
 /// Into the search.
 pub fn search() {
     act(Ctl::Search);

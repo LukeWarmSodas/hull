@@ -40,6 +40,7 @@ end and restart `explorer.exe` from Task Manager (<kbd>Ctrl</kbd> <kbd>Shift</kb
 | `src/ui/draw.rs` | Everything is drawn through this: Direct2D into layered windows, colours, text, icons |
 | `src/ui/anim.rs` | Motion, and the rules for it |
 | `src/ui/touch.rs` | Fingers: taps, holds, scrolling, and swipes from the edges (heard in `src/sys/touchscreen.rs`) |
+| `src/ui/pad.rs` | A game controller on Hull's windows: the ring, the words, letters to type (read in `src/sys/gamepad.rs`) |
 | `src/ui/config.rs` | The settings and their file |
 | `src/ui/commands.rs` | The one list of commands that search, shortcuts and `hull run` share |
 | `src/ui/looks.rs` | The themes |

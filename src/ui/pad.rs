@@ -380,7 +380,11 @@ fn press(b: Button, again: bool) {
             return rest();
         }
         B => {
-            tap(h, 0x1B);
+            if place == Place::Settings && super::settings::records() {
+                super::settings::recorded(0x1B);
+            } else {
+                tap(h, 0x1B);
+            }
             return sync(true);
         }
         _ if b.is_way() && place.points() => step(place, h, b),

@@ -29,7 +29,7 @@ Hull draws on the processor, not the graphics card: that takes less memory and i
 Motion follows a few rules: what appears grows out of what it belongs to and settles like a spring, in about a third of a
 second; closing is faster than opening; what is moving and changes its mind keeps its speed; nothing is waited for (the
 search palette takes your typing from its first frame, and gives the keyboard back before it is gone); and with Windows'
-"Animation effects" off nothing moves at all. A frame draws only what moves, and nothing is drawn once it stands still. The top bar, island and dock hide while a full-screen app is in front; on a touch screen, a swipe in from its edge brings the dock over it (see [Touch](#touch)).
+"Animation effects" off nothing moves at all. A frame draws only what moves, and nothing is drawn once it stands still. The top bar, island and dock hide while a full-screen app is in front; on a touch screen, a swipe in from its edge brings the dock over it (see [Touch](#touch)), and so do two buttons of a [game controller](#game-controller).
 
 Focus and Airplane are Hull's own: Focus keeps notifications from popping up (they still collect in the panel);
 Airplane switches both radios off and back to how they were.
@@ -146,8 +146,12 @@ three_finger_left = "switch-windows"  # swipes: also _right, _up, _down, and fou
 
 [touch]
 gestures = true          # taps, holds, scrolling and swipes from the edge a hidden dock or bar is on
-larger = "touch"         # panels are a quarter larger: touch (when a finger opens them), always, off
+larger = "touch"         # panels are a quarter larger: touch (when a finger or a controller opens them), always, off
 keyboard = true          # tapping a text field brings Windows' touch keyboard
+
+[controller]
+enabled = true           # a game controller works Hull while Hull is in front
+open = "view-menu"       # held together they bring the dock, also over a game: view-menu, view-down, bumpers-down, none
 
 [keys]                   # only what differs from the defaults
 calendar = ["Win+C"]
@@ -177,7 +181,7 @@ The Settings window has eleven pages:
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
-| Shortcuts | The trackpad's taps and swipes, the touch screen, and every command's keys |
+| Shortcuts | The trackpad's taps and swipes, the touch screen, the game controller, and every command's keys |
 | System | What Hull replaces, starting at sign-in, the `hull` command, restart and quit |
 | Updates and about | Updates, and the settings file |
 
@@ -569,12 +573,48 @@ What a finger opens is a quarter larger than with the mouse, where the screen ha
 Windows' touch keyboard. Settings > Shortcuts > Touch screen has a switch for each. The shelf, the card of a screenshot and the
 colour picker leave fingers to Windows, which makes clicks of them.
 
+## Game controller
+
+Hold **View and Menu** together for a moment (the two small buttons in the middle) and the dock comes, over a full-screen game
+too. Hold them again, or press B, and the game is back in front. This works with every controller Windows treats as an Xbox one,
+and with the controls of handhelds such as the ROG Ally while they are set to be a gamepad.
+
+| Button | On the dock and the bar | In what opens |
+|---|---|---|
+| Stick or D-pad | From one thing to the next; up and down go between the dock and the bar | The same, or through the list |
+| A | Opens it | Chooses it |
+| B | Back to the game | Back, then closes it |
+| X | Its menu | Its menu; takes a notification off, closes a window in Task View, puts a setting back |
+| Y | Search | Types: letters come up on the screen |
+| View, Menu | Task View, control centre | |
+| LB, RB | | The page or the month before, and the next |
+| LT, RT | Volume | Volume |
+| Right stick | | Scrolls |
+
+A ring shows what A is for, and a line at the bottom says what the buttons do there. Both go when the mouse or a finger is
+used. On the letters, X deletes, Y is a space, LT is Shift, LB and RB go through what was found, and Menu is Enter.
+
+**In a game the controller is the game's.** While any other program is in front Hull looks for those two buttons and nothing
+else. When they are held it takes the front, and most games stop listening then; a few go on, and there the game moves along
+behind the dock. The game hears the two buttons too as they are pressed, so its own menu may be open when you come back.
+
+Why those two: pressing both sticks in is an ability in many games, the shoulder buttons and the D-pad are in use in most, and the
+Xbox button belongs to Windows and Steam. Some emulators can be set to quit with View and Menu; Settings > Shortcuts > Game
+controller has other pairs, none at all, and the switch for all of it. Buttons that are not a controller's own, such as the ones at the
+back of the Ally, can be given keys in the maker's app: the command **Go to the dock** takes any shortcut.
+
+Hull only reads the controller, through XInput, as games do. It sends the game nothing, puts nothing into it, and has no driver.
+To come to the front it sends Windows an empty mouse event, as it does whenever it opens over another program. In exclusive full
+screen a game may be minimized as the dock comes: choose borderless. Where Steam or another program already makes a mouse or keys of the
+controller, both would act: turn one of them off. A tray icon's menu is its program's own, and takes the mouse or a finger. So do the
+shelf's dragging, the card of a screenshot and the colour picker.
+
 ## Self-tests
 
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `touch`, `banner` and `notes` need what only one Hull can have, so it stops for
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `touch`, `controller`, `banner` and `notes` need what only one Hull can have, so it stops for
 them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
@@ -589,6 +629,7 @@ them and Windows' own taskbar shows meanwhile. It starts again when the test end
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. Covers the screen for some seconds at a time |
 | `hull selftest touch` | With fingers Windows makes for it: a tap opens the search and leaves the pointer where it was, lists follow the finger and go on, a tile that is held has its menu, a notification is pushed aside; over a window that covers the screen as games do, a swipe brings the dock on top, the window keeps the keyboard, the dock goes by itself, at a touch of the window or pushed back, and Windows' Start does not stay. The swipe itself is told to Hull: made fingers are not in the raw input a touch screen sends |
+| `hull selftest controller` | With a controller that is only made up inside the test: over a window that covers the screen as games do its buttons do nothing in Hull, until the two that call it are held; then the ring goes along the dock and the bar, the search is typed into, the control centre, notifications, calendar, Task View, Settings and a tile's menu open and close, and the window is in front again after it, having heard of no key; off, nothing happens |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
