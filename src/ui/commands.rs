@@ -36,7 +36,7 @@ const CAPTURE: &str = "Capture";
 const HULL: &str = "Hull";
 const POWER: &str = "Power";
 
-pub const COMMANDS: [Command; 73] = [
+pub const COMMANDS: [Command; 74] = [
     cmd(OPEN, "search", "Search", icon::SEARCH, &["Win", "Win+S"]),
     cmd(OPEN, "commands", "Search commands", icon::SEARCH, &[]),
     cmd(OPEN, "control", "Control centre", icon::CONTROLS, &["Win+A"]),
@@ -56,6 +56,7 @@ pub const COMMANDS: [Command; 73] = [
     cmd(OPEN, "windows-settings", "Windows settings", icon::SETTINGS, &[]),
     cmd(WIN, "desktop", "Show desktop", icon::DESKTOP, &["Win+D"]),
     cmd(WIN, "minimize-all", "Minimize all windows", icon::MINIMIZE, &["Win+M"]),
+    cmd(WIN, "restore-all", "Bring minimized windows back", icon::WINDOW, &["Win+Shift+M"]),
     cmd(WIN, "snap", "Snap layouts", icon::WINDOW, &["Win+Z"]),
     cmd(WIN, "snap-left", "Snap left", icon::WINDOW, &["Win+Left"]),
     cmd(WIN, "snap-right", "Snap right", icon::WINDOW, &["Win+Right"]),
@@ -220,10 +221,8 @@ pub fn run_on(id: &str, fg: HWND) -> bool {
             super::opening::uri("ms-settings:");
         }
         "desktop" => super::show_desktop(),
-        "minimize-all" => {
-            let done = sys::tasks::minimize_all();
-            with_app(|a| a.shown_desktop = done);
-        }
+        "minimize-all" => super::minimize_all(),
+        "restore-all" => super::restore_all(),
         "snap" => super::snap_picker::open(fg),
         // After Win+D the dock or the desktop is in front: not for the arrows to move.
         id if id.starts_with("snap-") && !sys::snap::moves(fg) => {}
