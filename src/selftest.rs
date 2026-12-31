@@ -2026,7 +2026,7 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     };
     focus(dummy);
 
-    // The search: a tap a little beside the start button, a list that follows the finger, and a tap elsewhere.
+    // The search: a tap on the start button, a list that follows the finger, and a tap elsewhere.
     let was = pointer();
     let Some(start) = item("start", true) else {
         check("the start button is found", false, "");
@@ -2044,7 +2044,8 @@ fn drive_touch(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let after = ask(ui::launcher::scrolled).unwrap_or_default();
     std::thread::sleep(Duration::from_millis(900));
     let rest = ask(ui::launcher::scrolled).unwrap_or_default();
-    check("the search's list follows a finger, and goes on", visible(launcher) && after > before + 40.0 && rest > after, format!("scrolled {before}, {after}, and {rest} after it"));
+    let still = ui::anim::reduced();
+    check("the search's list follows a finger, and goes on", visible(launcher) && after > before + 40.0 && (rest > after || still), format!("scrolled {before}, {after}, and {rest} after it{}", if still { " (Windows' animations are off)" } else { "" }));
     finger(&[(60, 300)], 40);
     check("a tap elsewhere closes it", wait_until(2000, || !visible(launcher)), "");
 

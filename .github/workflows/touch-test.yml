@@ -24,6 +24,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
+      - name: animations on, as on most PCs
+        shell: pwsh
+        run: .github/animate.ps1
       - name: selftest touch
         shell: bash
         timeout-minutes: 5
@@ -35,6 +38,10 @@ jobs:
         shell: bash
         timeout-minutes: 4
         run: ./target/debug/hull.exe --shots pictures/shots settings
+      - name: sheet
+        if: success() || failure()
+        shell: powershell
+        run: .github/sheet.ps1
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
@@ -83,3 +90,26 @@ jobs:
         with:
           name: hull-touch-setup
           path: dist/hull-windows-x64-setup.exe
+  more:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: selftest keys
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 5
+        run: ./target/debug/hull.exe selftest keys --edge
+      - name: selftest dock
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 4
+        run: ./target/debug/hull.exe selftest dock
+      - name: selftest frames
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 4
+        run: ./target/debug/hull.exe selftest frames
