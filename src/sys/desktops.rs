@@ -280,6 +280,8 @@ mod tests {
                 IsWindowVisible(h).as_bool()
             }
         };
+        // It shows such windows whoever hid them, another run of this test too.
+        let _turn = crate::util::Turn::wait("desktops");
         let (left, other) = (window(), window());
         show(left);
         assert!(wait_until(1000, || visible(left)));
