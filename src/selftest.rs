@@ -1254,6 +1254,28 @@ fn any_visible(hs: &[HWND]) -> bool {
     hs.iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() })
 }
 
+/// How often Explorer's taskbar came back after Hull first hid it, and for how long in all, in the seconds Hull starts in.
+fn seen_while_starting() -> (u32, Duration) {
+    let bars = sys::appbar::explorer_taskbars();
+    wait_until(10_000, || !any_visible(&bars));
+    let (hidden_at, mut times, mut seen, mut since) = (Instant::now(), 0, Duration::ZERO, None);
+    while hidden_at.elapsed() < Duration::from_secs(4) {
+        match (any_visible(&bars), since) {
+            (true, None) => {
+                times += 1;
+                since = Some(Instant::now());
+            }
+            (false, Some(at)) => {
+                seen += Instant::elapsed(&at);
+                since = None;
+            }
+            _ => {}
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    (times, seen + since.map_or(Duration::ZERO, |at| at.elapsed()))
+}
+
 /// Has Explorer show each of its taskbars five times, and checks that Hull hides it well before its look once a second would.
 fn taskbar_shown_again(bars: &[HWND]) {
     let (mut seen, mut worst) = (0, Duration::ZERO);
@@ -1289,12 +1311,19 @@ fn taskbar_shown_again(bars: &[HWND]) {
 /// Explorer's taskbar is hidden at once when it shows, and that it comes back when Hull stops.
 fn takeover() {
     let bars_before = any_visible(&sys::appbar::explorer_taskbars());
+    let starting = std::thread::spawn(seen_while_starting);
     let (mut dummy_proc, dummy_out) = helper("dummy");
     sys::keys::accept_test_input(true);
     let driver = std::thread::spawn(move || {
         wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid());
         wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
         std::thread::sleep(Duration::from_millis(2500));
+        let (times, seen) = starting.join().unwrap_or((0, Duration::MAX));
+        check(
+            "Explorer's taskbar stays hidden while Hull starts",
+            seen < Duration::from_millis(150),
+            format!("once hidden, back {times} times, for {} ms in all", seen.as_millis()),
+        );
         check("Explorer is still the shell underneath", explorer_is_shell(), format!("shell window: {}", sys::mode::shell_owner()));
         let bars = sys::appbar::explorer_taskbars();
         check("Explorer's taskbar is hidden", !bars.is_empty() && !any_visible(&bars), format!("{} Explorer taskbar window(s), any visible: {}", bars.len(), any_visible(&bars)));

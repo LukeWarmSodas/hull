@@ -5,11 +5,12 @@
 //!
 //! Hiding Explorer's taskbar is optional and always undone: on exit, on Ctrl+C, from the panic hook, and by `hull --restore`
 //! when Hull was killed. Explorer sometimes shows its taskbar again by itself (RustyFiles' `taskbar-hide.md`): `shown` hears
-//! it from `shell_hide`'s hook and hides it at once, and `keep_hidden` is called on a timer for what the hook missed.
+//! it on a thread of its own and hides it at once, and `keep_hidden` is called on a timer for what the hook missed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
@@ -198,6 +199,7 @@ fn restore_strip() {
 /// Hides Explorer's taskbars. Remembered, so every exit path shows them again.
 pub fn hide_explorer_taskbar() {
     HIDDEN.store(true, Ordering::SeqCst);
+    watch();
     release_strip();
     install_panic_restore();
     keep_hidden();
@@ -231,19 +233,60 @@ pub fn keep_hidden() {
     for h in bars {
         unsafe {
             if IsWindowVisible(h).as_bool() {
-                set_visible(h, false);
+                hide(h);
             }
         }
     }
 }
 
-/// A window of `class` was shown somewhere: hides it at once if it is a taskbar of Explorer's and they are to be hidden.
-/// Called for every window shown anywhere, so whose it is (which opens its process) is asked last.
-pub fn shown(hwnd: HWND, class: &str) {
-    if HIDDEN.load(Ordering::SeqCst) && is_taskbar_class(class) && unsafe { IsWindowVisible(hwnd) }.as_bool() && crate::util::is_explorer_window(hwnd) {
-        set_visible(hwnd, false);
-        crate::log!("appbar: Explorer showed its taskbar ({class}); hidden again");
+/// Hears every window being shown, to hide Explorer's taskbars at once. On a thread of its own: the UI thread hears nothing
+/// while it is busy, and it is for seconds as Hull starts, and for a moment as Settings opens.
+fn watch() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("hull-taskbar".into()).spawn(|| unsafe {
+            if SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_shown), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS).is_invalid() {
+                return crate::log!("appbar: could not listen for Explorer's taskbar; looked at once a second");
+            }
+            // Shown before it was listened for.
+            explorer_taskbars().into_iter().for_each(shown);
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        });
+    });
+}
+
+unsafe extern "system" fn on_shown(_: HWINEVENTHOOK, _event: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object == OBJID_WINDOW.0 && id_child == 0 && !hwnd.is_invalid() {
+        shown(hwnd);
     }
+}
+
+/// A window was shown somewhere: hides it if it is a taskbar of Explorer's and they are to be hidden. Called for every
+/// window shown anywhere, so whose it is (which opens its process) is asked last.
+fn shown(hwnd: HWND) {
+    if !HIDDEN.load(Ordering::SeqCst) || !is_taskbar_class(&crate::util::class_name(hwnd)) {
+        return;
+    }
+    if unsafe { IsWindowVisible(hwnd) }.as_bool() && crate::util::is_explorer_window(hwnd) && hide(hwnd) {
+        crate::log!("appbar: Explorer showed its taskbar; hidden again");
+    }
+}
+
+/// Held while one of the taskbars is hidden, and while it is decided that they are given back: else the thread that listens
+/// could hide one just after it was shown for good.
+static HIDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Hides one of Explorer's taskbars, unless they were given back meanwhile.
+fn hide(h: HWND) -> bool {
+    let _held = HIDING.lock().unwrap_or_else(|e| e.into_inner());
+    let on = HIDDEN.load(Ordering::SeqCst);
+    if on {
+        set_visible(h, false);
+    }
+    on
 }
 
 /// Hides or shows one of Explorer's taskbar windows, queued in Explorer's own thread (`SWP_ASYNCWINDOWPOS`): a plain call
@@ -257,7 +300,10 @@ fn set_visible(h: HWND, on: bool) {
 
 /// Shows Explorer's taskbars again (also safe to call when Hull never hid them).
 pub fn show_explorer_taskbar() {
-    HIDDEN.store(false, Ordering::SeqCst);
+    {
+        let _held = HIDING.lock().unwrap_or_else(|e| e.into_inner());
+        HIDDEN.store(false, Ordering::SeqCst);
+    }
     restore_strip();
     for h in explorer_taskbars() {
         set_visible(h, true);
