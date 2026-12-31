@@ -1,0 +1,16 @@
+# Temporary: builds and tests the touch work. Never merged.
+name: Touch test
+on:
+  push:
+    branches: [test-build-tmp]
+permissions: {}
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: cargo test --locked --bins
