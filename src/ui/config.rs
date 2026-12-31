@@ -142,8 +142,9 @@ pub struct Config {
     pub picker_left: String,
     pub picker_right: String,
     // [updates]
-    /// Ask GitHub once a day for a newer Hull, and put it in while nobody is at the PC.
-    pub auto_update: bool,
+    /// What Hull does about newer versions by itself: nothing ("off"), ask GitHub once a day and say so ("tell"), or also put
+    /// them in while nobody is at the PC ("install").
+    pub updates: String,
     // [dock] left / right: the top bar's items, at the dock's ends (as on Windows' taskbar).
     pub dock_left: Vec<String>,
     pub dock_right: Vec<String>,
@@ -600,7 +601,7 @@ impl Default for Config {
             picker_format: "hex".into(),
             picker_left: "copy".into(),
             picker_right: "values".into(),
-            auto_update: false,
+            updates: "off".into(),
             dock_left: Vec::new(),
             dock_right: Vec::new(),
             dock_far_left: Vec::new(),
@@ -735,11 +736,14 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_banners = d.take_banners;
             c.take_osd = d.take_osd;
         }
-        "about" | "updates" => c.auto_update = d.auto_update,
+        "about" | "updates" => c.updates = d.updates,
         _ => return false,
     }
     true
 }
+
+/// What `updates` can be.
+pub const UPDATES: [&str; 3] = ["off", "tell", "install"];
 
 /// Accent colours the Settings app offers.
 pub const ACCENTS: [u32; 6] = [0x7c8cff, 0x5eead4, 0xa3e635, 0xfbbf24, 0xf472b6, 0xe4e4e7];
@@ -936,7 +940,7 @@ impl Config {
         o += &format!("format = {}   # how the colour picker writes a colour: hex, rgba, oklch, hsl\n", q(&self.picker_format));
         o += &format!("left_click = {}   # copy (in that format), values (shows every format), both\nright_click = {}   # values, copy, cancel\n", q(&self.picker_left), q(&self.picker_right));
         o += "\n[updates]\n";
-        o += &format!("automatic = {}   # ask GitHub once a day, and update while nobody is at the PC\n", b(self.auto_update));
+        o += &format!("automatic = {}   # off, tell (ask GitHub once a day and say so), install (also put it in while nobody is at the PC)\n", q(&self.updates));
         o += "\n[control_centre]\n";
         o += &format!("# {}\n", CONTROLS.iter().map(|c| c.id).collect::<Vec<_>>().join(", "));
         o += "# A size after a colon: s, m, l, xl (\"wifi:m\"). \"|\" begins a new page.\n";
@@ -1148,7 +1152,9 @@ impl Config {
                 ("picker", "left_click") if ["copy", "values", "both"].contains(&s.as_str()) => c.picker_left = s,
                 ("picker", "right_click") if ["values", "copy", "cancel"].contains(&s.as_str()) => c.picker_right = s,
                 ("clipboard", "keep_days") => c.clipboard_days = v.parse().unwrap_or(c.clipboard_days).min(3650),
-                ("updates", "automatic") => c.auto_update = flag(),
+                ("updates", "automatic") if UPDATES.contains(&s.as_str()) => c.updates = s,
+                // As it was written when it was a switch.
+                ("updates", "automatic") => c.updates = if flag() { "install" } else { "off" }.into(),
                 ("dock", "left") => c.dock_left = zone(arr()),
                 ("dock", "right") => c.dock_right = zone(arr()),
                 ("dock", "far_left") => c.dock_far_left = zone(arr()),
@@ -1459,7 +1465,7 @@ mod tests {
         c.center = vec![];
         c.takeover = false;
         c.take_banners = false;
-        c.auto_update = true;
+        c.updates = "tell".into();
         (c.clipboard_items, c.clipboard_days) = (500, 0);
         (c.picker_format, c.picker_left, c.picker_right) = ("oklch".into(), "both".into(), "cancel".into());
         c.dnd = true;
@@ -1500,6 +1506,13 @@ mod tests {
         assert_eq!(c.background, 0x141417, "a short hex is ignored");
         assert_eq!(c.right, vec!["bell".to_string(), "status".to_string()]);
         assert!(c.takeover && !c.take_alt_tab, "a part off keeps the rest");
+    }
+
+    #[test]
+    fn the_switch_for_updates_became_a_choice() {
+        let of = |v: &str| Config::parse(&format!("[updates]\nautomatic = {v}\n")).updates;
+        assert_eq!([of("true"), of("false"), of("\"tell\""), of("\"install\""), of("\"often\"")], ["install", "off", "tell", "install", "off"]);
+        assert_eq!(Config::default().updates, "off", "Hull goes online only when somebody asks it to");
     }
 
     #[test]

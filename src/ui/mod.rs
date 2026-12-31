@@ -13,6 +13,8 @@
 //! | Alt+Tab switcher | `switcher` | Alt+Tab (keyboard layer) |
 //! | control centre | `quick` | status cluster, Win+A |
 //! | notifications panel | `notif` | bell, the island, Win+N |
+//! | Hull settings | `settings` | Win+Ctrl+I |
+//! | welcome | `welcome` | the first start, "Show the welcome" |
 //! | snap layouts | `snap_picker` | Win+Z |
 //! | wallpaper | `backdrop` | Shell mode only: beside Explorer the desktop is Windows' own |
 
@@ -70,6 +72,7 @@ pub mod taskbar;
 pub mod tips;
 pub mod topbar;
 pub mod update;
+pub mod update_card;
 
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -190,6 +193,7 @@ pub struct App {
     pub ghost: ghost::Ghost,
     pub tips: tips::Tips,
     pub welcome: welcome::Welcome,
+    pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
     pub settings: settings::Settings,
     pub dock_reveal: autohide::Reveal,
@@ -299,6 +303,7 @@ pub fn run(opts: Options) {
         ghost: ghost::Ghost::create(),
         tips: tips::Tips::create(),
         welcome: welcome::Welcome::create(),
+        update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
         dock_reveal: autohide::Reveal::new(),
         bar_reveal: autohide::Reveal::new(),
@@ -639,6 +644,8 @@ fn on_media_key(vk: u32) {
 fn on_chord(c: u32) {
     if let Some((_, id)) = commands::bindings(&config::get()).into_iter().find(|b| b.0 == c) {
         commands::run(id);
+        // Taking a window to any of the desktops is one thing to the card.
+        welcome::tried(if id.starts_with("window-to-desktop-") { "window-to-desktop-1" } else { id });
     }
 }
 
@@ -1074,7 +1081,7 @@ pub fn apply_layout_change() {
 pub fn redraw_all() {
     with_app(|a| {
         (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
-        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd] {
+        for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd, a.welcome.hwnd] {
             gdi::invalidate(h);
         }
     });
