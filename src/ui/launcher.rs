@@ -10,8 +10,8 @@
 //! A first character narrows it (`?` lists them): `>` commands, `=` a sum, `/` files, `@` open windows, `,` settings pages,
 //! `;` the clipboard, `#` themes, `+` something to do or an appointment. A sum typed without `=` is worked out too.
 //!
-//! The text box is Hull's own (no EDIT control): typed characters arrive as `WM_CHAR`, Backspace and Ctrl+Backspace delete,
-//! Ctrl+V pastes.
+//! The text box is Hull's own (no EDIT control, see `line`): the arrows, Home and End move in it (with Shift they choose),
+//! Ctrl+A, C, X and V do what they do everywhere, and so do a click, a drag and a double click.
 //!
 //! A right click (or Shift+F10) on an app or a file has the rest of what can be done with it. Files on the other disks are
 //! asked of Windows' own index a moment after the typing stops, and come in below what was there. Nothing typed here leaves
@@ -31,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Cascade, Curve, Flow, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
+use super::line::Line;
 use super::commands::{self, Command};
 use super::icons::{self, Icon};
 use super::clipboard::{self, look};
@@ -203,7 +204,11 @@ impl Item {
 pub struct Launcher {
     pub hwnd: HWND,
     pub open: bool,
-    query: String,
+    /// The box: its text, its caret and what is chosen in it.
+    line: Line,
+    /// Where the box's text is (as it was drawn), for the pointer; and whether the pointer is held down in it.
+    field: R,
+    dragging: bool,
     results: Vec<Item>,
     sel: usize,
     /// The chosen command has been asked for once and wants to be again (`commands::asks_first`).
@@ -247,7 +252,9 @@ impl Launcher {
         Launcher {
             hwnd,
             open: false,
-            query: String::new(),
+            line: Line::default(),
+            field: R::default(),
+            dragging: false,
             results: Vec::new(),
             sel: 0,
             asked: false,
@@ -285,7 +292,7 @@ pub fn toggle() {
 /// Opens it with something typed already (">" for the commands), or puts that into the box when it is open.
 pub fn open_with(text: &str) {
     if with_app(|a| a.launcher.open).unwrap_or(false) {
-        edit(|q| *q = text.to_string());
+        edit(|l| *l = Line::new(text));
     } else {
         open_palette(text);
     }
@@ -335,7 +342,7 @@ fn open_palette(text: &str) {
         l.flow.forget();
         l.before = before;
         l.pointer = gdi::pointer();
-        l.query = text.to_string();
+        l.line = Line::new(text);
         l.caret = true;
         let at = at.map(|a| a.clear(l.surf.scale));
         let (x, y, up) = place(at, s, (l.surf.px(W), l.surf.px(MOST_H)), l.surf.px(INPUT_H), l.surf.px(super::screens::GAP));
@@ -376,6 +383,9 @@ pub fn close() {
         l.open = false;
         unsafe {
             let _ = KillTimer(Some(l.hwnd), TIMER_CARET);
+            if std::mem::take(&mut l.dragging) {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            }
         }
         l.t.to(0.0, 150, Curve::Out);
         l.tall.to(INPUT_H, 150, Curve::Out);
@@ -415,7 +425,7 @@ pub fn index_changed(first: bool) {
 
 /// Runs the search for the box's text.
 pub fn requery() {
-    let Some(q) = with_app(|a| a.launcher.query.clone()) else { return };
+    let Some(q) = with_app(|a| a.launcher.line.text.clone()) else { return };
     let (mode, rest) = split(&q);
     let results = find(mode, rest);
     if let Ok(mut f) = FIRST_RESULT.lock() {
@@ -511,7 +521,7 @@ fn ask_everywhere(query: String, words: String) {
 fn add_found(query: &str, found: Vec<Entry>) {
     with_app(|a| {
         let l = &mut a.launcher;
-        if !l.open || l.query != query {
+        if !l.open || l.line.text != query {
             return;
         }
         let at = l.results.iter().position(|i| matches!(i, Item::Web(..))).unwrap_or(l.results.len());
@@ -832,7 +842,7 @@ fn start_selected(shift: bool) {
     let Some((item, before)) = with_app(|a| (a.launcher.results.get(a.launcher.sel).cloned(), a.launcher.before)) else { return };
     if let Some(Item::Prefix(i)) = item {
         // Help: the prefix goes into the box.
-        edit(|q| *q = PREFIXES[i].0.to_string());
+        edit(|l| *l = Line::new(&PREFIXES[i].0.to_string()));
         return;
     }
     // One that ends everything open: its row asks, and Enter again does it.
@@ -924,13 +934,13 @@ fn move_sel(delta: isize) {
     });
 }
 
-fn edit(f: impl FnOnce(&mut String)) {
+fn edit(f: impl FnOnce(&mut Line)) {
     with_app(|a| {
         let l = &mut a.launcher;
-        let was = split(&l.query).0;
-        f(&mut l.query);
+        let was = split(&l.line.text).0;
+        f(&mut l.line);
         l.caret = true;
-        if split(&l.query).0 != was {
+        if split(&l.line.text).0 != was {
             l.sign.set(0.0);
             l.sign.to(1.0, 280, Curve::Settle);
         }
@@ -938,10 +948,48 @@ fn edit(f: impl FnOnce(&mut String)) {
     requery();
 }
 
-fn paste() {
-    let text = crate::sys::apps::clipboard_text().unwrap_or_default();
-    let line: String = text.lines().next().unwrap_or("").chars().take(200).collect();
-    edit(|q| q.push_str(&line));
+/// A key for the box's text: an arrow, Home, End, Delete, or Ctrl with A, C, X or V (see `line`).
+fn text_key(hwnd: HWND, vk: u32) {
+    let Some(mut line) = with_app(|a| a.launcher.line.clone()) else { return };
+    let was = line.text.clone();
+    // Not inside `with_app`: the clipboard may tell another of Hull's windows something.
+    line.key(hwnd, vk);
+    if line.text != was {
+        return edit(|l| *l = line);
+    }
+    with_app(|a| {
+        a.launcher.line = line;
+        a.launcher.caret = true;
+        gdi::invalidate(hwnd);
+    });
+}
+
+/// How the box's text is written.
+fn box_text() -> Text {
+    Text::new(16.0, theme::text())
+}
+
+/// The pointer in the box: a click puts the caret there (`how` 0), a drag chooses up to there (1), a double click the word (2).
+/// `x`, `y`: in the window's pixels. False: it is not in the box (a drag is in it wherever the pointer goes).
+fn box_pointer(hwnd: HWND, x: i32, y: i32, how: u8) -> bool {
+    with_app(|a| {
+        let l = &mut a.launcher;
+        let (dx, dy) = l.surf.dip(x, y);
+        let f = l.field;
+        // Not in one that is on its way out, and not in the words to the side of an empty box.
+        if !l.open || how != 1 && !(f.contains(dx, dy) && !l.line.text.is_empty()) {
+            return false;
+        }
+        match how {
+            0 => l.line.click(dx - f.x, f.w, &box_text()),
+            1 => l.line.drag(dx - f.x, f.w, &box_text()),
+            _ => l.line.word(dx - f.x, f.w, &box_text()),
+        }
+        l.caret = true;
+        gdi::invalidate(hwnd);
+        true
+    })
+    .unwrap_or(false)
 }
 
 /// Kept for the message loop: the palette has no child controls to steal keys from any more.
@@ -996,12 +1044,13 @@ fn paint(a: &mut App, part: Option<R>) {
         l.flow.go(l.sel as f32 * ROW, ROW);
     }
     let (light, arrive, going, sign) = (l.flow.seen(), l.arrive, l.going.clone(), l.sign.value());
-    let query = l.query.clone();
+    let (line, query) = (l.line.clone(), l.line.text.clone());
     let mode = split(&query).0;
     let cfg = config::get();
     let caret = l.caret;
     let caret_x = &mut l.caret_x;
     let mut caret_at = R::default();
+    let mut field = R::default();
     let (sel, asked, before) = (l.sel, l.asked, l.before);
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
     let list_h = (h - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
@@ -1024,20 +1073,22 @@ fn paint(a: &mut App, part: Option<R>) {
         let pre = PREFIXES.iter().find(|p| p.1 == mode);
         let grown = 0.5 + 0.5 * sign;
         c.icon(pre.map(|p| p.4).unwrap_or(icon::SEARCH), panel.x + EDGE + 21.0, cy, 18.0 * grown, if pre.is_some() { theme::accent() } else { theme::muted() }, 1.8);
-        let t = Text::new(16.0, theme::text());
+        let t = box_text();
         let tx = panel.x + EDGE + 46.0;
         // What the prefix is called stands at the end of the line.
         let chip = Text::new(11.5, theme::accent()).w(600).center();
         let cw = pre.map_or(0.0, |p| draw::measure(p.2, &chip) + 20.0);
         let room = panel.right() - EDGE - 10.0 - cw - 12.0 - tx;
+        field = R::new(tx, top, room, INPUT_H);
         if query.is_empty() {
             // The caret stands before the placeholder, not on its first letter.
             c.text("Search apps, files and commands", tx + 5.0, top, panel.w - 175.0, INPUT_H, &t.color(theme::dim()));
         } else {
-            c.text(&query, tx, top, room, INPUT_H, &t);
+            // The words, and what is chosen of them; the caret is drawn here, where it runs.
+            line.draw_with(c, field, &t, false, 20.0);
         }
-        // The caret runs along with what is typed.
-        let to = if query.is_empty() { 0.0 } else { draw::measure(&query, &t).min(room) + 1.0 };
+        // The caret runs along with what is typed, and to where it is put.
+        let to = if query.is_empty() { 0.0 } else { line.caret_x(room, &t) + 1.0 };
         if caret_x.target() < 0.0 {
             caret_x.set(to);
         } else if (caret_x.target() - to).abs() > 0.1 {
@@ -1045,7 +1096,7 @@ fn paint(a: &mut App, part: Option<R>) {
         }
         let cx = tx + caret_x.value();
         caret_at = R::new(cx - 1.0, cy - 11.0, 4.0, 22.0);
-        if caret {
+        if caret && line.chosen().is_none() {
             c.rrect(cx, cy - 10.0, 2.0, 20.0, 1.0, theme::accent());
         }
         if let Some(p) = pre {
@@ -1229,6 +1280,7 @@ fn paint(a: &mut App, part: Option<R>) {
     l.surf.draw(W + M * 2.0, WINDOW_H, picture_);
     if l.open {
         l.rows = rows;
+        l.field = field;
     }
     // It drops the last bit into its place.
     let (dx, dy) = (l.surf.px(l.slide.0 * (1.0 - k)), l.surf.px(l.slide.1 * (1.0 - k)));
@@ -1395,36 +1447,60 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 0x0D => start_selected(shift()),
                 0x5D => menu_of_selected(),
                 0x1B => close(),
-                0x56 if ctrl() => paste(),
-                0x43 if ctrl() => copy_selected(),
+                // What was copied is chosen, and nothing in the box is: Ctrl+C is for it.
+                0x43 if ctrl() && with_app(|a| a.launcher.line.chosen().is_none()).unwrap_or(true) => copy_selected(),
+                vk @ (0x25 | 0x27 | 0x24 | 0x23 | 0x2E) => text_key(hwnd, vk as u32),
+                vk @ (0x41 | 0x43 | 0x58 | 0x56) if ctrl() => text_key(hwnd, vk as u32),
                 _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
             }
             LRESULT(0)
         }
         WM_CHAR => {
             let ch = wparam.0 as u32;
-            match ch {
-                0x08 => edit(|q| {
-                    q.pop();
-                }),
-                0x7F => edit(|q| {
-                    // Ctrl+Backspace: the last word.
-                    let t = q.trim_end().len();
-                    q.truncate(t);
-                    let cut = q.rfind([' ', '\\', '/', '.', '-']).map(|i| i + 1).unwrap_or(0);
-                    q.truncate(cut);
-                }),
-                c if c >= 0x20 && !ctrl() => {
-                    if let Some(c) = char::from_u32(c) {
-                        edit(|q| q.push(c));
-                    }
-                }
-                _ => {}
+            // Backspace, Ctrl+Backspace (the word before), and letters: with AltGr too, which is Ctrl and Alt.
+            let alt = unsafe { GetKeyState(0x12) } < 0;
+            if matches!(ch, 0x08 | 0x7F) || ch >= 0x20 && (!ctrl() || alt) {
+                edit(|l| l.typed(ch));
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = util::lparam_point(lparam);
+            if box_pointer(hwnd, x, y, if msg == WM_LBUTTONDBLCLK { 2 } else { 0 }) && msg == WM_LBUTTONDOWN {
+                with_app(|a| a.launcher.dragging = true);
+                unsafe {
+                    windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            // Taken away (another window came): the choosing ends where it is.
+            with_app(|a| a.launcher.dragging = false);
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            // The text's own pointer over the box.
+            let at = gdi::pointer();
+            let w = gdi::window_rect(hwnd);
+            let over = with_app(|a| {
+                let (dx, dy) = a.launcher.surf.dip(at.0 - w.left, at.1 - w.top);
+                a.launcher.field.contains(dx, dy)
+            });
+            if over == Some(true) {
+                unsafe {
+                    SetCursor(LoadCursorW(None, IDC_IBEAM).ok());
+                }
+                return LRESULT(1);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_MOUSEMOVE => {
             let (x, y) = util::lparam_point(lparam);
+            if with_app(|a| a.launcher.dragging) == Some(true) {
+                box_pointer(hwnd, x, y, 1);
+                return LRESULT(0);
+            }
             let at = gdi::pointer();
             with_app(|a| {
                 if std::mem::replace(&mut a.launcher.pointer, at) == at {
@@ -1443,6 +1519,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         WM_LBUTTONUP => {
             let (x, y) = util::lparam_point(lparam);
+            // The end of choosing in the box.
+            if with_app(|a| std::mem::take(&mut a.launcher.dragging)) == Some(true) {
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                }
+                return LRESULT(0);
+            }
             // The one that is clicked, also when the pointer lay there before the list came.
             let on_row = with_app(|a| {
                 let l = &mut a.launcher;

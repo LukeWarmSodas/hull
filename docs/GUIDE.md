@@ -371,6 +371,9 @@ Files anywhere else come from Windows' own index, a moment after you stop typing
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before
 you choose it. An address such as `github.com/vyeos` opens as one.
 
+The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
+a click, a drag, a double click on a word.
+
 **A right click** (or Shift+F10) on an app or a file: open, run as administrator, pin to the dock, show in folder, copy its
 path, uninstall. Uninstall asks once more and then starts the app's own uninstaller; when Hull is not sure which that is (and
 for Store apps) it opens Windows' list of apps.
