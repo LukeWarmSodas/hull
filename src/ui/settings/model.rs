@@ -327,6 +327,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "picker_left" => &["Copy", "Copy and show all", "Show all"],
         "picker_right" => &["Show all", "Copy", "Cancel"],
         "search_web" => &["Off", "Google", "DuckDuckGo", "Bing", "Brave"],
+        "search_pos" => &["Centre", "Follow icon"],
         "fahrenheit" => &["°C", "°F"],
         "remind" => &["Never", "5 min", "10 min", "15 min", "30 min"],
         "clipboard_days" => &["1 day", "1 week", "1 month", "1 year", "Always"],
@@ -352,6 +353,7 @@ fn set_delay(instant: &mut bool, ms: &mut u32, i: usize) {
 
 const NOTE_POS: [&str; 3] = ["top", "top-right", "bottom-right"];
 const ALIGN: [&str; 3] = ["start", "center", "end"];
+const SEARCH_POS: [&str; 2] = ["center", "icon"];
 const SHELF: [&str; 3] = ["auto", "always", "off"];
 const PICK_LEFT: [&str; 3] = ["copy", "both", "values"];
 const PICK_RIGHT: [&str; 3] = ["values", "copy", "cancel"];
@@ -382,6 +384,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "tray" => (c.tray == "all") as usize,
         "text_size" => nearest(c.text_size, &SIZES),
         "search_web" => config::ENGINES.iter().position(|e| e.0 == c.search_web).map(|i| i + 1).unwrap_or(0),
+        "search_pos" => of(&c.search_position, &SEARCH_POS, 0),
         "fahrenheit" => c.fahrenheit as usize,
         "remind" => nearest(c.remind, &REMIND),
         "clipboard_items" => nearest(c.clipboard_items, &CLIP_ITEMS),
@@ -415,6 +418,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "tray" => c.tray = if i == 1 { "all" } else { "windows" }.into(),
         "text_size" => c.text_size = SIZES[i.min(3)],
         "search_web" => c.search_web = if i == 0 { "off" } else { config::ENGINES[(i - 1).min(3)].0 }.into(),
+        "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
         "remind" => c.remind = REMIND[i.min(4)],
         "clipboard_items" => c.clipboard_items = CLIP_ITEMS[i.min(4)],
@@ -766,6 +770,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 Row::Head("Search"),
                 toggle("search_everywhere", "Files on every disk", "Beside your own folders, everything Windows keeps an index of. More places are added in Windows' own settings, under Searching Windows.", "search find files drives index"),
                 seg("search_web", "Search the web with", "The last row of a search opens your browser with it. Nothing is sent before you choose it.", "search engine google duckduckgo bing brave internet"),
+                seg("search_pos", "Opens", "Where the search opens. Centre: in the middle of the screen. Follow icon: beside the search icon, or the start button when there is none, wherever you put it.", "search position place where centre center middle icon start button menu dock bar"),
                 Row::Head("Clipboard"),
                 toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
@@ -921,8 +926,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 77] = [
-        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 78] = [
+        "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "auto_update", "sign_in", "cli_path",

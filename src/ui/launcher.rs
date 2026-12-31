@@ -18,10 +18,14 @@
 //! the PC unless the web's own row is chosen.
 //!
 //! What was copied (`;`) is pasted as from Win+V: Enter with its formatting, Shift+Enter the text alone, Ctrl+C only copies.
+//!
+//! Where it opens is a setting (`[search] position`): in the middle of the screen, or at the icon that opens it.
+//! Over an icon low on the screen it is upside down: the box beside the icon, and the rows upwards from it, the first one next to
+//! the box, so that few of them are at the icon too.
 
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -30,6 +34,7 @@ use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::commands::{self, Command};
 use super::icons::{self, Icon};
 use super::clipboard::{self, look};
+use super::screens::Anchor;
 use super::{App, calc, config, gdi, looks, with_app};
 use crate::sys::apps::{self, Entry};
 use crate::sys::find;
@@ -45,12 +50,15 @@ const FOOT: f32 = 40.0;
 /// From the panel's sides to the rows, and the room between the rows and the keys under them.
 const EDGE: f32 = 12.0;
 const GAP: f32 = 6.0;
+/// How far it slides into its place.
+const SLIDE: f32 = 12.0;
 const TIMER_CARET: usize = 1;
 const TIMER_BACK: usize = 2;
 
 /// The panel with all its rows, and the most its window holds: a hair more, for when it settles.
 const MOST_H: f32 = INPUT_H + ROW * ROWS as f32 + GAP + FOOT;
-const WINDOW_H: f32 = MOST_H + M * 2.0 + 14.0;
+const SETTLES: f32 = 14.0;
+const WINDOW_H: f32 = MOST_H + M * 2.0 + SETTLES;
 
 /// The first result's name after each search (read by the self-test).
 pub static FIRST_RESULT: Mutex<String> = Mutex::new(String::new());
@@ -220,6 +228,10 @@ pub struct Launcher {
     surf: Surface,
     rows: Vec<(R, usize)>,
     origin: (i32, i32),
+    /// The step it slides from as it opens (DIPs): from above, or from its icon.
+    slide: (f32, f32),
+    /// The box is at the bottom, and the rows go up from it.
+    up: bool,
     /// The window that was in front: what is picked from the clipboard is pasted there.
     pub before: HWND,
     /// Where the pointer was (`gdi::pointer`).
@@ -250,6 +262,8 @@ impl Launcher {
             surf: Surface::new(hwnd),
             rows: Vec::new(),
             origin: (0, 0),
+            slide: (0.0, -SLIDE),
+            up: false,
             pointer: (0, 0),
             before: HWND::default(),
         }
@@ -274,12 +288,39 @@ pub fn open_with(text: &str) {
     }
 }
 
+/// Where the panel's corner goes on the screen `s` (pixels), for a panel `w` wide and `h` high with all its rows, whose box
+/// is `line` high, and whether its rows go up from the box: beside its icon (`at`), `gap` from the bar that has it, else in the
+/// middle. The box is at the icon however few rows there are: at the bottom over a bar there, and level with an icon at a side,
+/// with the rows to where there is room for all. Always whole on the screen. Pure.
+fn place(at: Option<Anchor>, s: RECT, (w, h): (i32, i32), line: i32, gap: i32) -> (i32, i32, bool) {
+    let Some(a) = at else {
+        return ((s.left + s.right - w) / 2, (s.top + (s.bottom - s.top - h) / 2).max(s.top + gap), false);
+    };
+    let (x, y) = a.place(w, h, gap);
+    if !a.edge.vertical() {
+        return (x, y, a.edge == config::Edge::Bottom);
+    }
+    let (lo, hi) = (a.screen.top + gap, a.screen.bottom - gap);
+    let level = ((a.item.top + a.item.bottom - line) / 2).max(lo);
+    let over = (level + line).min(hi) - h;
+    match () {
+        _ if level + h <= hi => (x, level, false),
+        _ if over >= lo => (x, over, true),
+        _ => (x, (hi - h).max(lo), false),
+    }
+}
+
 fn open_palette(text: &str) {
     super::autohide::wake();
     super::peek::close();
     let Some(hwnd) = with_app(|a| a.launcher.hwnd) else { return };
     let before = super::start::before();
     super::close_popups_except(hwnd);
+    // On the screen it was opened from (a dock there, or the pointer, with docks on every screen), where the settings say. Its
+    // icon is the search's own, else the start button.
+    let s = super::screens::panel_screen();
+    let icons: &[&str] = if config::get().search_position == "icon" { &["search", "start"] } else { &[] };
+    let at = super::screens::icon_anchor(icons, &s);
     with_app(|a| {
         let l = &mut a.launcher;
         l.open = true;
@@ -293,9 +334,11 @@ fn open_palette(text: &str) {
         l.pointer = gdi::pointer();
         l.query = text.to_string();
         l.caret = true;
-        // On the screen it was opened from (a dock there, or the pointer, with docks on every screen).
-        let s = super::screens::panel_screen();
-        l.origin = ((s.left + s.right - l.surf.px(W + M * 2.0)) / 2, s.top + ((s.bottom - s.top) as f32 * 0.18) as i32 - l.surf.px(M));
+        let at = at.map(|a| a.clear(l.surf.scale));
+        let (x, y, up) = place(at, s, (l.surf.px(W), l.surf.px(MOST_H)), l.surf.px(INPUT_H), l.surf.px(super::screens::GAP));
+        l.up = up;
+        l.origin = (x - l.surf.px(M), y - l.surf.px(if up { M + SETTLES } else { M }));
+        l.slide = at.map_or((0.0, -SLIDE), |a| a.toward(SLIDE));
     });
     requery();
     with_app(|a| {
@@ -311,7 +354,13 @@ fn open_palette(text: &str) {
     unsafe {
         let _ = SetTimer(Some(hwnd), TIMER_CARET, 530, None);
     }
-    with_app(|a| gdi::invalidate(a.taskbar.hwnd));
+    with_app(light_icons);
+}
+
+/// The search's icons, on the dock and on the bar, are lit while it is open.
+fn light_icons(a: &mut App) {
+    gdi::invalidate(a.taskbar.hwnd);
+    gdi::invalidate(a.topbar.hwnd);
 }
 
 pub fn close() {
@@ -327,7 +376,7 @@ pub fn close() {
         l.t.to(0.0, 150, Curve::Out);
         l.tall.to(INPUT_H, 150, Curve::Out);
         gdi::invalidate(l.hwnd);
-        gdi::invalidate(a.taskbar.hwnd);
+        light_icons(a);
         Some((a.launcher.hwnd, a.launcher.before))
     }) else {
         return;
@@ -835,9 +884,11 @@ fn menu_of_selected() {
     }
 }
 
+/// Chooses the row `delta` further down on the screen.
 fn move_sel(delta: isize) {
     with_app(|a| {
         let l = &mut a.launcher;
+        let delta = if l.up { -delta } else { delta };
         let n = l.results.len();
         if n == 0 {
             return;
@@ -909,7 +960,10 @@ fn paint(a: &mut App, part: Option<R>) {
     let (k, h) = (l.t.value(), sharp(l.tall.value()));
     // It widens as it lands, and what is in it goes along with its left side.
     let side = sharp(W * 0.11 * (1.0 - k));
-    let panel = R::new(M + side, M, W - side * 2.0, h);
+    // All of it is worked out from the top down. Upside down, what is `h` high at `y` is as far from the lower end.
+    let up = l.up;
+    let turned = move |y: f32, h: f32| if up { M * 2.0 + SETTLES + MOST_H - y - h } else { y };
+    let panel = R::new(M + side, turned(M, h), W - side * 2.0, h);
     // A pill as long as it is only the box.
     let pill = (1.0 - (h - INPUT_H) / 90.0).clamp(0.0, 1.0);
     let corner = round::PANEL + (INPUT_H / 2.0 - round::PANEL) * pill;
@@ -932,9 +986,12 @@ fn paint(a: &mut App, part: Option<R>) {
     let mut caret_at = R::default();
     let (sel, asked, before) = (l.sel, l.asked, l.before);
     let results: Vec<Item> = l.results.iter().skip(first).take(ROWS + 1).cloned().collect();
-    let list = R::new(panel.x, M + INPUT_H, panel.w, (h - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32));
+    let list_h = (h - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
+    // The rows begin here, before they are turned.
+    let begin = M + INPUT_H;
+    let list = R::new(panel.x, turned(begin, list_h), panel.w, list_h);
     // How far down it goes once the panel has come down.
-    let lowest = list.y + (l.tall.target() - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
+    let lowest = begin + (l.tall.target() - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
     // What is looked for in what was copied, to mark it there.
     let copied = if mode == Mode::Clipboard { look::lower(split(&query).1) } else { String::new() };
     let rich = matches!(l.results.get(sel), Some(Item::Clip(e, _)) if e.body.is_rich());
@@ -943,7 +1000,8 @@ fn paint(a: &mut App, part: Option<R>) {
     let picture_ = |c: &mut draw::Canvas| {
         c.panel(panel.x, panel.y, panel.w, panel.h, corner);
         // The box: its sign and its text stand over those of the rows.
-        let cy = M + INPUT_H / 2.0;
+        let top = turned(M, INPUT_H);
+        let cy = top + INPUT_H / 2.0;
         // The sign of what it searches: a prefix changes it.
         let pre = PREFIXES.iter().find(|p| p.1 == mode);
         let grown = 0.5 + 0.5 * sign;
@@ -956,9 +1014,9 @@ fn paint(a: &mut App, part: Option<R>) {
         let room = panel.right() - EDGE - 10.0 - cw - 12.0 - tx;
         if query.is_empty() {
             // The caret stands before the placeholder, not on its first letter.
-            c.text("Search apps, files and commands", tx + 5.0, M, panel.w - 175.0, INPUT_H, &t.color(theme::dim()));
+            c.text("Search apps, files and commands", tx + 5.0, top, panel.w - 175.0, INPUT_H, &t.color(theme::dim()));
         } else {
-            c.text(&query, tx, M, room, INPUT_H, &t);
+            c.text(&query, tx, top, room, INPUT_H, &t);
         }
         // The caret runs along with what is typed.
         let to = if query.is_empty() { 0.0 } else { draw::measure(&query, &t).min(room) + 1.0 };
@@ -982,7 +1040,7 @@ fn paint(a: &mut App, part: Option<R>) {
             });
             if query.chars().count() == 1 && mode != Mode::Help {
                 let off = draw::measure(&query, &t) + 8.0;
-                c.text(p.3, tx + off, M, room - off, INPUT_H, &Text::new(14.0, theme::dim()));
+                c.text(p.3, tx + off, top, room - off, INPUT_H, &Text::new(14.0, theme::dim()));
             }
         }
 
@@ -990,7 +1048,7 @@ fn paint(a: &mut App, part: Option<R>) {
             return;
         }
         // Results, scrolled by pixels and clipped to the list.
-        let mut y = list.y - frac;
+        let mut y = begin - frac;
         if results.is_empty() {
             let msg = match mode {
                 Mode::Calc => "Type a sum",
@@ -1001,26 +1059,29 @@ fn paint(a: &mut App, part: Option<R>) {
                 _ if indexing => "Indexing apps and files…",
                 _ => "No results",
             };
-            c.veiled(under, |c| c.text(msg, panel.x, list.y, panel.w, ROW, &Text::new(13.0, theme::muted()).center()));
+            c.veiled(under, |c| c.text(msg, panel.x, turned(begin, ROW), panel.w, ROW, &Text::new(13.0, theme::muted()).center()));
         }
-        c.scrolled(list, sc, n as f32 * ROW - list.h - sc, |c| {
+        let (before_it, after_it) = (sc, n as f32 * ROW - list.h - sc);
+        let (over, below) = if up { (after_it, before_it) } else { (before_it, after_it) };
+        c.scrolled(list, over, below, |c| {
             if n > 0 {
                 // Thinner while it is stretched, as a drop is.
                 let (at, len) = light;
                 let thin = ((len - ROW) * 0.05).clamp(0.0, 5.0);
                 let seen = arrive.of(sel.saturating_sub(first));
-                c.rrect(panel.x + EDGE + thin, list.y - sc + at, panel.w - EDGE * 2.0 - thin * 2.0, len, round::ROW, theme::fill_sel().alpha(seen));
+                c.rrect(panel.x + EDGE + thin, turned(begin - sc + at, len), panel.w - EDGE * 2.0 - thin * 2.0, len, round::ROW, theme::fill_sel().alpha(seen));
             }
             for (i, item) in results.iter().enumerate() {
                 let idx = first + i;
                 let (off, seen) = going.get(idx).map_or((0.0, 1.0), |g| (g.0.value(), g.1.value()));
                 let here = arrive.of(i);
                 // Where it is going to be: that is what a click means.
-                let place = R::new(panel.x + EDGE, y, panel.w - EDGE * 2.0, ROW);
-                let r = R::new(place.x, y + off + 18.0 * (1.0 - here) + 5.0 * (1.0 - seen), place.w, ROW);
+                let place = R::new(panel.x + EDGE, turned(y, ROW), panel.w - EDGE * 2.0, ROW);
+                let r = R::new(place.x, turned(y + off + 18.0 * (1.0 - here) + 5.0 * (1.0 - seen), ROW), place.w, ROW);
                 let on = idx == sel;
+                let middle = y + ROW / 2.0;
                 y += ROW;
-                if place.cy() > list.y && place.cy() < lowest {
+                if middle > begin && middle < lowest {
                     rows.push((place, idx));
                 }
                 c.veiled(here * seen, |c| {
@@ -1126,12 +1187,12 @@ fn paint(a: &mut App, part: Option<R>) {
         if n > ROWS {
             let total = n as f32 * ROW;
             let th = (list.h * list.h / total).max(24.0);
-            let ty = list.y + (list.h - th) * (sc / (total - list.h)).clamp(0.0, 1.0);
-            c.rrect(panel.right() - 7.5, ty + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0 * under * k.clamp(0.0, 1.0)));
+            let ty = begin + (list.h - th) * (sc / (total - list.h)).clamp(0.0, 1.0);
+            c.rrect(panel.right() - 7.5, turned(ty, th) + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0 * under * k.clamp(0.0, 1.0)));
         }
 
         // Footer: the keys.
-        let fy = M + h - FOOT;
+        let fy = turned(M + h - FOOT, FOOT);
         let keys: &[(&str, &str)] = match mode {
             Mode::Clipboard if rich => &[("↵", "Paste"), ("Shift ↵", "Paste as plain text"), ("Ctrl C", "Copy"), ("Esc", "Close")],
             Mode::Clipboard if n > 0 => &[("↑↓", "Move"), ("↵", "Paste"), ("Ctrl C", "Copy"), ("Esc", "Close")],
@@ -1139,7 +1200,7 @@ fn paint(a: &mut App, part: Option<R>) {
             _ if entry => &[("↑↓", "Move"), ("↵", "Open"), ("Shift F10", "More"), ("Esc", "Close"), ("?", "Prefixes")],
             _ => &[("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close"), ("?", "Prefixes")],
         };
-        c.push_clip(R::new(panel.x, M + INPUT_H, panel.w, h - INPUT_H));
+        c.push_clip(R::new(panel.x, turned(begin, h - INPUT_H), panel.w, h - INPUT_H));
         c.veiled(under, |c| keys_row(c, panel.x + EDGE + 8.0, fy, keys));
         c.pop_clip();
     };
@@ -1152,8 +1213,8 @@ fn paint(a: &mut App, part: Option<R>) {
         l.rows = rows;
     }
     // It drops the last bit into its place.
-    let up = l.surf.px(12.0 * (1.0 - k));
-    l.surf.present(l.origin.0, l.origin.1 - up, (k * 1.5).clamp(0.0, 1.0));
+    let (dx, dy) = (l.surf.px(l.slide.0 * (1.0 - k)), l.surf.px(l.slide.1 * (1.0 - k)));
+    l.surf.present(l.origin.0 + dx, l.origin.1 + dy, (k * 1.5).clamp(0.0, 1.0));
     l.going.retain(|_| going.iter().any(|g| !g.0.done() || !g.1.done()));
     let moving = [&l.t, &l.tall, &l.scroll, &l.sign, &l.caret_x].iter().any(|t| !t.done()) || l.flow.moving() || l.arrive.moving() || !l.going.is_empty();
     l.caret_at = (!moving).then_some(caret_at);
@@ -1265,6 +1326,32 @@ mod more_tests {
         assert!(matches!(asked("timer 10 tea"), Some(Item::Timer(600, w, _)) if w == "tea"));
         assert!(matches!(asked("weather New York"), Some(Item::Place(t, _)) if t == "New York"));
         assert!(asked("weather").is_none() && asked("whether to go").is_none());
+    }
+
+    #[test]
+    fn it_opens_in_the_middle_or_at_its_icon() {
+        use config::Edge;
+        let s = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let (size, line, gap) = ((640, 422), 56, 10);
+        let to = |at, s| place(at, s, size, line, gap);
+        assert_eq!(to(None, s), (640, 329, false));
+        // A second screen above the first, and one too low for it.
+        assert_eq!(to(None, RECT { top: -1080, bottom: 0, ..s }), (640, -751, false));
+        assert_eq!(to(None, RECT { bottom: 400, ..s }).1, 10);
+        let icon = |x, y, edge, line| Anchor { item: RECT { left: x, top: y, right: x + 40, bottom: y + 40 }, edge, line, screen: s, host: None };
+        let at = |a| to(Some(a), s);
+        // Over a dock at the bottom, its rows upwards, and under a bar at the top: in the middle of the icon, whole on the screen.
+        assert_eq!(at(icon(940, 1030, Edge::Bottom, 1020)), (640, 588, true));
+        assert_eq!(at(icon(4, 1030, Edge::Bottom, 1020)), (10, 588, true));
+        assert_eq!(at(icon(1870, 4, Edge::Top, 48)), (1270, 58, false));
+        // At a side the box is level with the icon, with the rows to where they all fit.
+        assert_eq!(at(icon(4, 400, Edge::Left, 60)), (70, 392, false));
+        assert_eq!(at(icon(1876, 4, Edge::Right, 1860)), (1210, 10, false));
+        assert_eq!(at(icon(4, 700, Edge::Left, 60)), (70, 326, true));
+        assert_eq!(at(icon(4, 1030, Edge::Left, 60)), (70, 648, true));
+        // On a low screen they fit neither way.
+        assert_eq!(at(Anchor { screen: RECT { bottom: 500, ..s }, ..icon(4, 230, Edge::Left, 60) }), (70, 68, false));
+        assert_eq!(MOST_H, 422.0);
     }
 }
 
@@ -1389,6 +1476,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             with_app(|a| {
                 let l = &mut a.launcher;
                 let max = (l.results.len().saturating_sub(ROWS)) as f32 * ROW;
+                let delta = if l.up { -delta } else { delta };
                 let to = (l.scroll.target() - delta / 120.0 * ROW).clamp(0.0, max);
                 l.scroll.to(to, 180, Curve::Out);
                 gdi::invalidate(hwnd);
