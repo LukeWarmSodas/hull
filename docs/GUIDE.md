@@ -661,11 +661,13 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
 - **An app that wants your attention** (`[dock] attention`) has its tile lit in amber until you go to it.
 - **The battery** (the bar's and the dock's button, the control centre) is green while plugged in, with a bolt while it
   charges; on battery it is white above 20%, yellow from 20% to 10% and red below. Rest on it to read how long it lasts:
-  "Battery 62%, 3 h 10 min left". The control centre says it too, at its foot and in its battery control when that is
-  medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
+  "Battery 62%", and "3 h 10 min left" below it. The control centre says it too, at its foot and in its battery control when
+  that is medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
   It can be an item of its own too, anywhere on the bar and the dock (Settings > Layout, or dragged out of the control
   centre): small is its picture, medium has the percentage. A click opens the control centre. On a PC without a battery
   it is not offered and takes no room.
+- **Rest on the volume** (the bar's and the dock's) to read how loud it is and, below that, where it plays: "Volume 40%",
+  "Headphones (Realtek(R) Audio)". It is the name Windows gives the output, so you see whether your headphones are used.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's
