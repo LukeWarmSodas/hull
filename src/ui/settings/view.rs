@@ -797,7 +797,7 @@ impl Page<'_> {
                     c.rrect(t.x, cy - 2.0, t.w * k, 4.0, 2.0, theme::accent());
                 }
                 let size = if self.hot(ctl) || self.down(ctl) { 9.0 } else { 8.0 };
-                c.handle(t.x + t.w * k, cy, size, theme::text(), None);
+                c.knob(t.x + t.w * k, cy, size, theme::text(), None);
                 let label = if v == 0 { "Off".to_string() } else { format!("{v}%") };
                 c.text(&label, r.x, t.y, 38.0, t.h, &Text::new(12.0, theme::muted()).num().right());
                 self.add(t, ctl);

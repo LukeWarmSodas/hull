@@ -1051,7 +1051,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
                 c.rrect(s.x, s.y, s.w, s.h, 2.0, theme::fill_sel().alpha(1.6));
                 c.rrect(s.x, s.y, s.w * part, s.h, 2.0, theme::accent());
                 let held = v.hot(Act::Seek) || v.pressed == Some(Act::Seek);
-                c.handle(s.x + s.w * part, s.cy(), if held { 6.5 } else { 5.0 }, theme::text(), None);
+                c.knob(s.x + s.w * part, s.cy(), if held { 6.5 } else { 5.0 }, theme::text(), None);
                 hits.push((R::new(s.x, s.y - 9.0, s.w, 22.0), Act::Seek));
             }
             for (i, (act, ic, s)) in [(Act::MediaPrev, icon::PREV, 14.0), (Act::MediaToggle, toggle, 18.0), (Act::MediaNext, icon::NEXT, 14.0)].into_iter().enumerate() {
@@ -1199,7 +1199,7 @@ fn app_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Ac
     let on = s.w * a.level;
     c.rrect(s.x, s.y, s.w, s.h, 2.0, theme::fill_sel().alpha(1.6));
     c.rrect(s.x, s.y, on, s.h, 2.0, if a.muted { theme::faint() } else { theme::accent() });
-    c.handle(s.x + on, s.cy(), if v.hot(act) || v.pressed == Some(act) { 7.0 } else { 6.0 }, theme::text(), None);
+    c.knob(s.x + on, s.cy(), if v.hot(act) || v.pressed == Some(act) { 7.0 } else { 6.0 }, theme::text(), None);
     c.text(&format!("{:.0}", a.level * 100.0), r.right() - 28.0, r.y, 28.0, r.h, &Text::new(11.5, theme::muted()).num().right());
     hits.push((R::new(s.x, r.y, s.w, r.h), act));
 }

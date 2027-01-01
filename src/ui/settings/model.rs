@@ -749,7 +749,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             Row::Controls,
             set(Kind::Button("Open"), "edit_controls", "Arrange it in place", "Opens the control centre itself to do the same there. Drag a control out onto the bar or the dock to keep it there too.", "controls edit resize move quick settings"),
             set(Kind::Place, "status", "Its button", "Where the button that opens the control centre is.", "control centre quick settings"),
-            toggle("reverse_levels", "Reverse scrolling for volume and brightness", "Scrolling up over a volume or a brightness turns it down, on the bar, on the dock and in the control centre. Lists and pages scroll as they did.", "scroll wheel mouse trackpad touchpad natural invert inverted direction sound louder quieter"),
+            toggle("reverse_levels", "Reverse scrolling for volume and brightness", "Scrolling up over a volume or a brightness turns it down, on the bar, on the dock, over the pop-up and in the control centre. Lists and pages scroll as they did.", "scroll wheel mouse trackpad touchpad natural invert inverted direction sound louder quieter"),
         ],
         P_ISLAND => {
             let mut v = vec![Row::Note("The island is for what goes on right now: a running timer, a code to copy, what uses your microphone. Each shows while it lasts and leaves when it is over. The island has the date and time too, unless a Clock is on the dock or the bar: then there is just that one.")];

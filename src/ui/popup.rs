@@ -4,14 +4,18 @@
 //! They keep clear of the bar, the island and the dock, also of where these come out while they are hidden. Each floats a little away from what it is anchored to (below the bar, above the dock, in a corner), in the island's
 //! colour, and comes from that side: a level or a confirmation as a drop that opens to its whole width, a notification growing
 //! into its place. They leave faster, the way they came.
+//!
+//! A level stays while the pointer is on it, and has a knob then: the wheel turns it, and it can be dragged.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
 use super::draw::{self, R, Surface, Text, theme};
-use super::island::Show;
+use super::island::{self, Level, Show};
 use super::notif::Item;
+use super::quick::{self, Act};
 use super::{App, gdi, with_app};
 use crate::util;
 
@@ -20,6 +24,10 @@ const M: f32 = 28.0;
 /// The gap to what the pop-up is anchored to.
 const GAP: f32 = super::screens::GAP;
 const TIMER_HIDE: usize = 1;
+/// How long a level stays, in ms: after it changed, and after the pointer left it.
+const LEVEL_MS: u32 = 1500;
+/// How much bigger the knob is while it is held.
+const HELD: f32 = 1.16;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -35,13 +43,46 @@ pub struct Popup {
     level: Tween,
     queue: Vec<Item>,
     pill: R,
+    /// The pointer is on a level.
+    over: bool,
+    /// The knob is held: how far its middle is from the pointer, in DIPs.
+    held: Option<f32>,
+    /// How far the knob is out (see `island::draw_content`).
+    knob: Tween,
+    /// Where the pointer was when the pop-up came. One that comes under a pointer at rest leaves by itself.
+    rest: (i32, i32),
 }
 
 impl Popup {
     pub fn create(kind: Kind) -> Popup {
         let class = gdi::register_class(if kind == Kind::Osd { "HullOsd" } else { "HullToast" }, Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), pill: R::default() }
+        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), pill: R::default(), over: false, held: None, knob: Tween::new(0.0), rest: (0, 0) }
+    }
+
+    /// Whether its level is being dragged.
+    pub fn held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The level it shows and is not taking away.
+    fn level(&self) -> Option<(Level, Option<f32>)> {
+        match self.show {
+            Some(Show::Level(k, v)) if self.t.target() > 0.5 => Some((k, v)),
+            _ => None,
+        }
+    }
+
+    /// The knob comes out, goes, or is a little bigger in the hand.
+    fn turn_knob(&mut self) {
+        self.knob.to(if self.held() { HELD } else if self.over { 1.0 } else { 0.0 }, 140, Curve::Out);
+        gdi::invalidate(self.hwnd);
+    }
+
+    /// It goes away: nothing is on it any more.
+    fn let_go(&mut self) {
+        (self.over, self.held) = (false, None);
+        self.knob.set(0.0);
     }
 }
 
@@ -79,18 +120,22 @@ fn anchor(kind: Kind) -> (bool, i32) {
 pub fn show(s: Show) {
     with_app(|a| {
         let p = &mut a.osd;
+        // What is in the hand stays there. This may be Windows telling of where it just was.
+        if p.held() {
+            return;
+        }
         match (&p.show, &s) {
             (Some(Show::Level(k0, _)), Show::Level(k, v)) if k0 == k && p.t.target() > 0.5 => p.level.to(v.unwrap_or(0.0), 120, Curve::Out),
             (_, Show::Level(_, v)) => p.level.set(v.unwrap_or(0.0)),
             _ => {}
         }
         let ms = match s {
-            Show::Level(..) => 1500,
+            Show::Level(..) => LEVEL_MS,
             // What went wrong takes longer to read than what was done.
             Show::Hint(super::draw::icon::WARN, _) => 2800,
             _ => 1400,
         };
-        super::island::MODE.store(if matches!(s, Show::Level(..)) { 1 } else { 3 }, std::sync::atomic::Ordering::SeqCst);
+        island::MODE.store(if matches!(s, Show::Level(..)) { 1 } else { 3 }, std::sync::atomic::Ordering::SeqCst);
         p.show = Some(s);
         present_in(a, Kind::Osd, ms);
     });
@@ -118,7 +163,7 @@ fn next_note() {
             *t = item.title.clone();
         }
         super::notif::BANNERS_SHOWN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        super::island::MODE.store(2, std::sync::atomic::Ordering::SeqCst);
+        island::MODE.store(2, std::sync::atomic::Ordering::SeqCst);
         a.toast.show = Some(Show::Note(item));
         present_in(a, Kind::Toast, 5000);
     });
@@ -143,6 +188,7 @@ pub fn hush() {
     with_app(|a| {
         a.osd.t.set(0.0);
         a.osd.show = None;
+        a.osd.let_go();
         gdi::hide(a.osd.hwnd);
         a.osd.surf.rest();
     });
@@ -156,6 +202,7 @@ pub fn clear() {
             p.queue.clear();
             p.t.set(0.0);
             p.show = None;
+            p.let_go();
             gdi::hide(p.hwnd);
             p.surf.rest();
         }
@@ -180,8 +227,21 @@ pub fn film_unnote() {
     on_timer(Kind::Toast);
 }
 
+/// Screenshot mode: the level as under the pointer, or held.
+pub fn shot_knob(held: bool) {
+    with_app(|a| {
+        a.osd.knob.set(if held { HELD } else { 1.0 });
+        gdi::invalidate(a.osd.hwnd);
+    });
+}
+
 fn present_in(a: &mut App, kind: Kind, ms: u32) {
     let p = of(a, kind);
+    if p.t.target() < 1.0 {
+        p.rest = pointer();
+        // Back before it was quite gone.
+        p.turn_knob();
+    }
     if anim::reduced() {
         p.t.set(1.0);
     } else if p.t.target() < 1.0 {
@@ -197,6 +257,7 @@ fn present_in(a: &mut App, kind: Kind, ms: u32) {
 
 fn hide(a: &mut App, kind: Kind) {
     let p = of(a, kind);
+    (p.over, p.held) = (false, None);
     if anim::reduced() {
         p.t.set(0.0);
     } else {
@@ -211,18 +272,23 @@ fn on_timer(kind: Kind) {
         unsafe {
             let _ = KillTimer(Some(p.hwnd), TIMER_HIDE);
         }
+        // Not under the pointer: its time begins again when that leaves.
+        if p.level().is_some() && (p.over || p.held()) {
+            return None;
+        }
         if kind == Kind::Toast && !p.queue.is_empty() {
             p.queue.remove(0);
         }
-        kind == Kind::Toast && !p.queue.is_empty()
+        Some(kind == Kind::Toast && !p.queue.is_empty())
     })
-    .unwrap_or(false);
+    .unwrap_or(Some(false));
+    let Some(more) = more else { return };
     if more {
         next_note();
     } else {
         with_app(|a| hide(a, kind));
         if kind == Kind::Osd || with_app(|a| a.toast.queue.is_empty()).unwrap_or(true) {
-            super::island::MODE.store(0, std::sync::atomic::Ordering::SeqCst);
+            island::MODE.store(0, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }
@@ -236,8 +302,8 @@ fn render(a: &mut App, kind: Kind) {
     let [in_top, in_bottom, in_right] = [Edge::Top, Edge::Bottom, Edge::Right].map(super::screens::inset_at_rest);
     let p = of(a, kind);
     let Some(show) = p.show.clone() else { return };
-    let (t, lv) = (p.t.value(), p.level.value());
-    let moving = !p.t.done() || !p.level.done();
+    let (t, lv, knob) = (p.t.value(), p.level.value(), p.knob.value());
+    let moving = !p.t.done() || !p.level.done() || !p.knob.done();
     let (w, h) = size_of(&show);
     let (cw, ch) = (w + M * 2.0, h + M * 2.0);
     let pill = R::new(M, M, w, h);
@@ -258,7 +324,7 @@ fn render(a: &mut App, kind: Kind) {
             c.shadow(now.x, now.y, now.w, now.h, r, 0.8);
             c.ground(now.x, now.y, now.w, now.h, r);
             c.rim(now.x, now.y, now.w, now.h, r);
-            c.with_clip(now.x, now.y, now.w, now.h, r, 1.0, |c| super::island::draw_content(c, pill, &show, lv));
+            c.with_clip(now.x, now.y, now.w, now.h, r, 1.0, |c| island::draw_content(c, pill, &show, lv, knob));
         });
     });
     // Its place on the screen, in pixels.
@@ -279,6 +345,7 @@ fn render(a: &mut App, kind: Kind) {
     if moving {
         anim::frame(hwnd);
     } else if t <= 0.001 {
+        p.let_go();
         gdi::hide(hwnd);
         p.surf.rest();
     }
@@ -286,6 +353,150 @@ fn render(a: &mut App, kind: Kind) {
     if kind == Kind::Toast && visible(&a.osd) {
         gdi::invalidate(a.osd.hwnd);
     }
+}
+
+fn pointer() -> (i32, i32) {
+    let mut p = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
+/// Whose slider a level is.
+fn act_of(k: Level) -> Act {
+    match k {
+        Level::Volume => Act::Volume,
+        Level::Brightness => Act::Bright,
+    }
+}
+
+/// The pointer moves on a level: it stays, and its knob comes out.
+fn on_move() {
+    let on = with_app(|a| {
+        let p = &mut a.osd;
+        if p.over || p.level().is_none() || pointer() == p.rest {
+            return None;
+        }
+        p.over = true;
+        p.turn_knob();
+        Some(p.hwnd)
+    })
+    .flatten();
+    if let Some(h) = on {
+        super::tips::track_leave(h);
+    }
+}
+
+/// The pointer left.
+fn on_leave() {
+    with_app(|a| {
+        let p = &mut a.osd;
+        if std::mem::take(&mut p.over) && !p.held() {
+            p.turn_knob();
+            // A short message in its place has a time of its own.
+            if p.level().is_some() {
+                unsafe {
+                    let _ = SetTimer(Some(p.hwnd), TIMER_HIDE, LEVEL_MS, None);
+                }
+            }
+        }
+    });
+}
+
+/// A press on a level takes its knob. Beside the knob, that comes to the pointer.
+fn on_press(hwnd: HWND, x: i32, y: i32) {
+    let beside = with_app(|a| {
+        let p = &mut a.osd;
+        let (_, v) = p.level().filter(|_| p.hwnd == hwnd)?;
+        let (dx, dy) = p.surf.dip(x, y);
+        let line = island::level_line(p.pill, v.is_none());
+        if !p.pill.contains(dx, dy) || dx < line.x - 6.0 || dx > line.right() + 6.0 {
+            return None;
+        }
+        let off = island::knob_at(line, p.level.target()) - dx;
+        let on = off.abs() <= island::KNOB + 1.0;
+        p.held = Some(if on { off } else { 0.0 });
+        p.turn_knob();
+        Some(!on)
+    })
+    .flatten();
+    if let Some(beside) = beside {
+        unsafe {
+            SetCapture(hwnd);
+        }
+        if beside {
+            on_drag(x, y);
+        }
+    }
+}
+
+/// The pointer moved: the knob follows if it is held. Returns whether it is.
+fn on_drag(x: i32, y: i32) -> bool {
+    let to = with_app(|a| {
+        let p = &mut a.osd;
+        let off = p.held?;
+        let (k, was) = p.level()?;
+        let v = island::level_at(island::level_line(p.pill, was.is_none()), p.surf.dip(x, y).0 + off);
+        if (v - p.level.target()).abs() < 0.001 {
+            return Some(None);
+        }
+        p.level.set(v);
+        p.show = Some(Show::Level(k, Some(v)));
+        gdi::invalidate(p.hwnd);
+        Some(Some((act_of(k), v)))
+    })
+    .flatten();
+    if let Some(Some((act, v))) = to {
+        quick::set_level(act, v);
+    }
+    to.is_some()
+}
+
+/// The knob was let go, or another window took the pointer.
+fn on_release(hwnd: HWND) {
+    let mut at = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut at);
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut at);
+    }
+    let over = with_app(|a| {
+        let p = &mut a.osd;
+        p.held.take()?;
+        let (dx, dy) = p.surf.dip(at.x, at.y);
+        p.over = p.pill.contains(dx, dy);
+        p.turn_knob();
+        if !p.over {
+            unsafe {
+                let _ = SetTimer(Some(p.hwnd), TIMER_HIDE, LEVEL_MS, None);
+            }
+        }
+        Some(p.over)
+    })
+    .flatten();
+    if over == Some(true) {
+        super::tips::track_leave(hwnd);
+    }
+}
+
+/// The wheel, or two fingers, over a level.
+fn on_wheel(hwnd: HWND, delta: i32) {
+    let Some((k, _)) = with_app(|a| a.osd.level().filter(|_| a.osd.hwnd == hwnd && !a.osd.held())).flatten() else { return };
+    if let Some(v) = quick::scrolled(act_of(k), delta) {
+        quick::set_level(act_of(k), v);
+        show(Show::Level(k, Some(v)));
+    }
+}
+
+/// A level's window, and the pixel in it where its knob is at `v` (`selftest items`).
+pub fn level_place(v: f32) -> Option<(HWND, (i32, i32))> {
+    with_app(|a| {
+        let p = &a.osd;
+        let (_, was) = p.level()?;
+        let s = p.surf.scale;
+        Some((p.hwnd, ((island::knob_at(island::level_line(p.pill, was.is_none()), v) * s).round() as i32, (p.pill.cy() * s).round() as i32)))
+    })
+    .flatten()
 }
 
 fn on_click(kind: Kind, x: i32, y: i32, right: bool) {
@@ -320,6 +531,38 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_NCHITTEST => draw::panel_hit(hwnd, lparam, M),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = util::lparam_point(lparam);
+            on_press(hwnd, x, y);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE if kind == Kind::Osd => {
+            let (x, y) = util::lparam_point(lparam);
+            if !on_drag(x, y) {
+                on_move();
+            }
+            LRESULT(0)
+        }
+        // WM_MOUSELEAVE
+        0x02A3 if kind == Kind::Osd => {
+            on_leave();
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            on_wheel(hwnd, util::hiword(wparam.0) as i16 as i32);
+            LRESULT(0)
+        }
+        // Letting go of the pointer ends up here as well.
+        WM_CAPTURECHANGED if kind == Kind::Osd => {
+            on_release(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP if kind == Kind::Osd && with_app(|a| a.osd.held()).unwrap_or(false) => {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             let (x, y) = util::lparam_point(lparam);
             on_click(kind, x, y, msg == WM_RBUTTONUP);
