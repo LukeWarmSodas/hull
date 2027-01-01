@@ -560,7 +560,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes`, `settings` and `dock` need what only one Hull can have, so it
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes`, `settings`, `dock` and `edges` need what only one Hull can have, so it
 stops for them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
@@ -576,6 +576,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
 | `hull selftest settings` | With the real mouse and keys: Settings dragged to the left, the right and the top, onto a place of Hull's layouts, and with Win+arrows: it is where any window would be, drawn to its corners, and has its own size again when it is dragged away |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); the processor and the memory, one above the other, open their own; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
+| `hull selftest edges` | With the real mouse: the dock, hidden until its edge is touched, comes out in the corners, beside them and in the middle, also when another program has a window above all others there; out, its items are clicked on the last row of the screen; under a full-screen window it stays away |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
@@ -664,11 +665,13 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
 - **An app that wants your attention** (`[dock] attention`) has its tile lit in amber until you go to it.
 - **The battery** (the bar's and the dock's button, the control centre) is green while plugged in, with a bolt while it
   charges; on battery it is white above 20%, yellow from 20% to 10% and red below. Rest on it to read how long it lasts:
-  "Battery 62%, 3 h 10 min left". The control centre says it too, at its foot and in its battery control when that is
-  medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
+  "Battery 62%", and "3 h 10 min left" below it. The control centre says it too, at its foot and in its battery control when
+  that is medium. It is Windows' own reckoning: while Windows has none, as just after unplugging, nothing is said.
   It can be an item of its own too, anywhere on the bar and the dock (Settings > Layout, or dragged out of the control
   centre): small is its picture, medium has the percentage. A click opens the control centre. On a PC without a battery
   it is not offered and takes no room.
+- **Rest on the volume** (the bar's and the dock's) to read how loud it is and, below that, where it plays: "Volume 40%",
+  "Headphones (Realtek(R) Audio)". It is the name Windows gives the output, so you see whether your headphones are used.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's
