@@ -376,6 +376,8 @@ pub struct Taskbar {
     pub shellhook_msg: u32,
     pub taskbar_created_msg: u32,
     pub volume: Option<sys::audio::Volume>,
+    /// What Windows calls the output that is used.
+    pub output: Option<String>,
     pub brightness: Option<u8>,
     pub status: Option<super::quick::Snapshot>,
     pub toast_count: usize,
@@ -433,6 +435,7 @@ impl Taskbar {
             shellhook_msg,
             taskbar_created_msg,
             volume: None,
+            output: None,
             brightness: None,
             status: None,
             toast_count: 0,
