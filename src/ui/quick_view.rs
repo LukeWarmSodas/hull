@@ -122,10 +122,10 @@ pub struct View {
     pub edit: Option<(usize, Line)>,
     pub events: Vec<sys::ics::Event>,
     pub limits: Vec<sys::limits::Account>,
-    /// Whole addresses show; and Claude Code is connected, whether it has said anything yet or not.
+    /// Whole addresses show; and which program is connected, whether it has said anything yet or not.
     pub limit_emails: bool,
     pub limits_busy: bool,
-    pub limit_waits: bool,
+    pub limit_waits: Option<sys::limits::Tool>,
     /// The newer Hull that waits to be put in, and how that stands.
     pub update: Option<(sys::update::Version, Stage)>,
 }
@@ -1363,14 +1363,10 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.extend((0..x.windows.len()).step_by(2).map(|w| Row::Limit(a, w)));
             }
             if v.limits.is_empty() {
-                out.push(Row::Note(
-                    if v.limit_waits {
-                        "Claude Code is connected. Its limits show here as soon as it tells them."
-                    } else {
-                        "How much of your Claude or Codex plan is used, and when it starts over. The programs tell Hull themselves: no sign-in and no key."
-                    }
-                    .into(),
-                ));
+                out.push(Row::Note(match v.limit_waits {
+                    Some(t) => format!("{} is connected. Its limits show here as soon as it tells them.", t.program()),
+                    None => "How much of your Claude, Codex or Antigravity plan is used, and when it starts over. The programs tell Hull themselves: no sign-in and no key.".into(),
+                }));
             }
         }
     }
@@ -1459,7 +1455,7 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
             hits.push((b, Act::Rescan));
         }
     }
-    if d == Detail::Limits && (!v.limits.is_empty() || v.limit_waits) {
+    if d == Detail::Limits && (!v.limits.is_empty() || v.limit_waits.is_some()) {
         // At the end, as for the networks: ask again, or that it is being asked.
         let b = R::new(rx - 30.0, y0 + 1.0, 30.0, 30.0);
         let act = Act::LimitsAnew;
@@ -1509,7 +1505,7 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     if hot {
         c.rrect(f.x, f.y, f.w, f.h, round::CARD, theme::fill_hover());
     }
-    let more = if d == Detail::Limits && v.limits.is_empty() && !v.limit_waits { "Add an account" } else { d.more() };
+    let more = if d == Detail::Limits && v.limits.is_empty() && v.limit_waits.is_none() { "Add an account" } else { d.more() };
     let col = if hot { theme::text() } else { theme::muted() };
     c.text(more, f.x + 12.0, f.y, f.w - 42.0, f.h, &Text::new(12.5, col).w(500));
     c.icon(icon::CHEVRON, f.right() - 18.0, f.cy(), 12.0, col, 1.8);
