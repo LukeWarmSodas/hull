@@ -307,11 +307,11 @@ each can be switched off (Settings > Island). It can sit on the dock too: drag i
 
 ## AI plan limits and coding agents
 
-Claude Code and Codex tell Hull themselves; it reads no key.
+Claude Code, Codex and Antigravity tell Hull themselves; it reads no key.
 
 The limits are asked for anew each time their panel or their page in Settings opens, and by the button in the panel.
 Claude Code answers that itself, signed in as it is, without a model: nothing of the plan is used. Codex cannot be
-asked this way; what it last wrote is read again.
+asked this way; what it last wrote is read again. Nor is Antigravity: its limits are those that came with its last answer.
 
 Accounts are added and removed in Settings, under **AI limits**. Each shows its company's logo, how its email address begins
 (the eye in the panel shows all of it) and its plan.
@@ -322,6 +322,9 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   `~/.claude/settings.json`, changes nothing else there, and keeps the file as it was beside it
   (`settings.json.before-hull`). From then on its limits also come with each of its answers. A
   status line of your own is left alone: copy Hull's there and put it in yourself. **Remove** takes Hull's line out again.
+- **Antigravity** gives them to the status line of its command line tool, `agy`; its app alone does not tell them. **Connect**
+  adds Hull's line to `~/.gemini/antigravity-cli/settings.json`, below the line Antigravity has itself, and is otherwise as for
+  Claude Code. Each group of models has limits of its own, such as "Gemini 5 h" and "Gemini 7 d".
 - **More than one account**: after you sign in to another one with `/login`, Hull keeps the limits of both, each as they
   were last told. Accounts with a folder each (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`) are found beside the first, as
   `~/.claude-work` is, or chosen with **Choose folder**.

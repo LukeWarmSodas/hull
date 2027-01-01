@@ -623,6 +623,9 @@ impl Page<'_> {
             (Tool::Claude, Link::Can) => ("Claude Code can tell Hull its limits, with a paid plan", &[("Connect", Ctl::Found(i, true))]),
             (Tool::Claude, Link::Ours) => ("Connected. Ask it something in a terminal to see its limits", &[("Disconnect", Ctl::Found(i, true))]),
             (Tool::Claude, _) => ("Claude Code has another status line; put Hull's in its place", &[("Copy", Ctl::Found(i, true)), ("Open file", Ctl::Found(i, false))]),
+            (Tool::Antigravity, Link::Can) => ("Its command line tool, agy, can tell Hull its limits", &[("Connect", Ctl::Found(i, true))]),
+            (Tool::Antigravity, Link::Ours) => ("Connected. Ask agy something in a terminal to see its limits", &[("Disconnect", Ctl::Found(i, true))]),
+            (Tool::Antigravity, _) => ("It has another status line; put Hull's in its place", &[("Copy", Ctl::Found(i, true)), ("Open file", Ctl::Found(i, false))]),
             (Tool::Codex, Link::Ours) => ("Nothing yet. Its limits show once you have used it", &[("Remove", Ctl::Found(i, true))]),
             (Tool::Codex, _) => ("Its limits are on this PC already", &[("Add", Ctl::Found(i, true))]),
         };
