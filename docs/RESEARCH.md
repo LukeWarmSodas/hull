@@ -480,6 +480,11 @@ the safe assumption.
   names in every language. Opening them takes 0.1 s once, a reading 0.2 to 0.5 ms, so they are open only while the
   processor's item or page shows. Reading and writing speed of the disks (`\PhysicalDisk(_Total)\Disk Read Bytes/sec`)
   would come the same way; Hull does not show it.
+- **How busy the graphics card is** comes from the counter `\GPU Engine(*)\Utilization Percentage`: one for each program and part
+  of a card (3D, copying, video decoding). Hull adds up the programs of each part and takes the busiest part, as Task Manager
+  does; added up over the parts it would go beyond 100%. Opening it takes 0.3 s once and 3.5 MB while it is open, a reading of
+  322 such counters 1.7 ms. The kernel says the same without the counters (`D3DKMTQueryStatistics`, the running time of each
+  part; both agreed to a hundredth of a percent), but that took 5.5 ms here. Only read while its item or page shows.
 - **Free memory** is `ullAvailPhys`, the same as the counter `\Memory\Available Bytes` and Task Manager's "Available": what
   Windows keeps of files there counts as free.
 

@@ -106,7 +106,7 @@ pub struct Config {
     pub dock_instant: bool,
     /// "small", "medium" or "large".
     pub dock_size: String,
-    /// Items that can stand above each other on the dock do: the processor and the memory, and two rows of small tray icons.
+    /// Items that can stand above each other on the dock do: the processor, the graphics card and the memory, and two rows of small tray icons.
     pub dock_two_rows: bool,
     /// "windows", "search" or "image".
     pub start_button: String,
@@ -286,7 +286,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 41] = [
+pub const BAR_ITEMS: [(&str, &str); 42] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -320,6 +320,7 @@ pub const BAR_ITEMS: [(&str, &str); 41] = [
     ("lock", "Lock screen"),
     ("battery", "Battery"),
     ("cpu", "Processor"),
+    ("gpu", "Graphics card"),
     ("memory", "Memory"),
     ("disk", "Disk space"),
     ("network", "Network speed"),
@@ -333,7 +334,7 @@ pub const BAR_ITEMS: [(&str, &str); 41] = [
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 33] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -358,6 +359,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 33] = [
     ("awake", SM),
     ("search", SM),
     ("cpu", MSL),
+    ("gpu", MSL),
     ("memory", MSL),
     ("disk", MSL),
     ("network", MSL),
@@ -462,7 +464,7 @@ const LM: &[Size] = &[Size::Large, Size::Medium];
 
 const MF: &[Size] = &[Size::Medium, Size::Small, Size::Full];
 
-pub const CONTROLS: [Control; 33] = [
+pub const CONTROLS: [Control; 34] = [
     ctl("wifi", "Wi-Fi", SMF),
     ctl("bluetooth", "Bluetooth", SMF),
     ctl("airplane", "Airplane", SM),
@@ -488,6 +490,7 @@ pub const CONTROLS: [Control; 33] = [
     ctl("battery", "Battery", &[Size::Medium, Size::Small]),
     ctl("accessibility", "Accessibility", SM),
     ctl("cpu", "Processor", MSL),
+    ctl("gpu", "Graphics card", MSL),
     ctl("memory", "Memory", MSL),
     ctl("disk", "Disk space", MSL),
     ctl("network", "Network", MSL),
@@ -977,7 +980,7 @@ impl Config {
         o += &format!("windows = {}   # with a dock on every screen: all, here (only that screen's windows)\n", q(&self.dock_windows));
         o += &format!("hide_minimized = {}   # true: minimized windows are not on the dock\n", b(self.dock_hide_minimized));
         o += &format!("separate_windows = {}   # true: a tile for every window, not one for each app\n", b(self.dock_separate_windows));
-        o += &format!("two_rows = {}   # true: the processor above the memory, tray icons in two rows (not with small tiles)\n", b(self.dock_two_rows));
+        o += &format!("two_rows = {}   # true: processor, graphics card and memory above each other, tray icons in two rows (not with small tiles)\n", b(self.dock_two_rows));
         o += &format!("shelf = {}   # where dragged files wait: auto (there when needed), always, off\nshelf_keep = {}   # true: what is dragged out of it stays on it too\n", q(&self.dock_shelf), b(self.dock_shelf_keep));
         o += &format!("attention = {}   # a window that wants you lights its tile up\n", b(self.dock_attention));
         o += &format!("size = {}   # small, medium, large\nstart_button = {}   # windows, search, hull, image, none\nstart_image = {}\n", q(&self.dock_size), q(&self.start_button), q(&self.start_image));

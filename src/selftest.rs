@@ -28,7 +28,7 @@
 //!   notification is removed again.
 //! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
 //!   round; the battery has its place, says what Windows does and opens the control centre; the
-//!   processor's speed is read while its page or its item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
+//!   processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
 //! - `desktops [--five]`: a window of another program is taken to the next desktop and back, and the time to switch one and
 //!   several desktops is measured. Takes nothing over; needs two desktops, and changes between them for half a minute.
 //!   `--five` opens what is missing of five, for four steps at once, and closes it again.
@@ -2365,9 +2365,10 @@ fn items_battery() {
 
 fn items_load() {
     let speed = || ask(|| ui::with_app(|a| a.extras.load.mhz)).flatten().flatten();
+    let gpu = || ask(|| ui::with_app(|a| a.extras.load.gpu)).flatten().flatten();
     let only = |shown: Option<&'static str>| {
         items_with(move |c| {
-            for i in ["cpu", "memory", "disk", "network"] {
+            for i in ["cpu", "gpu", "memory", "disk", "network"] {
                 c.set_zone(i, None);
             }
             c.set_zone(shown.unwrap_or("bell"), Some(2));
@@ -2378,19 +2379,26 @@ fn items_load() {
     };
     only(None);
     // What was read for the user's own items, before.
-    let _ = ask(|| ui::with_app(|a| a.extras.load.mhz = None));
+    let _ = ask(|| ui::with_app(|a| (a.extras.load.mhz, a.extras.load.gpu) = (None, None)));
     std::thread::sleep(Duration::from_secs(3));
-    let before = speed();
+    let (before, gpu_before) = (speed(), gpu());
     page();
     let known = wait_until(9000, || speed().is_some());
     let on_page = speed();
+    let gpu_known = wait_until(9000, || gpu().is_some());
+    let gpu_on_page = gpu();
     page();
     check("the processor's speed is read for its page, and not before", before.is_none() && known && on_page.is_some_and(|m| (200..8000).contains(&m)), format!("before {before:?}, on the page {:?}", on_page.map(sys::load::ghz)));
+    check("the graphics card is read for its page, and not before", gpu_before.is_none() && gpu_known, format!("before {gpu_before:?}, on the page {gpu_on_page:?}"));
     only(Some("memory"));
     let gone = wait_until(9000, || speed().is_none());
+    let gpu_gone = wait_until(9000, || gpu().is_none());
     only(Some("cpu"));
     let again = wait_until(9000, || speed().is_some());
     check("the processor's speed is read for its item, and not for the memory's", gone && again, format!("not read for the memory {gone}, read for the processor {again}"));
+    only(Some("gpu"));
+    let gpu_again = wait_until(9000, || gpu().is_some());
+    check("the graphics card is read for its item, and not for the memory's", gpu_gone && gpu_again, format!("not read for the memory {gpu_gone}, read for the graphics card {gpu_again}"));
 }
 
 /// How long a frame takes: what motion has to get done between two refreshes of the screen.

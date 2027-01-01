@@ -1,13 +1,14 @@
-//! How busy the PC is: processor, memory, disks and network. Each reading is compared with the one before, so whoever wants
+//! How busy the PC is: processor, graphics card, memory, disks and network. Each reading is compared with the one before, so whoever wants
 //! them keeps a `Meter`. A reading takes a millisecond or two; it is made only while something shows it.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
-use windows::Win32::System::Performance::{PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue, PdhOpenQueryW};
+use windows::Win32::System::Performance::{PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryW};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -39,6 +40,8 @@ pub struct Load {
     pub cpu: f32,
     /// How fast the processor runs, in MHz, over all its cores (None: not asked, or not known yet).
     pub mhz: Option<u32>,
+    /// 0 to 1, of the busiest graphics card (None: not asked, not known yet, or Windows does not tell).
+    pub gpu: Option<f32>,
     pub memory: f32,
     pub memory_used: u64,
     pub memory_total: u64,
@@ -49,11 +52,22 @@ pub struct Load {
     pub up: u64,
 }
 
+/// What a reading is to have beside the processor and the memory, which cost nothing: the rest is what takes time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Want {
+    /// The processor's, in MHz.
+    pub speed: bool,
+    pub gpu: bool,
+    pub net: bool,
+    pub disks: bool,
+}
+
 #[derive(Default)]
 pub struct Meter {
     /// Idle and all processor time so far.
     cpu: Option<(u64, u64)>,
     speed: Option<Speed>,
+    engines: Option<Engines>,
     net: Option<(u64, u64, Instant)>,
     disks: Option<(Vec<Disk>, Instant)>,
 }
@@ -78,10 +92,38 @@ fn cpu_times() -> Option<(u64, u64)> {
     Some((ticks(idle), ticks(kernel) + ticks(user)))
 }
 
+/// Some of Windows' performance counters, read together. Closed when this goes.
+struct Counters(PDH_HQUERY);
+
+impl Counters {
+    fn open() -> Option<Counters> {
+        let mut q = PDH_HQUERY::default();
+        (unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut q) } == 0).then_some(Counters(q))
+    }
+
+    /// By its English name, whatever language Windows has.
+    fn add(&self, name: PCWSTR) -> Option<PDH_HCOUNTER> {
+        let mut c = PDH_HCOUNTER::default();
+        (unsafe { PdhAddEnglishCounterW(self.0, name, 0, &mut c) } == 0).then_some(c)
+    }
+
+    fn collect(&self) -> bool {
+        unsafe { PdhCollectQueryData(self.0) == 0 }
+    }
+}
+
+impl Drop for Counters {
+    fn drop(&mut self) {
+        unsafe {
+            PdhCloseQuery(self.0);
+        }
+    }
+}
+
 /// The processor's speed as Task Manager reckons it: the speed it is made for, times how much of that it does. Both are
 /// Windows' performance counters; what `CallNtPowerInformation` calls the current speed never moves on many PCs.
 struct Speed {
-    query: PDH_HQUERY,
+    all: Counters,
     share: PDH_HCOUNTER,
     made_for: PDH_HCOUNTER,
 }
@@ -89,16 +131,10 @@ struct Speed {
 impl Speed {
     /// Takes a tenth of a second the first time.
     fn open() -> Option<Speed> {
-        unsafe {
-            let mut s = Speed { query: PDH_HQUERY::default(), share: PDH_HCOUNTER::default(), made_for: PDH_HCOUNTER::default() };
-            if PdhOpenQueryW(PCWSTR::null(), 0, &mut s.query) != 0 {
-                return None;
-            }
-            // From here on the query is closed when this goes.
-            let ok = PdhAddEnglishCounterW(s.query, w!(r"\Processor Information(_Total)\% Processor Performance"), 0, &mut s.share) == 0
-                && PdhAddEnglishCounterW(s.query, w!(r"\Processor Information(_Total)\Processor Frequency"), 0, &mut s.made_for) == 0;
-            ok.then_some(s)
-        }
+        let all = Counters::open()?;
+        let share = all.add(w!(r"\Processor Information(_Total)\% Processor Performance"))?;
+        let made_for = all.add(w!(r"\Processor Information(_Total)\Processor Frequency"))?;
+        Some(Speed { all, share, made_for })
     }
 
     /// Since the last time it was asked; the first time there is nothing to compare with.
@@ -109,19 +145,60 @@ impl Speed {
             let ok = PdhGetFormattedCounterValue(c, PDH_FMT(PDH_FMT_DOUBLE.0 | 0x8000), None, &mut v) == 0;
             ok.then(|| v.Anonymous.doubleValue)
         };
-        if unsafe { PdhCollectQueryData(self.query) } != 0 {
+        if !self.all.collect() {
             return None;
         }
         mhz(value(self.share)?, value(self.made_for)?)
     }
 }
 
-impl Drop for Speed {
-    fn drop(&mut self) {
+/// The parts of the graphics cards (3D, copying, video and so on), and how much each program keeps them busy.
+struct Engines {
+    all: Counters,
+    busy: PDH_HCOUNTER,
+    /// Where Windows writes them: some hundred programs times parts.
+    room: Vec<u64>,
+}
+
+impl Engines {
+    /// Takes up to a third of a second the first time.
+    fn open() -> Option<Engines> {
+        let all = Counters::open()?;
+        let busy = all.add(w!(r"\GPU Engine(*)\Utilization Percentage"))?;
+        Some(Engines { all, busy, room: Vec::new() })
+    }
+
+    /// Since the last time it was asked; the first time there is nothing to compare with.
+    fn read(&mut self) -> Option<f32> {
+        if !self.all.collect() {
+            return None;
+        }
+        let (mut bytes, mut count) = (0, 0);
         unsafe {
-            PdhCloseQuery(self.query);
+            // Only says how much room it takes.
+            PdhGetFormattedCounterArrayW(self.busy, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+            self.room.resize((bytes as usize).div_ceil(8), 0);
+            let first = self.room.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if bytes == 0 || PdhGetFormattedCounterArrayW(self.busy, PDH_FMT_DOUBLE, &mut bytes, &mut count, Some(first)) != 0 {
+                return None;
+            }
+            let items = std::slice::from_raw_parts(first, count as usize);
+            // 0 and 1: a value, and a new one. A program that has just come has none yet.
+            busiest(items.iter().filter(|i| i.FmtValue.CStatus <= 1).filter_map(|i| Some((i.szName.to_string().ok()?, i.FmtValue.Anonymous.doubleValue))))
         }
     }
+}
+
+/// How busy the busiest part of any graphics card is, which is what Task Manager says of a card: what all programs make of a part
+/// is added up. Each is a name like "pid_4_luid_0x0_0x124AD_phys_0_eng_0_engtype_3D" and percent. None without a card. Pure.
+fn busiest(each: impl Iterator<Item = (String, f64)>) -> Option<f32> {
+    let mut parts: HashMap<String, f64> = HashMap::new();
+    for (name, percent) in each {
+        if let Some(at) = name.find("luid_") {
+            *parts.entry(name[at..].to_string()).or_default() += percent;
+        }
+    }
+    parts.into_values().reduce(f64::max).map(|p| (p / 100.0).clamp(0.0, 1.0) as f32)
 }
 
 /// `share` percent of the speed it is made for. Pure.
@@ -167,10 +244,9 @@ pub fn disks() -> Vec<Disk> {
 }
 
 impl Meter {
-    /// `speed` (the processor's), `net` and `disks`: whether they are wanted. They are what takes time.
-    pub fn read(&mut self, speed: bool, net: bool, disks: bool) -> Load {
+    pub fn read(&mut self, want: Want) -> Load {
         let mut l = Load::default();
-        if !speed {
+        if !want.speed {
             self.speed = None;
         } else {
             if self.speed.is_none() {
@@ -178,7 +254,15 @@ impl Meter {
             }
             l.mhz = self.speed.as_ref().and_then(Speed::read);
         }
-        if disks && self.disks.as_ref().is_none_or(|d| d.1.elapsed() >= DISKS_FOR) {
+        if !want.gpu {
+            self.engines = None;
+        } else {
+            if self.engines.is_none() {
+                self.engines = Engines::open();
+            }
+            l.gpu = self.engines.as_mut().and_then(Engines::read);
+        }
+        if want.disks && self.disks.as_ref().is_none_or(|d| d.1.elapsed() >= DISKS_FOR) {
             self.disks = Some((self::disks(), Instant::now()));
         }
         l.disks = self.disks.as_ref().map(|d| d.0.clone()).unwrap_or_default();
@@ -192,7 +276,7 @@ impl Meter {
             l.memory_used = m.ullTotalPhys.saturating_sub(m.ullAvailPhys);
             l.memory = l.memory_used as f32 / m.ullTotalPhys.max(1) as f32;
         }
-        if !net {
+        if !want.net {
             // Not compared with a reading of long ago, once it is wanted again.
             self.net = None;
         } else if let Some((down, up)) = traffic() {
@@ -260,35 +344,50 @@ mod tests {
     }
 
     #[test]
+    fn a_graphics_card_is_as_busy_as_its_busiest_part() {
+        let of = |v: &[(&str, f64)]| busiest(v.iter().map(|(n, p)| (n.to_string(), *p)));
+        let (draws, video) = ("luid_0x0_0x1_phys_0_eng_0_engtype_3D", "luid_0x0_0x1_phys_0_eng_5_engtype_Video Decode");
+        let other = "luid_0x0_0x2_phys_0_eng_0_engtype_3D";
+        let by = |pid: u32, part: &str| format!("pid_{pid}_{part}");
+        assert_eq!(of(&[(&by(4, draws), 20.0), (&by(12, draws), 30.0), (&by(12, video), 40.0)]), Some(0.5), "programs add up, parts do not");
+        assert_eq!(of(&[(&by(4, draws), 20.0), (&by(4, other), 30.0)]), Some(0.3), "nor do cards");
+        assert_eq!(of(&[(&by(4, draws), 80.0), (&by(12, draws), 30.0)]), Some(1.0));
+        assert_eq!((of(&[(&by(4, draws), 0.0)]), of(&[])), (Some(0.0), None), "idle is not the same as none");
+    }
+
+    #[test]
     fn free_is_what_is_not_used() {
         let l = Load { memory_used: 10 << 30, memory_total: 16 << 30, ..Default::default() };
         assert_eq!(size(l.memory_free()), "6.0 GB");
         assert_eq!(Load { memory_used: 2, memory_total: 1, ..Default::default() }.memory_free(), 0);
     }
 
-    /// The processor's speed and the free memory, from Windows and in its own words, for a comparison by hand:
+    /// The processor's speed, the graphics card and the free memory, from Windows and in its own words, for a comparison by hand:
     /// `cargo test --bin hull readings -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn readings() {
         let mut m = Meter::default();
         let t = Instant::now();
-        m.read(true, false, false);
+        let want = Want { speed: true, gpu: true, ..Default::default() };
+        m.read(want);
         println!("first reading {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         for _ in 0..10 {
             std::thread::sleep(Duration::from_secs(1));
             let t = Instant::now();
-            let l = m.read(true, false, false);
-            println!("{} {} MB free, {:.2} ms", l.mhz.map(ghz).unwrap_or("not known".into()), l.memory_free() >> 20, t.elapsed().as_secs_f64() * 1000.0);
+            let l = m.read(want);
+            println!("{} graphics {:?} {} MB free, {:.2} ms", l.mhz.map(ghz).unwrap_or("not known".into()), l.gpu, l.memory_free() >> 20, t.elapsed().as_secs_f64() * 1000.0);
         }
     }
 
     #[test]
     fn a_reading_makes_sense() {
         let mut m = Meter::default();
-        m.read(false, true, true);
-        let l = m.read(false, true, true);
+        let want = Want { net: true, disks: true, ..Default::default() };
+        m.read(want);
+        let l = m.read(want);
         assert!(l.mhz.is_none() && m.speed.is_none(), "not asked");
+        assert!(l.gpu.is_none() && m.engines.is_none(), "not asked");
         assert!(!l.disks.is_empty());
         assert!((0.0..=1.0).contains(&l.cpu) && l.memory > 0.0 && l.memory <= 1.0);
         assert!(l.memory_used <= l.memory_total);

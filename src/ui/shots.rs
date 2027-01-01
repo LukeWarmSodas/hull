@@ -857,7 +857,7 @@ fn centre_steps() -> Vec<Step> {
 fn extra_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
     let sized = |s: char, ids: &[&str]| ids.iter().map(|i| format!("{i}:{s}")).collect::<Vec<_>>();
-    const A: [&str; 5] = ["cpu", "memory", "disk", "network", "limits"];
+    const A: [&str; 6] = ["cpu", "gpu", "memory", "disk", "network", "limits"];
     const B: [&str; 5] = ["weather", "timer", "event", "todo", "in-use"];
     let mut v = vec![step_(&[], || {
         look(|_| {})();
@@ -891,6 +891,10 @@ fn extra_steps() -> Vec<Step> {
         c.dock_edge = config::Edge::Left;
         (c.dock_left, c.dock_right) = (list(&["weather", "cpu", "memory"]), list(&["timer", "limits", "todo", "clock"]));
     })));
+    v.push(step_(&[(Win::Dock, "extras-dock-two-rows")], look(|c| {
+        c.dock_two_rows = true;
+        c.dock_right = list(&["cpu", "gpu", "memory", "clock"]);
+    })));
     // The island there: with its clock, beside another one, and with the dock at a side.
     v.push(step_(&[(Win::Dock, "extras-dock-island")], look(|c| (c.center, c.dock_left, c.dock_right) = (vec![], list(&["weather"]), list(&["island", "bell"])))));
     v.push(step_(&[(Win::Dock, "extras-dock-island-and-clock")], look(|c| (c.center, c.dock_far_left, c.dock_right) = (vec![], list(&["island"]), list(&["clock"])))));
@@ -899,7 +903,7 @@ fn extra_steps() -> Vec<Step> {
         (c.center, c.dock_right) = (vec![], list(&["bell", "island"]));
     })));
     v.push(step_(&[], || {
-        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
+        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "gpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "gpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
         quick::toggle();
     }));
     for p in 0..4 {
@@ -1001,7 +1005,7 @@ fn edit_steps() -> Vec<Step> {
                 c.dock_edge = dock;
                 c.bar_edge = bar;
                 c.set_zone("status", Some(zone));
-                c.controls = list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "brightness", "volume", "|", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "airplane", "limits", "cpu", "memory", "disk", "network", "weather", "timer", "event", "todo"]);
+                c.controls = list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "brightness", "volume", "|", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "airplane", "limits", "cpu", "gpu", "memory", "disk", "network", "weather", "timer", "event", "todo"]);
             })();
         }));
         v.push(step_(&[(Win::Scene, name)], || {

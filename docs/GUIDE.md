@@ -65,7 +65,7 @@ hide_minimized = false   # true: minimized windows are not on the dock
 separate_windows = false # true: a tile for every window, not one for each app
 preview_minimized = false # true: they show their last picture in previews and Alt+Tab
 size = "medium"          # small | medium | large
-two_rows = false         # true: the processor above the memory, tray icons in two rows (not with small tiles)
+two_rows = false         # true: processor, graphics card and memory above each other, tray icons in two rows (not with small tiles)
 start_button = "windows" # windows | search | hull | image | none
 edge = "bottom"          # bottom | top | left | right
 style = "islands"        # islands | bar
@@ -88,8 +88,8 @@ instant = false
 style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
-# Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, memory, disk,
-# network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, gpu, memory,
+# disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -286,7 +286,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free" |
+| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
@@ -589,7 +589,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
-| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre; the processor's speed is read while its page or its item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about a minute |
+| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre; the processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about a minute |
 | `hull selftest desktops [--five]` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. One step and several at once end where asked, and how long each takes is said; `--five` opens what is missing of five desktops for that, and closes it again. Takes nothing over; needs two desktops, and changes between them for about half a minute (with `--five`, a minute) |
 | `hull selftest desktop-menu` | With the real mouse: a right click on the empty desktop opens Hull's menu alone; "Show more options", Shift, a file or folder (when one shows) and the setting switched off open Windows'; how long each takes to be there. Minimizes every window for about half a minute and brings them back; changes no files |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
@@ -698,8 +698,8 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   still have them, and so does the menu of their app's tile. A click on a pinned app brings its minimized window back.
 - **Two rows of small items** (`[dock] two_rows`, off by default; Settings > Layout): the dock stays as high as it is, and
   what is on it takes less of its length. Tray icons are smaller and in two rows (side by side on a side edge). On a dock
-  along the top or bottom the processor stands above the memory, or the other way round, where the two are next to each
-  other: a small picture and the number each, whatever size they have otherwise. Clicks, tips and dragging work in both
+  along the top or bottom, of the processor, the graphics card and the memory, two that are next to each other stand one
+  above the other, in the order they have: a small picture and the number each, whatever size they have otherwise. Clicks, tips and dragging work in both
   rows. Small tiles have no room for two rows, nor has the top bar: there everything stays in one.
 - **Drag a tile** to reorder. **Drag files onto a tile**: held there a moment, its window comes forward; dropped, the
   files open in that app. A hidden dock comes out when something is dragged to its edge.

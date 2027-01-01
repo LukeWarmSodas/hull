@@ -13,7 +13,7 @@ use crate::sys::{
     ics::{Event, time_said},
     in_use::{self, InUse},
     limits::{self, Account},
-    load::{self, Load, Meter},
+    load::{self, Load, Meter, Want},
     plans::{self, Own, Plans, Todo},
     weather::{self, Place, Sky, Weather},
     when::{self, DAY},
@@ -57,8 +57,8 @@ pub struct Code {
 #[derive(Default)]
 pub struct Extras {
     pub load: Load,
-    /// The last readings: processor, memory, network.
-    pub graphs: [Vec<f32>; 3],
+    /// The last readings: processor, graphics card, memory, network.
+    pub graphs: [Vec<f32>; 4],
     pub weather: Option<Weather>,
     pub weather_trouble: Option<String>,
     pub plans: Plans,
@@ -121,7 +121,7 @@ fn say(icon: &'static str, value: impl Into<String>) -> Tell {
 }
 
 /// The items this module knows.
-pub const ITEMS: [&str; 10] = ["cpu", "memory", "disk", "network", "weather", "timer", "event", "todo", "in-use", "limits"];
+pub const ITEMS: [&str; 11] = ["cpu", "gpu", "memory", "disk", "network", "weather", "timer", "event", "todo", "in-use", "limits"];
 
 pub fn is_mine(id: &str) -> bool {
     ITEMS.contains(&id)
@@ -212,18 +212,22 @@ impl Extras {
         let now = now();
         match id {
             "cpu" => Tell { level: Some(l.cpu), sub: cpu_said(l), warn: l.cpu > 0.92, graph: self.graphs[0].clone(), ..say(icon::CPU, percent(l.cpu)) },
+            "gpu" => match l.gpu {
+                Some(g) => Tell { level: Some(g), sub: percent(g), warn: g > 0.92, graph: self.graphs[1].clone(), ..say(icon::GPU, percent(g)) },
+                None => Tell { sub: "Not known yet".into(), ..say(icon::GPU, "") },
+            },
             "memory" => Tell {
                 level: Some(l.memory),
                 sub: format!("{} of {}\n{} free", load::size(l.memory_used), load::size(l.memory_total), load::size(l.memory_free())),
                 warn: l.memory > 0.92,
-                graph: self.graphs[1].clone(),
+                graph: self.graphs[2].clone(),
                 ..say(icon::MEMORY, percent(l.memory))
             },
             "disk" => {
                 let Some(d) = l.disks.iter().find(|d| d.letter == 'C').or(l.disks.first()) else { return Tell { sub: "None".into(), ..say(icon::DISK, "") } };
                 Tell { level: Some(d.full()), full: format!("free on {}:", d.letter), sub: format!("{} free on {}:", load::size(d.free), d.letter), warn: d.full() > 0.93, ..say(icon::DISK, load::size(d.free)) }
             }
-            "network" => Tell { full: format!("↑ {}", load::speed(l.up)), sub: format!("↓ {}  ↑ {}", load::speed(l.down), load::speed(l.up)), graph: self.graphs[2].clone(), ..say(icon::TRAFFIC, format!("↓ {}", load::speed(l.down))) },
+            "network" => Tell { full: format!("↑ {}", load::speed(l.up)), sub: format!("↓ {}  ↑ {}", load::speed(l.down), load::speed(l.up)), graph: self.graphs[3].clone(), ..say(icon::TRAFFIC, format!("↓ {}", load::speed(l.down))) },
             "weather" => match &self.weather {
                 Some(w) => {
                     let words = weather::sky(w.code).1;
@@ -363,7 +367,12 @@ fn limits_anew(pressed: bool) {
     });
 }
 
-const LOADS: [&str; 4] = ["cpu", "memory", "disk", "network"];
+const LOADS: [&str; 5] = ["cpu", "gpu", "memory", "disk", "network"];
+
+/// What of a reading takes time and shows somewhere, by whether an item does. Pure.
+fn want(on: impl Fn(&str) -> bool) -> Want {
+    Want { speed: on("cpu"), gpu: on("gpu"), net: on("network"), disks: on("disk") }
+}
 
 /// Draws what shows one of these again, and nothing else: the bar, the dock, and the control centre while it is open.
 pub fn redraw(a: &App, ids: &[&str]) {
@@ -448,7 +457,7 @@ pub fn tick() {
     };
     others &= !quiet;
     if load && !quiet {
-        follow_load(with_app(|a| wanted(a, &c, "cpu")) == Some(true));
+        follow_load(with_app(|a| want(|i| wanted(a, &c, i))).unwrap_or_default());
     }
     let now = Instant::now();
     let due = |on: bool, at: &mut Option<Instant>, every: Duration| {
@@ -503,34 +512,33 @@ pub fn tick() {
 }
 
 /// Reads how busy the PC is every other second, on a thread that ends when nothing shows it any more.
-/// `speed`: the processor's is wanted from the first reading on.
-fn follow_load(speed: bool) {
+/// `first`: what the first reading is to have.
+fn follow_load(first: Want) {
     static RUNS: AtomicBool = AtomicBool::new(false);
     if RUNS.swap(true, Ordering::SeqCst) {
         return;
     }
     spawn("hull-load", move || {
         let mut m = Meter::default();
-        m.read(speed, true, true);
+        // The network and the disks are quick to read once, whether they show or not.
+        let mut now = Want { net: true, disks: true, ..first };
+        m.read(now);
         std::thread::sleep(Duration::from_millis(400));
-        // What of it shows: the rest is not read. The processor and the memory cost nothing.
-        let (mut speed, mut net, mut disks) = (speed, true, true);
         loop {
-            let l = m.read(speed, net, disks);
+            let l = m.read(now);
             let (tx, rx) = std::sync::mpsc::channel();
             ui_call(move || {
                 let c = config::get();
                 let on = with_app(|a| {
                     on_load(a, &c, l);
-                    LOADS.map(|i| wanted(a, &c, i))
+                    (LOADS.iter().any(|i| wanted(a, &c, i)), want(|i| wanted(a, &c, i)))
                 });
-                let _ = tx.send(on.unwrap_or([true; 4]).map(|w| w && !super::idle::screen_off()));
+                let (shows, which) = on.unwrap_or((true, now));
+                let _ = tx.send((shows && !super::idle::screen_off()).then_some(which));
             });
-            let Ok(on) = rx.recv_timeout(Duration::from_secs(20)) else { break };
-            if !on.contains(&true) {
-                break;
-            }
-            (speed, disks, net) = (on[0], on[2], on[3]);
+            // What of it shows: the rest is not read.
+            let Ok(Some(which)) = rx.recv_timeout(Duration::from_secs(20)) else { break };
+            now = which;
             std::thread::sleep(EVERY);
         }
         RUNS.store(false, Ordering::SeqCst);
@@ -552,7 +560,12 @@ fn on_load(a: &mut App, c: &config::Config, l: Load) {
 
 fn keep_load(x: &mut Extras, l: Load) {
     let speed = (l.down + l.up) as f32;
-    for (g, v) in x.graphs.iter_mut().zip([l.cpu, l.memory, speed]) {
+    if l.gpu.is_none() {
+        // Not read for a while: what was before is not the last two minutes.
+        x.graphs[1].clear();
+    }
+    for (g, v) in x.graphs.iter_mut().zip([Some(l.cpu), l.gpu, Some(l.memory), Some(speed)]) {
+        let Some(v) = v else { continue };
         g.push(v);
         let n = g.len().saturating_sub(READINGS);
         g.drain(..n);
@@ -1004,8 +1017,8 @@ pub fn shot() {
     with_app(|a| {
         let x = &mut a.extras;
         let g = |k: f32| (0..READINGS).map(|i| ((i as f32 * k).sin() * 0.28 + 0.42 + (i as f32 * k * 2.7).cos() * 0.14).clamp(0.02, 1.0)).collect::<Vec<_>>();
-        x.load = Load { cpu: 0.37, mhz: Some(3420), memory: 0.61, memory_used: 10 << 30, memory_total: 16 << 30, disks: vec![load::Disk { letter: 'C', free: 212 << 30, total: 475 << 30 }, load::Disk { letter: 'D', free: 60 << 30, total: 931 << 30 }], down: 3_400_000, up: 260_000 };
-        x.graphs = [g(0.31), g(0.07), g(0.23).into_iter().map(|v| v * 4e6).collect()];
+        x.load = Load { cpu: 0.37, mhz: Some(3420), gpu: Some(0.24), memory: 0.61, memory_used: 10 << 30, memory_total: 16 << 30, disks: vec![load::Disk { letter: 'C', free: 212 << 30, total: 475 << 30 }, load::Disk { letter: 'D', free: 60 << 30, total: 931 << 30 }], down: 3_400_000, up: 260_000 };
+        x.graphs = [g(0.31), g(0.17).into_iter().map(|v| v * 0.6).collect(), g(0.07), g(0.23).into_iter().map(|v| v * 4e6).collect()];
         let day = |i: i64, code, high, low| weather::Day { day: today + i, code, high, low };
         x.weather = Some(Weather { degrees: 7, code: 2, daylight: true, days: vec![day(0, 2, 9, 3), day(1, 61, 8, 4), day(2, 3, 6, 1), day(3, 71, 1, -3), day(4, 0, 4, -2), day(5, 95, 5, 0)] });
         x.plans = Plans {
@@ -1091,6 +1104,27 @@ mod tests {
         x.load.mhz = Some(3421);
         assert_eq!((x.tell("cpu", true).sub.as_str(), x.tell("cpu", true).value.as_str()), ("12%, 3.42 GHz", "12%"));
         assert_eq!(x.tell("memory", true).sub, "10.0 GB of 16.0 GB\n6.0 GB free");
+    }
+
+    #[test]
+    fn the_graphics_card_says_how_busy_it_is_once_it_is_known() {
+        let mut x = Extras::default();
+        keep_load(&mut x, Load::default());
+        let t = x.tell("gpu", true);
+        assert_eq!((t.value.as_str(), t.sub.as_str(), t.graph.len()), ("", "Not known yet", 0));
+        keep_load(&mut x, Load { gpu: Some(0.4), ..Default::default() });
+        keep_load(&mut x, Load { gpu: Some(0.96), ..Default::default() });
+        let t = x.tell("gpu", true);
+        assert_eq!((t.value.as_str(), t.warn, t.graph.as_slice()), ("96%", true, [0.4, 0.96].as_slice()));
+        keep_load(&mut x, Load::default());
+        assert_eq!((x.tell("gpu", true).graph.len(), x.tell("cpu", true).graph.len()), (0, 4), "its graph does not go on after a pause");
+    }
+
+    #[test]
+    fn only_what_shows_is_read() {
+        assert_eq!(want(|i| i == "gpu"), Want { gpu: true, ..Default::default() });
+        assert_eq!(want(|i| i == "memory"), Want::default(), "the memory costs nothing");
+        assert_eq!(want(|_| true), Want { speed: true, gpu: true, net: true, disks: true });
     }
 
     #[test]

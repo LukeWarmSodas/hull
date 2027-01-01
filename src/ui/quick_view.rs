@@ -113,7 +113,7 @@ pub struct View {
     /// What the items that tell something say, and what their pages are made of (see `extras`).
     pub tells: Vec<(&'static str, Tell)>,
     pub load: sys::load::Load,
-    pub graphs: [Vec<f32>; 3],
+    pub graphs: [Vec<f32>; 4],
     pub weather: Option<sys::weather::Weather>,
     /// A timer is there (running or held).
     pub timer: bool,
@@ -173,7 +173,7 @@ fn height_of(id: &str, s: Size, lines: usize) -> f32 {
         (Size::Small, _) => TILE_H,
         (Size::Medium, _) => CARD_H,
         (Size::Large, "media") => 56.0,
-        (Size::Large, "cpu" | "memory" | "disk" | "network") => 44.0,
+        (Size::Large, "cpu" | "gpu" | "memory" | "disk" | "network") => 44.0,
         (Size::Large, _) => 40.0,
         (Size::Full, "media") => 132.0,
         (Size::Full, "weather") => 52.0 + 86.0,
@@ -308,6 +308,7 @@ fn about(id: &str) -> &'static str {
         "battery" => "How full it is",
         "accessibility" => "Windows' own options",
         "cpu" => "How busy the processor is",
+        "gpu" => "How busy the graphics card is",
         "memory" => "How much of it is used",
         "disk" => "How much is free",
         "network" => "Down and up, right now",
@@ -434,6 +435,7 @@ fn brief(v: &View, id: &str, sp: &Spec) -> String {
         "event" => "No events",
         "limits" => "AI limits",
         "disk" => "Disk",
+        "gpu" => "Graphics",
         _ => sp.label,
     };
     match id {
@@ -461,7 +463,7 @@ pub fn about_now(v: &View, id: &str) -> String {
     let sub = match id {
         "battery" => v.snap.battery.and_then(|b| b.percent.map(|p| format!("{p}%, {}", b.left_said().unwrap_or(sp.sub.clone())))).unwrap_or(sp.sub),
         "keyboard" => v.layout.as_ref().map(|l| l.language.clone()).unwrap_or(sp.sub),
-        "limits" | "disk" | "network" | "memory" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
+        "limits" | "disk" | "network" | "memory" | "gpu" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
         _ => sp.sub,
     };
     if sub.is_empty() { sp.label.into() } else { format!("{}: {sub}", sp.label) }
@@ -845,7 +847,7 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
             }
         }
         ("media", s) => media(c, v, r, s, hits),
-        ("cpu" | "memory" | "disk" | "network", Size::Large) => load_tile(c, v, id, r, hits),
+        ("cpu" | "gpu" | "memory" | "disk" | "network", Size::Large) => load_tile(c, v, id, r, hits),
         ("weather" | "timer" | "todo" | "event" | "limits", Size::Full) => full_tile(c, v, id, r, hits),
         ("mixer", Size::Full) => {
             c.card(r, round::CARD, false, 0.0);
@@ -1224,7 +1226,7 @@ enum Row {
     Proj(usize),
     Lay(usize),
     Screen(usize),
-    /// A reading: processor, memory, network, then the disks.
+    /// A reading: processor, graphics card, memory, network, then the disks.
     Meter(usize),
     /// The weather now, and a day of it.
     Sky,
@@ -1359,7 +1361,7 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.push(Row::Note("No screen here lets a program change its brightness. Some monitors have it switched off: look for DDC/CI in the monitor's own menu.".into()));
             }
         }
-        Detail::Load => out.extend((0..3 + v.load.disks.len()).map(Row::Meter)),
+        Detail::Load => out.extend((0..4 + v.load.disks.len()).map(Row::Meter)),
         Detail::Weather => match &v.weather {
             Some(w) => {
                 out.push(Row::Sky);
@@ -1688,10 +1690,11 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let l = &v.load;
             let (ic, name, value, sub, part, g) = match i {
                 0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), l.mhz.map(sys::load::ghz).unwrap_or_default(), l.cpu, Some(v.graphs[0].clone())),
-                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), free_of(l), l.memory, Some(v.graphs[1].clone())),
-                2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
+                1 => (icon::GPU, "Graphics".into(), l.gpu.map(extras::percent).unwrap_or_default(), String::new(), l.gpu.unwrap_or(0.0), Some(v.graphs[1].clone())),
+                2 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), free_of(l), l.memory, Some(v.graphs[2].clone())),
+                3 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[3]))),
                 n => {
-                    let Some(d) = l.disks.get(n - 3) else { return };
+                    let Some(d) = l.disks.get(n - 4) else { return };
                     (icon::DISK, format!("Disk {}:", d.letter), extras::percent(d.full()), format!("{} free", sys::load::size(d.free)), d.full(), None)
                 }
             };

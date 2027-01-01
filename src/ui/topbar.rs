@@ -220,6 +220,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "battery" => icon::BATTERY,
         "accessibility" => icon::PERSON,
         "cpu" => icon::CPU,
+        "gpu" => icon::GPU,
         "memory" => icon::MEMORY,
         "disk" => icon::DISK,
         "network" => icon::TRAFFIC,
@@ -955,7 +956,7 @@ fn ctl_word(id: &str, cx: &Ctx) -> String {
 fn steady(id: &str, t: &Tell) -> f32 {
     let w = draw::measure(&t.value, &word_t());
     let least = match id {
-        "cpu" | "memory" | "limits" => "88%",
+        "cpu" | "gpu" | "memory" | "limits" => "88%",
         "network" => "↓ 88.8M",
         "timer" => "88:88",
         _ => return w,
@@ -984,7 +985,7 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     }
     let full = draw::measure(&t.full, &more_t()).min(LONG);
     match id {
-        "cpu" | "memory" => head + GRAPH + 2.0,
+        "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
         "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
         "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0,
         _ if t.full.is_empty() => head,
@@ -1070,7 +1071,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     }
     let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, theme::accent().alpha(0.85));
     match id {
-        "cpu" | "memory" => graph(c, x - 2.0, &t.graph),
+        "cpu" | "gpu" | "memory" => graph(c, x - 2.0, &t.graph),
         "network" => {
             c.text(&t.full, x, slot.y, 80.0, slot.h, &more_t());
             graph(c, slot.right() - GRAPH - 6.0, &extras::scaled(&t.graph));
@@ -1546,7 +1547,8 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
 
 /// Whether these two stand above each other where there is room for two rows. Pure.
 fn stacks(a: &str, b: &str) -> bool {
-    matches!((a, b), ("cpu", "memory") | ("memory", "cpu"))
+    const THESE: [&str; 3] = ["cpu", "gpu", "memory"];
+    a != b && THESE.contains(&a) && THESE.contains(&b)
 }
 
 /// What shows of a row of items with these lengths (0: nothing to show now): each one's place in the row, or with `two` those
@@ -3039,6 +3041,7 @@ mod tests {
         assert_eq!(in_columns(&items(&["bell", "memory", "cpu", "clock"]), &all, true), [(0, None), (1, Some(2)), (3, None)], "in the order they have");
         assert_eq!(in_columns(&items(&["cpu", "bell", "memory", "cpu"]), &all, true), [(0, None), (1, None), (2, Some(3))]);
         assert_eq!(in_columns(&items(&["cpu", "awake", "memory", "tray"]), &[40.0, 0.0, 40.0, 0.0], true), [(0, Some(2))], "what does not show is not between them");
+        assert_eq!(in_columns(&items(&["cpu", "gpu", "memory"]), &all, true), [(0, Some(1)), (2, None)], "the graphics card too, two at a time");
         assert_eq!(in_columns(&items(&["cpu", "memory"]), &all, false), [(0, None), (1, None)]);
     }
 

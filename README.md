@@ -72,7 +72,7 @@ drag a control out onto the bar or the dock.
 ### An island and items that tell you things
 
 A running timer, your next appointment, a sign-in code to copy, a dot while something uses the microphone or the camera: they
-show beside the clock while they matter. Weather, processor, memory, disk, network, battery, timer, to-dos, the next event and how much
+show beside the clock while they matter. Weather, processor, graphics card, memory, disk, network, battery, timer, to-dos, the next event and how much
 of your AI plans is left go on the bar, on the dock or into the control centre, each small, medium or large. Rest on one for more:
 the processor's speed in GHz, how much memory is free, how long the battery lasts. A screenshot
 waits under the bar for a few seconds: drag it into any window, or draw on it first.

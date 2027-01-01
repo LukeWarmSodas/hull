@@ -157,7 +157,7 @@ impl Detail {
             "project" => Detail::Project,
             "keyboard" => Detail::Keyboard,
             "brightness" => Detail::Screens,
-            "cpu" | "memory" | "disk" | "network" => Detail::Load,
+            "cpu" | "gpu" | "memory" | "disk" | "network" => Detail::Load,
             "weather" => Detail::Weather,
             "timer" => Detail::Timer,
             "todo" => Detail::Todo,
