@@ -2071,6 +2071,8 @@ mod tests {
 
     #[test]
     fn limits_with_long_names_have_a_line_each() {
+        // Another test changes the size of all text.
+        let _held = draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -2093,6 +2095,8 @@ mod tests {
 
     #[test]
     fn the_time_a_battery_lasts_has_room() {
+        // Another test changes the size of all text.
+        let _held = draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
