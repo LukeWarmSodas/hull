@@ -264,6 +264,14 @@ pub fn file_icon(path: &str) -> Option<HICON> {
     (r != 0 && !info.hIcon.is_invalid()).then_some(info.hIcon)
 }
 
+/// An empty mouse event: the last input is Hull's, and Windows lets it hand the foreground on.
+fn last_input() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+    unsafe {
+        SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
 /// Brings a window to the front, restoring it when minimized. Windows only lets the process with the last input hand the
 /// foreground on: when it refuses, Hull sends itself an empty mouse event, which makes it that one; failing that, this thread
 /// joins the foreground window's input queue for the moment of the switch. (The other common trick, tapping Alt, opens the
@@ -275,8 +283,6 @@ pub fn file_icon(path: &str) -> Option<HICON> {
 pub fn activate(hwnd: HWND) {
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     unsafe {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
-        let last_input = || SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], std::mem::size_of::<INPUT>() as i32);
         if IsIconic(hwnd).as_bool() && !ShowWindowAsync(hwnd, SW_RESTORE).as_bool() {
             last_input();
             SwitchToThisWindow(hwnd, true);
