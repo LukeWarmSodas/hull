@@ -51,8 +51,8 @@ fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
     if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, k) } else { c.panel_close(r.x, r.y, r.w, r.h, k) }
 }
 
-/// How long a tile takes to dim or to brighten.
-const DIM_MS: u32 = 240;
+/// How long a tile takes to dim or to brighten: as long as its light takes to go.
+const DIM_MS: u32 = 200;
 
 /// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
 fn dimmed(by: f32) -> f32 {
@@ -955,13 +955,15 @@ fn render(a: &mut App) {
     if away.is_some() && away == a.taskbar.away {
         return;
     }
+    // What changed meanwhile has changed already when it comes out.
+    let unseen = a.taskbar.away.is_some();
     a.taskbar.away = away;
     for i in 0..a.taskbar.views.len() {
-        render_view(a, i);
+        render_view(a, i, unseen);
     }
 }
 
-fn render_view(a: &mut App, vi: usize) {
+fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
     let reveal = a.dock_reveal.value();
@@ -1136,9 +1138,7 @@ fn render_view(a: &mut App, vi: usize) {
         // starts as it is.
         let dim = if !t.windows.is_empty() && t.windows.iter().all(|w| w.minimized) { 1.0 } else { 0.0 };
         let dw = v.dim.entry(k).or_insert_with(|| Tween::new(dim));
-        if (dw.target() - dim).abs() > f32::EPSILON {
-            dw.to(dim, DIM_MS, Curve::Out);
-        }
+        if unseen { dw.set(dim) } else { dw.to(dim, DIM_MS, Curve::Out) }
         moving |= !dw.done();
     }
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
@@ -1345,10 +1345,11 @@ fn render_view(a: &mut App, vi: usize) {
                 let pinned = tl.pin.and_then(|p| cfg.dock_pinned.get(p)).map(|k| pin_pics.get(k).cloned());
                 let coming = matches!(own, Some(None)) || own.is_none() && matches!(pinned, Some(None));
                 let pic = own.flatten().flatten().or_else(|| pinned.flatten().flatten());
-                match pic {
+                // The same for a picture, a letter and Hull's logo.
+                c.veiled(op, |c| match pic {
                     // Hull Settings: its logo, in the chosen colour.
                     _ if tl.task.as_ref().is_some_and(|t| util::class_name(t.hwnd) == "HullSettings") => c.keel(R::new(r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, isz), theme::icon()),
-                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, op),
+                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, 1.0),
                     None if coming => {}
                     None => {
                         let name = match (&tl.task, tl.pin.and_then(|p| cfg.dock_pinned.get(p))) {
@@ -1358,7 +1359,7 @@ fn render_view(a: &mut App, vi: usize) {
                         };
                         c.letter_tile(&name, r.inset(5.0), 8.0);
                     }
-                }
+                });
                 // Unread notifications: a dot at the logo's corner, ringed in the dock's colour so it reads over the logo.
                 if badges.get(&tile_key(hit)).is_some_and(|n| *n > 0) {
                     let d = (tile * 0.1).clamp(3.5, 4.5);
