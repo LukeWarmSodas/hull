@@ -94,6 +94,14 @@ pub fn paste() -> Result<(), String> {
 /// Copies the files of a data object into a folder, or moves them when they were cut. Whether they were moved.
 fn paste_into(d: &IDataObject, dir: &Path, more: FILEOPERATION_FLAGS) -> windows::core::Result<bool> {
     let cut = files::is_cut(d);
+    let to: IShellItem = unsafe { SHCreateItemFromParsingName(&HSTRING::from(dir), None)? };
+    // As the shell writes it, which is how the files are written: `dir` may be in its short form or in another case.
+    let dir = unsafe {
+        let p = to.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let s = crate::util::pwstr_to_string(p);
+        CoTaskMemFree(Some(p.0 as *const _));
+        PathBuf::from(s)
+    };
     let here = files::files_of(d).iter().any(|p| Path::new(p).parent().is_some_and(|p| p == dir));
     if cut && here {
         // They are there already.
@@ -104,7 +112,6 @@ fn paste_into(d: &IDataObject, dir: &Path, more: FILEOPERATION_FLAGS) -> windows
         // A copy beside the first gets a name of its own; over another file of that name Windows asks.
         let beside = if here { FOF_RENAMEONCOLLISION } else { FILEOPERATION_FLAGS(0) };
         op.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | beside | more)?;
-        let to: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(dir), None)?;
         if cut { op.MoveItems(d, &to)? } else { op.CopyItems(d, &to)? }
         op.PerformOperations()?;
         Ok(cut && !op.GetAnyOperationsAborted()?.as_bool())
@@ -119,7 +126,6 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hull-desk-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        // As Windows itself writes it, not in its short form.
         d
     }
 
@@ -153,6 +159,9 @@ mod tests {
             // Beside itself: another name, and the first one stays.
             assert!(!paste_into(&d, &from, quiet).unwrap());
             assert_eq!(std::fs::read_dir(&from).unwrap().count(), 2);
+            // Also where the folder is written in another way than the shell writes it.
+            assert!(!paste_into(&d, Path::new(&from.to_string_lossy().to_uppercase()), quiet).unwrap());
+            assert_eq!(std::fs::read_dir(&from).unwrap().count(), 3);
             // Cut.
             std::fs::remove_file(to.join("one.txt")).unwrap();
             let d = object();
