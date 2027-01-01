@@ -1846,6 +1846,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
             super::opening::look(None);
             super::topbar::refresh();
             super::fullscreen_check();
+            super::autohide::front_changed();
             // The window in front may have been minimized, or come back: its tile goes or returns now, not at the next
             // fallback refresh.
             if super::config::get().dock_hide_minimized {
@@ -1925,6 +1926,7 @@ fn on_tick() {
     if N.load(std::sync::atomic::Ordering::Relaxed) % 3 == 0 {
         refresh_tasks();
     }
+    super::autohide::look();
     // The slower status, where Windows does not tell of it.
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2410,6 +2412,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         let _ = KillTimer(Some(hwnd), TIMER_TASKS);
                     }
                     refresh_tasks();
+                    super::autohide::look();
                     super::opening::listed();
                     super::topbar::refresh();
                 }
@@ -2424,7 +2427,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 },
                 super::opening::TIMER_OPENING => super::opening::look(None),
                 super::autohide::TIMER_AUTOHIDE => super::autohide::poll(),
-                super::autohide::TIMER_WINDOWS => super::autohide::look(),
+                super::autohide::TIMER_WINDOWS => super::autohide::on_timer(),
                 super::warm::TIMER_WARM => super::warm::step(),
                 super::shots::TIMER_SHOT if super::film::on() => super::film::step(),
                 super::shots::TIMER_SHOT => super::shots::step(),
@@ -2525,7 +2528,6 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     unsafe {
                         let _ = KillTimer(Some(hwnd), TIMER_TICK);
                         let _ = KillTimer(Some(hwnd), super::autohide::TIMER_AUTOHIDE);
-                        let _ = KillTimer(Some(hwnd), super::autohide::TIMER_WINDOWS);
                     }
                 }
                 // On: everything catches up at once.

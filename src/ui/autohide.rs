@@ -2,9 +2,10 @@
 //! and slides back while the mouse touches that edge or is over the bar (or a panel opened from it is open).
 //!
 //! A bar can hide only for windows (`hide_for_windows`): it stays out while no window lies where it is, and slides away
-//! when one is moved or opened there, or fills the screen. The windows on the dock are looked at four times a second for
-//! that (`look`): where each is costs next to nothing to ask, and nothing but that tells of a window that was maximized
-//! or snapped by a key. While the bar is out with nothing under it, the pointer is not looked at.
+//! when one is moved or opened there, or fills the screen. Windows tells when to look (`look`): the window in front moved
+//! (dragged, maximized, snapped by a key), another came to the front, one opened or closed. Hull's own tick looks too, once
+//! a second, for a window behind that was moved by its program. While the bar is out with nothing under it, the pointer is
+//! not looked at.
 //!
 //! A bar with nothing on it is hidden the same way, with no edge to touch: it comes out only while something is being
 //! dragged, to take it. While something is dragged both bars are out, whatever the settings.
@@ -17,6 +18,7 @@
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{Curve, Tween};
@@ -25,9 +27,10 @@ use super::screens::Host;
 use super::{App, gdi, with_app};
 
 pub const TIMER_AUTOHIDE: usize = 41;
-/// How often it is looked whether a window lies where a bar is that hides for windows.
+/// Set when Windows tells of a window that moved: a moment later it is looked whether one lies where a bar is. A window being
+/// dragged says so many times a second.
 pub const TIMER_WINDOWS: usize = 43;
-const WINDOWS_MS: u32 = 250;
+const WINDOWS_MS: u32 = 60;
 
 pub struct Reveal {
     pub enabled: bool,
@@ -98,6 +101,10 @@ thread_local! {
     /// Whether a window lay where the dock is, and where the bar is, when it was last looked (`look`). Only for a bar that
     /// hides for windows; false for the other.
     static UNDER: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+    /// Hears moves of the windows of one thread, the one in front's: every program's would wake Hull for each move of the mouse.
+    static MOVES: std::cell::Cell<Option<(HWINEVENTHOOK, u32)>> = const { std::cell::Cell::new(None) };
+    /// A look is on its way (`TIMER_WINDOWS`).
+    static SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether two rectangles share a point. Pure.
@@ -147,9 +154,67 @@ fn under(a: &App, c: &super::config::Config) -> (bool, bool) {
     )
 }
 
+unsafe extern "system" fn on_moved(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    // Not the caret or the pointer, which say the same.
+    if id_object == OBJID_WINDOW.0 && id_child == 0 && !hwnd.is_invalid() {
+        look_soon();
+    }
+}
+
+fn look_soon() {
+    if SOON.with(|s| s.replace(true)) {
+        return;
+    }
+    let set = with_app(|a| unsafe { SetTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS, WINDOWS_MS, None) } != 0);
+    // Hull was in the middle of something: the next move tries again.
+    if set != Some(true) {
+        SOON.with(|s| s.set(false));
+    }
+}
+
+/// Another window is in front: its moves are followed from now on, while a bar hides for windows.
+pub fn front_changed() {
+    let (dock, bar) = for_windows(&super::config::get());
+    follow_front(dock || bar);
+    if dock || bar {
+        look_soon();
+    }
+}
+
+fn follow_front(on: bool) {
+    let mut pid = 0;
+    let thread = if on { unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) } } else { 0 };
+    if MOVES.with(|m| m.get().map_or(0, |(_, t)| t)) == thread {
+        return;
+    }
+    unsafe {
+        if let Some((h, _)) = MOVES.with(|m| m.take()) {
+            let _ = UnhookWinEvent(h);
+        }
+        if thread != 0 {
+            let h = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_moved), pid, thread, WINEVENT_OUTOFCONTEXT);
+            if !h.is_invalid() {
+                MOVES.with(|m| m.set(Some((h, thread))));
+            }
+        }
+    }
+}
+
+/// `TIMER_WINDOWS`: once for each time it is set.
+pub fn on_timer() {
+    SOON.with(|s| s.set(false));
+    with_app(|a| unsafe {
+        let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS);
+    });
+    look();
+}
+
 /// Looks whether a window lies where a bar is that hides for windows; when that changed, the bar goes or comes.
 pub fn look() {
     let c = super::config::get();
+    if for_windows(&c) == (false, false) {
+        return;
+    }
     let changed = with_app(|a| {
         let now = under(a, &c);
         UNDER.with(|u| u.replace(now)) != now
@@ -317,12 +382,8 @@ pub fn configure(a: &mut App) {
         } else {
             let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_AUTOHIDE);
         }
-        if smart.0 || smart.1 {
-            let _ = SetTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS, WINDOWS_MS, None);
-        } else {
-            let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS);
-        }
     }
+    follow_front(smart.0 || smart.1);
 }
 
 /// The screen changed size: the strips follow.

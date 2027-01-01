@@ -639,8 +639,8 @@ Auto-hidden, neither takes space.
 way"): the dock or bar stays out as long as no window lies where it is, and slides away when one is moved or opened
 there, is maximized, or fills the screen. It comes back when that window is moved off, minimized or closed, and the
 edge of the screen brings it back as before. The windows that count are those on the dock (not minimized, on this
-desktop), by what is seen of them; Hull looks four times a second. With a dock or bar on every screen they still come
-and go together: the screen the pointer is on decides.
+desktop), by what is seen of them. Windows says when the one in front moves; for the rest Hull looks once a second. With a
+dock or bar on every screen they still come and go together: the screen the pointer is on decides.
 
 ## Pop-ups
 
