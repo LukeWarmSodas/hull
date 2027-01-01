@@ -122,10 +122,10 @@ pub struct View {
     pub edit: Option<(usize, Line)>,
     pub events: Vec<sys::ics::Event>,
     pub limits: Vec<sys::limits::Account>,
-    /// Whole addresses show; and Claude Code is connected, whether it has said anything yet or not.
+    /// Whole addresses show; and which program is connected, whether it has said anything yet or not.
     pub limit_emails: bool,
     pub limits_busy: bool,
-    pub limit_waits: bool,
+    pub limit_waits: Option<sys::limits::Tool>,
     /// The newer Hull that waits to be put in, and how that stands.
     pub update: Option<(sys::update::Version, Stage)>,
 }
@@ -705,12 +705,28 @@ fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     c.text(&when, r.right() - w - 12.0, r.y, w + 2.0, r.h, &t);
 }
 
-/// One limit of a plan: its name, how much is used, and when it starts over. As wide as there is room.
-fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R) {
+/// How wide the name of a limit is, with the room beside it.
+fn limit_name_w(w: &sys::limits::Window) -> f32 {
+    draw::measure(&w.label, &Text::new(11.5, theme::muted())) + 8.0
+}
+
+/// Between two limits beside each other.
+const LIMITS_BETWEEN: f32 = 22.0;
+
+/// How many limits of an account go on a line that is `w` wide: two, or one where the names are too long to be read in half
+/// of it ("Gemini 5 h").
+fn limits_a_line(a: &sys::limits::Account, w: f32) -> usize {
+    let room = (w - LIMITS_BETWEEN) / 2.0 * 0.4;
+    if a.windows.len() > 1 && a.windows.iter().any(|l| limit_name_w(l) > room) { 1 } else { 2 }
+}
+
+/// One limit of a plan: its name, how much is used, and when it starts over. As wide as there is room. `from`: the meter
+/// starts there at least, to be in line with those above and below.
+fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R, from: f32) {
     let warn = w.used > 0.9;
     let col = if warn { theme::low() } else { theme::text() };
     let t = Text::new(11.5, theme::muted());
-    let from = (draw::measure(&w.label, &t) + 8.0).clamp(26.0, r.w * 0.4);
+    let from = limit_name_w(w).max(from).clamp(26.0, r.w * 0.4);
     c.text(&w.label, r.x, r.y, from - 4.0, r.h, &t);
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
     let m = R::new(r.x + from, r.cy() - 2.5, r.w - from - 66.0, 5.0);
@@ -720,11 +736,10 @@ fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R) {
 }
 
 /// Two limits beside each other; one that is alone has the line.
-fn limit_pair(c: &mut draw::Canvas, pair: &[sys::limits::Window], r: R) {
-    const BETWEEN: f32 = 22.0;
-    let w = if pair.len() > 1 { (r.w - BETWEEN) / 2.0 } else { r.w };
+fn limit_pair(c: &mut draw::Canvas, pair: &[sys::limits::Window], r: R, from: f32) {
+    let w = if pair.len() > 1 { (r.w - LIMITS_BETWEEN) / 2.0 } else { r.w };
     for (i, l) in pair.iter().enumerate() {
-        limit_cell(c, l, R::new(r.x + i as f32 * (w + BETWEEN), r.y, w, r.h));
+        limit_cell(c, l, R::new(r.x + i as f32 * (w + LIMITS_BETWEEN), r.y, w, r.h), from);
     }
 }
 
@@ -788,7 +803,13 @@ fn full_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
             for (k, a) in v.limits.iter().take(4).enumerate() {
                 let r = R::new(r.x + 10.0, r.y + 46.0 + k as f32 * 24.0, r.w - 20.0, 24.0);
                 c.company(&a.name, r.x + 8.0, r.cy(), 14.0);
-                limit_pair(c, &a.windows[..a.windows.len().min(2)], R::new(r.x + 24.0, r.y, r.w - 24.0, r.h));
+                let r = R::new(r.x + 24.0, r.y, r.w - 24.0, r.h);
+                if limits_a_line(a, r.w) > 1 {
+                    limit_pair(c, &a.windows[..a.windows.len().min(2)], r, 0.0);
+                } else if let Some(l) = a.windows.iter().max_by(|a, b| a.used.total_cmp(&b.used)) {
+                    // A line an account: the one that runs out first.
+                    limit_cell(c, l, r, 0.0);
+                }
             }
         }
     }
@@ -1213,13 +1234,15 @@ enum Row {
     /// Add something, and beside it clear what is done.
     TodoDo,
     Todo(usize),
-    /// An account with an AI plan; then its limits, two from the second number on.
+    /// An account with an AI plan; then its limits from the second number on, as many as go on a line.
     Plan(usize),
     Limit(usize, usize),
 }
 
 /// Between two accounts in the list of limits.
 const PLAN_GAP: f32 = 8.0;
+/// A line of limits in the list.
+const LIMITS_W: f32 = INNER - 16.0;
 
 fn row_h(v: &View, r: &Row) -> f32 {
     match r {
@@ -1360,17 +1383,13 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
                 out.push(Row::Plan(a));
-                out.extend((0..x.windows.len()).step_by(2).map(|w| Row::Limit(a, w)));
+                out.extend((0..x.windows.len()).step_by(limits_a_line(x, LIMITS_W)).map(|w| Row::Limit(a, w)));
             }
             if v.limits.is_empty() {
-                out.push(Row::Note(
-                    if v.limit_waits {
-                        "Claude Code is connected. Its limits show here as soon as it tells them."
-                    } else {
-                        "How much of your Claude or Codex plan is used, and when it starts over. The programs tell Hull themselves: no sign-in and no key."
-                    }
-                    .into(),
-                ));
+                out.push(Row::Note(match v.limit_waits {
+                    Some(t) => format!("{} is connected. Its limits show here as soon as it tells them.", t.program()),
+                    None => "How much of your Claude, Codex or Antigravity plan is used, and when it starts over. The programs tell Hull themselves: no sign-in and no key.".into(),
+                }));
             }
         }
     }
@@ -1459,7 +1478,7 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
             hits.push((b, Act::Rescan));
         }
     }
-    if d == Detail::Limits && (!v.limits.is_empty() || v.limit_waits) {
+    if d == Detail::Limits && (!v.limits.is_empty() || v.limit_waits.is_some()) {
         // At the end, as for the networks: ask again, or that it is being asked.
         let b = R::new(rx - 30.0, y0 + 1.0, 30.0, 30.0);
         let act = Act::LimitsAnew;
@@ -1509,7 +1528,7 @@ pub fn paint_detail(c: &mut draw::Canvas, v: &View, d: Detail, hits: &mut Vec<(R
     if hot {
         c.rrect(f.x, f.y, f.w, f.h, round::CARD, theme::fill_hover());
     }
-    let more = if d == Detail::Limits && v.limits.is_empty() && !v.limit_waits { "Add an account" } else { d.more() };
+    let more = if d == Detail::Limits && v.limits.is_empty() && v.limit_waits.is_none() { "Add an account" } else { d.more() };
     let col = if hot { theme::text() } else { theme::muted() };
     c.text(more, f.x + 12.0, f.y, f.w - 42.0, f.h, &Text::new(12.5, col).w(500));
     c.icon(icon::CHEVRON, f.right() - 18.0, f.cy(), 12.0, col, 1.8);
@@ -1735,8 +1754,11 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Limit(a, w) => {
             let Some(p) = v.limits.get(*a) else { return };
-            let pair = &p.windows[(*w).min(p.windows.len())..(*w + 2).min(p.windows.len())];
-            limit_pair(c, pair, R::new(r.x + 8.0, r.y, r.w - 16.0, r.h));
+            let n = limits_a_line(p, LIMITS_W);
+            let some = &p.windows[(*w).min(p.windows.len())..(*w + n).min(p.windows.len())];
+            // Below each other, the meters start in one line.
+            let from = if n == 1 { p.windows.iter().map(limit_name_w).fold(0.0, f32::max) } else { 0.0 };
+            limit_pair(c, some, R::new(r.x + 8.0, r.y, r.w - 16.0, r.h), from);
         }
         Row::Lay(i) => {
             let Some(l) = v.layouts.get(*i) else { return };
@@ -2048,7 +2070,33 @@ mod tests {
     }
 
     #[test]
+    fn limits_with_long_names_have_a_line_each() {
+        // Another test changes the size of all text.
+        let _held = draw::tests::LOOK.lock();
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let a = |labels: &[&str]| sys::limits::Account {
+            id: String::new(),
+            name: String::new(),
+            email: String::new(),
+            plan: String::new(),
+            windows: labels.iter().map(|l| sys::limits::Window { label: l.to_string(), used: 0.5, resets: None }).collect(),
+        };
+        // In the list, and in the big tile.
+        for w in [LIMITS_W, INNER - 44.0] {
+            for two in [&["5 h", "7 d"][..], &["24 h", "30 d"], &["Gemini 5 h"]] {
+                assert_eq!(limits_a_line(&a(two), w), 2, "{two:?} on {w}");
+            }
+            assert_eq!(limits_a_line(&a(&["Gemini 5 h", "Gemini 7 d"]), w), 1);
+        }
+    }
+
+    #[test]
     fn the_time_a_battery_lasts_has_room() {
+        // Another test changes the size of all text.
+        let _held = draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
