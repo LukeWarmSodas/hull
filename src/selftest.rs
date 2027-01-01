@@ -3763,6 +3763,23 @@ fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::
         std::thread::sleep(Duration::from_millis(800));
     };
 
+    // What else is open is minimized meanwhile: it could be in the way too.
+    let others: Vec<(isize, WINDOWPLACEMENT)> = ask(|| ui::with_app(|a| a.taskbar.tasks.iter().map(|t| t.hwnd.0 as isize).collect::<Vec<_>>()))
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| *h != dummy.0 as isize && !unsafe { IsIconic(HWND(*h as *mut _)) }.as_bool())
+        .filter_map(|h| {
+            let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            unsafe { GetWindowPlacement(HWND(h as *mut _), &mut p) }.ok().map(|_| (h, p))
+        })
+        .collect();
+    for (h, _) in &others {
+        unsafe {
+            let _ = ShowWindowAsync(HWND(*h as *mut _), SW_SHOWMINNOACTIVE);
+        }
+    }
+
     point(cx, cy, Default::default());
     middle();
     focus(dummy);
@@ -3817,6 +3834,11 @@ fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::
     expect("a window over it once more", (false, true));
     let _ = dummy_proc.kill();
     expect("the window closed: it is back", (true, true));
+    for (h, p) in &others {
+        unsafe {
+            let _ = SetWindowPlacement(HWND(*h as *mut _), p);
+        }
+    }
 }
 
 /// Things dragged onto the shelf and out of it, with the real mouse. The dock is on the left edge, clear of a Hull that is
