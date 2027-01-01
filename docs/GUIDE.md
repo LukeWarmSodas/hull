@@ -261,6 +261,10 @@ the theme's corners too.
   it has only pictures.
 - **Items** go in seven places: the bar's left, centre and right, the dock's two sides, and its two far ends (Settings >
   Layout, dragging, or `hull items`).
+- **The start button** is beside the apps. "Move the start button to" (Settings > Layout > Dock, or
+  `hull items add start topbar.left`) makes it one of the items: on the top bar's left, centre or right, or at a side
+  or a far end of the dock. There it does what it did: a click opens the search, a right click the power menu. Taken
+  off (`hull items remove start`), it is back beside the apps.
 - A window that is **minimized** flies to its app's tile, and comes back from it, with the dock at any edge. (Beside
   Explorer, its hidden taskbar would have it fly to the middle of the screen's bottom.)
 - A dock or bar with **nothing on it** is hidden, and Settings says so. It comes out while something is dragged, with a

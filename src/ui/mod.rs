@@ -1096,7 +1096,7 @@ pub fn place_bars() {
 /// Nothing shows on the dock now.
 fn dock_empty(a: &App) -> bool {
     let c = config::get();
-    !shelf::stays(a) && (c.dock_is_empty() || (c.start_button == "none" && (3..config::ZONE_COUNT).all(|z| c.zone(z).is_empty()) && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
+    !shelf::stays(a) && (c.dock_is_empty() || (c.dock_is_apps() && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
 }
 
 /// The dock or the bar came to hold nothing, or something again: hidden, or back with its strip.

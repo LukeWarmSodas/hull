@@ -282,12 +282,14 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 40] = [
+pub const BAR_ITEMS: [(&str, &str); 41] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
     ("clock", "Clock"),
     ("search", "Search button"),
+    // Beside the apps on the dock unless it is put somewhere (as the shelf).
+    ("start", "Start button"),
     ("media", "Now playing"),
     ("tray", "Tray icons"),
     ("awake", "Keep-awake cup"),
@@ -871,14 +873,29 @@ impl Config {
         if dock { self.dock_edge = e } else { self.bar_edge = e }
     }
 
+    /// Whether the start button is beside the dock's apps: there is one, and it is not one of the items. Pure.
+    pub fn start_by_apps(&self) -> bool {
+        self.start_button != "none" && self.zone_of("start").is_none()
+    }
+
+    /// Whether these zones hold no items. A start button that is switched off is none. Pure.
+    fn no_items(&self, mut zones: std::ops::Range<usize>) -> bool {
+        zones.all(|z| self.zone(z).iter().all(|i| i == "start" && self.start_button == "none"))
+    }
+
     /// Whether the top bar holds no items. Pure.
     pub fn bar_is_empty(&self) -> bool {
-        self.left.is_empty() && self.center.is_empty() && self.right.is_empty()
+        self.no_items(0..3)
+    }
+
+    /// Whether the dock holds nothing but apps: no start button, no items. Pure.
+    pub fn dock_is_apps(&self) -> bool {
+        !self.start_by_apps() && self.no_items(3..ZONE_COUNT)
     }
 
     /// Whether the dock holds nothing at all: no start button, no apps, no items. Pure.
     pub fn dock_is_empty(&self) -> bool {
-        self.start_button == "none" && !self.dock_apps && (3..ZONE_COUNT).all(|z| self.zone(z).is_empty())
+        !self.dock_apps && self.dock_is_apps()
     }
 
     pub fn dock_is_bar(&self) -> bool {

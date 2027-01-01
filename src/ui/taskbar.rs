@@ -51,6 +51,49 @@ fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
     if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, k) } else { c.panel_close(r.x, r.y, r.w, r.h, k) }
 }
 
+/// The start button in `sr`: Windows' four panes, a search glass, Hull's logo or the user's picture. On the dock (`tile`) it is
+/// a tile like the apps'; on the top bar it is a picture among the items, lit by the bar as they are.
+pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc<sys::image::Image>>, open: bool, hover: bool, tile: bool) {
+    let s_on = open || hover;
+    let col = if s_on { theme::text() } else { theme::text_2() };
+    if !tile {
+        // As large as the tray's pictures, and the icons as the other items' are: open, the bar lights what is behind them.
+        let sq = R::new(sr.cx() - 8.0, sr.cy() - 8.0, 16.0, 16.0);
+        match (kind, img) {
+            ("hull", _) => c.keel(sq, theme::icon()),
+            ("image", Some(img)) => c.image(img, sq, if img.shaped() { 0.0 } else { sq.w * draw::LOGO_CORNER }, 1.0),
+            ("search", _) => c.icon(icon::SEARCH, sr.cx(), sr.cy(), 15.0, col, 1.8),
+            _ => c.icon(icon::WINDOWS, sr.cx(), sr.cy(), 15.0, col, 1.8),
+        }
+        return;
+    }
+    let g = (sr.w * 0.5).round();
+    // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
+    let full = |c: &mut Canvas| {
+        if s_on {
+            c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if open { 0.18 } else { 0.09 }));
+        }
+    };
+    match (kind, img) {
+        ("hull", _) => {
+            c.keel(sr, theme::icon());
+            full(c);
+        }
+        ("image", Some(img)) => {
+            c.image(img, sr, if img.shaped() { 0.0 } else { sr.w * draw::LOGO_CORNER }, 1.0);
+            full(c);
+        }
+        (b, _) => {
+            c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
+            if b == "search" {
+                c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
+            } else {
+                c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if open { theme::accent() } else { col }, 1.8);
+            }
+        }
+    }
+}
+
 /// How long a tile takes to dim or to brighten: as long as its light takes to go.
 const DIM_MS: u32 = 200;
 
@@ -612,7 +655,7 @@ pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     with_app(|a| {
         let views = &a.taskbar.views;
         let v = views.iter().find(|v| same(&v.monitor, s)).or(views.first())?;
-        let r = if item == "start" || item == "shelf" && cfg.zone_of("shelf").is_none() {
+        let r = if matches!(item, "start" | "shelf") && cfg.zone_of(item).is_none() {
             let want = if item == "start" { Hit::Search } else { Hit::Shelf };
             v.hits.iter().find(|(_, h)| *h == want)?.0
         } else {
@@ -1027,7 +1070,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let rw = super::topbar::row_width(&cfg.dock_right, &ictx);
     let flw = super::topbar::row_width(&cfg.dock_far_left, &ictx);
     let frw = super::topbar::row_width(&cfg.dock_far_right, &ictx);
-    let start_w = if cfg.start_button == "none" { 0.0 } else { tile_max };
+    // The start button is beside the apps unless it is one of the items (`[dock] left`, `[topbar] left` and the rest).
+    let start_w = if cfg.start_by_apps() { tile_max } else { 0.0 };
     // What the far ends leave for the apps' pill.
     let side = if bar_style { 0.0 } else { 8.0 };
     let room = |w: f32| if w > 0.0 { w + 12.0 + 8.0 } else { 0.0 };
@@ -1264,36 +1308,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         if start_w > 0.0 {
             // The start button: Windows' four panes, a search glass, or the user's picture.
             let sr = mapr(iu + at[1] + glide.off(START), outer + 6.0, sizes[0], sizes[0]);
-            let s_on = launcher_open || hover == Some(Hit::Search);
             let press = if pressed == Some(Hit::Search) { 0.97 } else { 1.0 };
-            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| {
-                let col = if s_on { theme::text() } else { theme::text_2() };
-                let g = (tile_max * 0.5).round();
-                // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
-                let full = |c: &mut Canvas| {
-                    if s_on {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if launcher_open { 0.18 } else { 0.09 }));
-                    }
-                };
-                match (cfg.start_button.as_str(), &start_img) {
-                    ("hull", _) => {
-                        c.keel(sr, theme::icon());
-                        full(c);
-                    }
-                    ("image", Some(img)) => {
-                        c.image(img, sr, if img.shaped() { 0.0 } else { sr.w * draw::LOGO_CORNER }, 1.0);
-                        full(c);
-                    }
-                    (b, _) => {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if launcher_open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
-                        if b == "search" {
-                            c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
-                        } else {
-                            c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if launcher_open { theme::accent() } else { col }, 1.8);
-                        }
-                    }
-                }
-            });
+            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| draw_start(c, sr, &cfg.start_button, start_img.as_ref(), launcher_open, hover == Some(Hit::Search), true));
             hits.push((sr, Hit::Search));
         }
         if tasks.is_empty() {
@@ -2097,6 +2113,8 @@ fn on_mail() {
             Mail::StartImage(path, img) => with_app(|a| {
                 a.taskbar.start_image = img.map(|i| (path, i));
                 gdi::invalidate(a.taskbar.hwnd);
+                // The start button may be on the top bar. Every screen's is drawn with the main one.
+                gdi::invalidate(a.topbar.hwnd);
             })
             .unwrap_or(()),
             Mail::Media(m) => super::quick::on_media(m),
