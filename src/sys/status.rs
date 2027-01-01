@@ -148,11 +148,11 @@ impl Battery {
         self.left.map(|m| format!("{} left", super::when::length_said(m as u64 * 60)))
     }
 
-    /// "Battery 62%, 3 h 10 min left". Pure.
+    /// "Battery 62%", and "3 h 10 min left" on a line of its own. Pure.
     pub fn said(&self) -> String {
         let Some(p) = self.percent else { return "Battery".into() };
-        let how = if self.charging { Some("charging".into()) } else if self.on_ac { Some("plugged in".into()) } else { self.left_said() };
-        format!("Battery {p}%{}", how.map(|h| format!(", {h}")).unwrap_or_default())
+        let how = if self.charging { Some("Charging".into()) } else if self.on_ac { Some("Plugged in".into()) } else { self.left_said() };
+        format!("Battery {p}%{}", how.map(|h| format!("\n{h}")).unwrap_or_default())
     }
 }
 
@@ -218,15 +218,15 @@ mod tests {
     #[test]
     fn the_time_left_is_said_only_while_it_is_known() {
         let on = |seconds, on_ac, charging| Battery { percent: Some(62), charging, on_ac, left: minutes_left(seconds, on_ac, charging) }.said();
-        assert_eq!(on(11_400, false, false), "Battery 62%, 3 h 10 min left");
-        assert_eq!(on(11_459, false, false), "Battery 62%, 3 h 10 min left", "whole minutes");
-        assert_eq!([on(7200, false, false), on(2700, false, false), on(20, false, false)], ["Battery 62%, 2 h left", "Battery 62%, 45 min left", "Battery 62%, 1 min left"]);
-        assert_eq!(on(26 * 3600 + 300, false, false), "Battery 62%, 26 h 5 min left");
+        assert_eq!(on(11_400, false, false), "Battery 62%\n3 h 10 min left");
+        assert_eq!(on(11_459, false, false), "Battery 62%\n3 h 10 min left", "whole minutes");
+        assert_eq!([on(7200, false, false), on(2700, false, false), on(20, false, false)], ["Battery 62%\n2 h left", "Battery 62%\n45 min left", "Battery 62%\n1 min left"]);
+        assert_eq!(on(26 * 3600 + 300, false, false), "Battery 62%\n26 h 5 min left");
         // Just unplugged: -1. And what no battery lasts.
         for s in [u32::MAX, 0, 100 * 3600, u32::MAX - 1] {
             assert_eq!(on(s, false, false), "Battery 62%", "{s}");
         }
-        assert_eq!([on(11_400, true, true), on(11_400, true, false)], ["Battery 62%, charging", "Battery 62%, plugged in"]);
+        assert_eq!([on(11_400, true, true), on(11_400, true, false)], ["Battery 62%\nCharging", "Battery 62%\nPlugged in"]);
         assert_eq!(Battery { percent: None, charging: false, on_ac: false, left: Some(60) }.said(), "Battery");
     }
 }
