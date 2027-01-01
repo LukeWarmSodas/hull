@@ -420,10 +420,11 @@ pub fn refresh_async() {
     // Windows tells of the brightness by itself once it is known; asking takes WMI tens of milliseconds.
     let known = sys::brightness::followed() && with_app(|a| a.taskbar.brightness.is_some()).unwrap_or(false);
     spawn("hull-status", move || {
+        let (wifi, bluetooth) = sys::status::radios();
         let snap = Snapshot {
             brightness: if known { None } else { sys::brightness::get() },
-            wifi: Some(sys::status::wifi()),
-            bluetooth: Some(sys::status::bluetooth()),
+            wifi: Some(wifi),
+            bluetooth: Some(bluetooth),
             network: sys::status::network(),
             battery: sys::status::battery(),
             dark: sys::status::dark_mode(),
@@ -434,6 +435,83 @@ pub fn refresh_async() {
         ui_call(move || set_mic(mic));
     });
     refresh_media();
+}
+
+/// Whether Windows tells of the radios and the network, and whether it told of something since they were read last.
+static STATUS_TOLD: AtomicBool = AtomicBool::new(false);
+static STATUS_NEWS: AtomicBool = AtomicBool::new(false);
+
+/// The radios and the network are read when Windows says that they changed. Again when a device came or went: it may have been
+/// a radio.
+pub fn follow_status() {
+    static SOON: AtomicBool = AtomicBool::new(false);
+    if super::shots::active() || SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-status-follow", || {
+        // One plug is many changes.
+        if STATUS_TOLD.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        SOON.store(false, Ordering::SeqCst);
+        let on = sys::status::follow(status_heard);
+        if STATUS_TOLD.swap(on, Ordering::Relaxed) {
+            status_heard();
+        } else {
+            post_mail(Mail::Log(format!("radios and network: {}", if on { "Windows tells of them" } else { "asked twice a minute" })));
+        }
+    });
+}
+
+/// Several things change together: they are read once they are through.
+fn status_heard() {
+    static SOON: AtomicBool = AtomicBool::new(false);
+    if SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-status-heard", || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        SOON.store(false, Ordering::SeqCst);
+        STATUS_NEWS.store(true, Ordering::Relaxed);
+        ui_call(refresh_async);
+    });
+}
+
+/// Twice a minute (`n`: how many times so far): the status is read again where Windows does not tell of it, while the panel
+/// shows it, and once more after a change, which may not have been through. Else every five minutes, to be sure.
+pub fn status_tick(n: u32) {
+    let battery = sys::status::battery();
+    let (open, bright) = with_app(|a| {
+        let mut new = false;
+        for s in [&mut a.taskbar.status, &mut a.quick.snapshot].into_iter().flatten() {
+            let was = s.clone();
+            s.battery = battery;
+            new |= !was.looks_as(s);
+        }
+        if new {
+            redraw(a);
+        }
+        (a.quick.pres.open, a.taskbar.brightness.is_some())
+    })
+    .unwrap_or_default();
+    let told = STATUS_TOLD.load(Ordering::Relaxed) && (sys::brightness::followed() || !bright);
+    if STATUS_NEWS.swap(false, Ordering::Relaxed) || open || !told || n % 10 == 9 {
+        refresh_async();
+    }
+}
+
+/// Windows' look changed: between light and dark, maybe.
+pub fn look_changed() {
+    let dark = sys::status::dark_mode();
+    with_app(|a| {
+        let mut new = false;
+        for s in [&mut a.taskbar.status, &mut a.quick.snapshot].into_iter().flatten() {
+            new |= std::mem::replace(&mut s.dark, dark) != dark;
+        }
+        if new {
+            redraw(a);
+        }
+    });
 }
 
 fn set_mic(mic: Option<bool>) {

@@ -1010,10 +1010,7 @@ pub fn beside_work_area() {
         return;
     }
     let free = free_area();
-    let mut work = RECT::default();
-    unsafe {
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-    }
+    let work = gdi::work_area();
     let want = RECT {
         top: if used[0] { free.top } else { work.top },
         bottom: if used[1] { free.bottom } else { work.bottom },
@@ -1293,13 +1290,19 @@ fn follow_kept() {
                     break;
                 }
             }
-            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, see_through)] {
+            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, look_changed)] {
                 if ids.contains(&(k as usize)) {
                     ui_call(f);
                 }
             }
         }
     });
+}
+
+/// Windows' look changed: light or dark, and what may be see-through.
+fn look_changed() {
+    quick::look_changed();
+    see_through();
 }
 
 /// Whether panels can be glass may have changed: the settings, Windows' "Transparency effects", or it saves energy now.

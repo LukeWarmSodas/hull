@@ -1421,6 +1421,7 @@ impl Surface {
         Brushes::with(|b| b.bitmaps.closed(self.hwnd.0 as isize));
         LAID.with(|l| l.borrow_mut().clear());
         self.let_go();
+        super::gdi::forget_soon(self.hwnd);
     }
 
     /// Lets go of the picture alone. What Windows was handed stays on the screen.
@@ -1526,6 +1527,7 @@ impl Surface {
             return;
         }
         self.shown = Some((x, y, alpha));
+        super::gdi::needed(self.hwnd);
         self.hand(None);
     }
 

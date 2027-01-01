@@ -503,6 +503,7 @@ pub fn start(hwnd: HWND) {
     }
     refresh_tasks();
     super::quick::refresh_async();
+    super::quick::follow_status();
 }
 
 pub fn place(hwnd: HWND, shell: bool, first: bool) {
@@ -1919,11 +1920,11 @@ fn on_tick() {
     if N.load(std::sync::atomic::Ordering::Relaxed) % 3 == 0 {
         refresh_tasks();
     }
-    // Re-read the slower status every 30 seconds.
+    // The slower status, where Windows does not tell of it.
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if n % 30 == 29 {
-        super::quick::refresh_async();
+        super::quick::status_tick(n / 30);
         super::follow_sound();
     }
     if n % 120 == 119 {
@@ -2497,6 +2498,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             // Locked or unlocked with something in the hand.
             super::itemdrag::let_go();
             LRESULT(0)
+        }
+        // A device came or went (DBT_DEVNODES_CHANGED).
+        WM_DEVICECHANGE => {
+            if wparam.0 == 7 {
+                super::quick::follow_status();
+            }
+            LRESULT(1)
         }
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize {

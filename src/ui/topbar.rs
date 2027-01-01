@@ -2457,6 +2457,9 @@ fn render_flyout(a: &mut App) {
         unsafe {
             let _ = ShowWindow(f.hwnd, SW_HIDE);
         }
+        if f.surf.w > 0 {
+            f.surf.rest();
+        }
         return;
     }
     let icons = f.icons.clone();

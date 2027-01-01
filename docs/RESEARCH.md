@@ -342,7 +342,11 @@ handled by Windows itself (user32/DWM). Whether drag-snapping still works withou
 **Hull:**
 - Reading other programs' notifications: WinRT `UserNotificationListener`. RustyFiles measured it on build 26300 from an unpackaged
   program: `GetAccessStatus()` and `GetNotificationsAsync(Toast)` work (8–10 ms a call). The `NotificationChanged` event throws
-  `0x80070490` without package identity, so the list is **polled**. Access depends on the user's choice in Settings → Privacy →
+  `0x80070490` without package identity. Reading the list every 3 s was three quarters of all Hull did while idle, as Windows
+  unpacks every notification for it. The shell's own count tells when to read it: the WNF state `WNF_SHEL_NOTIFICATIONS`
+  (`0x0d83063ea3bc1035`, undocumented) is stamped anew with each notification that comes or goes, and
+  `RtlSubscribeWnfStateChangeNotification` calls back then. A banner shows about 0.1 s after the notification instead of
+  1 to 2 s. Where the state does not exist, or is caught missing one, the list is polled as before. Access depends on the user's choice in Settings → Privacy →
   Notifications. Hull only reads the status and never calls `RequestAccessAsync`, which would show a prompt.
 - Each item gives the app name, AppUserModelID, time, and the text of its `ToastGeneric` binding.
 - Hull shows its own banner for new items, and a list panel.
@@ -395,7 +399,8 @@ the safe assumption.
    the 956-byte 32-bit-handle `NOTIFYICONDATAW`, then 520 bytes Hull does not need. The header and the known struct parse
    correctly; Hull reads up to 956 and ignores the rest.
 2. **Notification access: Allowed.** `UserNotificationListener` lists other apps' notifications without asking; Hull
-   never calls `RequestAccessAsync`. The change event still needs package identity, so Hull polls every 3 s.
+   never calls `RequestAccessAsync`. The change event still needs package identity; Hull listens to the shell's
+   count of them instead.
 3. **WMI brightness: works** (read 51 ms; the change event arrives, so the pop-up shows for the brightness keys too).
 4. Drag-to-edge snapping without Explorer: Hull now does it itself (a WinEvent hook for "move ended"; on in Shell mode,
    `--edge-snap` beside Explorer). Proven beside Explorer by the key self-test; with Explorer gone **still open**.
@@ -458,6 +463,13 @@ the safe assumption.
   a new tab in an existing window instead of a new window.
 - **Hull's own cost** (release build, taskbar, desktop, pop-ups, search index, notification polling): 11 MB private
   memory, 49 MB working set (mostly shared system DLLs and the wallpaper), 18 threads, a 583 KB program.
+- **What idling costs** (January 2027, on a hidden desktop, `QueryProcessCycleTime` over 75 s): 15.3 million cycles a second
+  before, 0.9 after; 67 MB of working set before, 33 after. What it was: the notifications (above); the radios, which take
+  10 million cycles to find and now tell of their changes; an animation from a value to the same value every minute;
+  `SPI_GETWORKAREA`, forty times as dear as `GetMonitorInfoW`; and whose window Explorer's tray is, every second.
+- **Windows keeps a layered window's picture in the program's own memory**, as large as the window, also while it is hidden
+  (28 MB for Hull's closed panels). Taking `WS_EX_LAYERED` away and giving it back frees it; the next picture takes 1 to 2 ms
+  longer, so Hull does it once a panel has been closed for half a minute.
 - **The processor's speed** is not what `CallNtPowerInformation(ProcessorInformation)` calls `CurrentMhz`: on this PC that
   stays at the 2000 MHz it is made for while it runs at 4200. Task Manager's number is two performance counters
   multiplied, `\Processor Information(_Total)\% Processor Performance` (above 100% when it goes beyond) and `Processor

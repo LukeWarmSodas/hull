@@ -4,7 +4,8 @@
 //! unpackaged program. WinRT calls block on their async results here: worker threads only (MTA).
 
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
-use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+use windows::Foundation::TypedEventHandler;
+use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation, NetworkStatusChangedEventHandler};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW};
@@ -31,16 +32,65 @@ fn radio(kind: RadioKind) -> windows::core::Result<Option<Radio>> {
     Ok(None)
 }
 
+fn state_of(r: &Radio) -> RadioOn {
+    match r.State() {
+        Ok(s) if s == RadioState::On => RadioOn::On,
+        Ok(s) if s == RadioState::Off => RadioOn::Off,
+        _ => RadioOn::Unavailable,
+    }
+}
+
 pub fn radio_state(kind: RadioKind) -> RadioOn {
     match radio(kind) {
-        Ok(Some(r)) => match r.State() {
-            Ok(s) if s == RadioState::On => RadioOn::On,
-            Ok(s) if s == RadioState::Off => RadioOn::Off,
-            Ok(_) => RadioOn::Unavailable,
-            Err(_) => RadioOn::Unavailable,
-        },
+        Ok(Some(r)) => state_of(&r),
         _ => RadioOn::Missing,
     }
+}
+
+/// The Wi-Fi and the Bluetooth radio, found together: looking for them is the dearest thing in the status.
+pub fn radios() -> (RadioOn, RadioOn) {
+    let all: Vec<Radio> = Radio::GetRadiosAsync().and_then(|a| a.join()).map(|v| v.into_iter().collect()).unwrap_or_default();
+    let of = |kind| all.iter().find(|r| r.Kind().is_ok_and(|k| k == kind)).map_or(RadioOn::Missing, state_of);
+    (of(RadioKind::WiFi), of(RadioKind::Bluetooth))
+}
+
+/// The radios that are listened to, each with what ends that.
+static FOLLOWED: std::sync::Mutex<Vec<(Radio, i64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Has `heard` called, on a thread of Windows', whenever a radio is switched or the network is another one. Asked again (a
+/// radio may have been plugged in), the radios there are now are listened to. Returns whether Windows will.
+pub fn follow(heard: fn()) -> bool {
+    static NETWORK: std::sync::Once = std::sync::Once::new();
+    static NETWORK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    NETWORK.call_once(|| {
+        // Windows' threads tell of it: they are there as long as somebody counts on them.
+        let on = unsafe { windows::Win32::System::Com::CoIncrementMTAUsage() }.and_then(|_| {
+            NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| {
+                heard();
+                Ok(())
+            }))
+        });
+        NETWORK_ON.store(on.is_ok(), Relaxed);
+    });
+    let run = || -> windows::core::Result<Vec<(Radio, i64)>> {
+        let mut v = Vec::new();
+        for r in Radio::GetRadiosAsync()?.join()? {
+            let told = r.StateChanged(&TypedEventHandler::new(move |_, _| {
+                heard();
+                Ok(())
+            }))?;
+            v.push((r, told));
+        }
+        Ok(v)
+    };
+    let new = run();
+    let on = new.is_ok() && NETWORK_ON.load(Relaxed);
+    let old = std::mem::replace(&mut *FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()), new.unwrap_or_default());
+    for (r, told) in old {
+        let _ = r.RemoveStateChanged(told);
+    }
+    on
 }
 
 /// Switches a radio. Windows asks the user once per app the first time (the access request is part of the call).
