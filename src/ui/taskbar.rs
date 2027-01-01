@@ -1898,6 +1898,7 @@ fn on_tick() {
         super::watch_config();
     }
     super::beside_work_area();
+    super::autohide::tick();
     // The control centre asks by itself while open, for how far it has got.
     if !with_app(|a| a.quick.pres.open).unwrap_or(false) {
         super::quick::follow_media(N.load(std::sync::atomic::Ordering::Relaxed));
