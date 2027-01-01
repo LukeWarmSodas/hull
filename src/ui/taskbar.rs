@@ -51,6 +51,14 @@ fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
     if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, k) } else { c.panel_close(r.x, r.y, r.w, r.h, k) }
 }
 
+/// How long a tile takes to dim or to brighten: as long as its light takes to go.
+const DIM_MS: u32 = 200;
+
+/// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
+fn dimmed(by: f32) -> f32 {
+    1.0 - 0.45 * by.clamp(0.0, 1.0)
+}
+
 /// Between the dock and the screen's edge.
 fn outer_gap(c: &super::config::Config) -> f32 {
     if c.dock_is_bar() { 0.0 } else { 5.0 }
@@ -212,6 +220,8 @@ pub struct DockView {
     pub hover: Option<Hit>,
     pressed: Option<Hit>,
     lift: HashMap<isize, Tween>,
+    /// How far each tile is dimmed, its app's windows all minimized (0 to 1): it goes there over a moment.
+    dim: HashMap<isize, Tween>,
     pub surf: Surface,
     hidden_for_fullscreen: bool,
     /// Its strip on the screen while it shows, and its window's corner then (higher, with room for tiles to grow), in pixels.
@@ -342,6 +352,7 @@ impl DockView {
             hover: None,
             pressed: None,
             lift: HashMap::new(),
+            dim: HashMap::new(),
             surf: Surface::new(hwnd),
             hidden_for_fullscreen: false,
             rest: RECT::default(),
@@ -753,6 +764,7 @@ pub fn refresh_tasks() {
         for v in &mut a.taskbar.views {
             // Pinned tiles (negative keys) stay.
             v.lift.retain(|k, _| *k < 0 || alive.contains(k));
+            v.dim.retain(|k, _| *k < 0 || alive.contains(k));
         }
         a.mru.retain(|h| alive.contains(&(h.0 as isize)));
         FIRST_TASK.store(list.first().map(|t| t.hwnd.0 as isize).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
@@ -815,6 +827,7 @@ pub fn pins_changed() {
         a.taskbar.pin_pics.retain(|k, _| pins.contains(k));
         for v in &mut a.taskbar.views {
             v.lift.retain(|k, _| *k >= 0);
+            v.dim.retain(|k, _| *k >= 0);
         }
         refresh_badges(a);
         for v in &a.taskbar.views {
@@ -945,13 +958,15 @@ fn render(a: &mut App) {
     if away.is_some() && away == a.taskbar.away {
         return;
     }
+    // What changed meanwhile has changed already when it comes out.
+    let unseen = a.taskbar.away.is_some();
     a.taskbar.away = away;
     for i in 0..a.taskbar.views.len() {
-        render_view(a, i);
+        render_view(a, i, unseen);
     }
 }
 
-fn render_view(a: &mut App, vi: usize) {
+fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
     let reveal = a.dock_reveal.value();
@@ -1122,8 +1137,15 @@ fn render_view(a: &mut App, vi: usize) {
             if target > 0.5 { tw.to(target, 260, Curve::Settle) } else { tw.to(target, 200, Curve::Out) }
         }
         moving |= !tw.done();
+        // A tile dims when its app's windows are all minimized, and brightens when one is back: over a moment. A new tile
+        // starts as it is.
+        let dim = if !t.windows.is_empty() && t.windows.iter().all(|w| w.minimized) { 1.0 } else { 0.0 };
+        let dw = v.dim.entry(k).or_insert_with(|| Tween::new(dim));
+        if unseen { dw.set(dim) } else { dw.to(dim, DIM_MS, Curve::Out) }
+        moving |= !dw.done();
     }
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
+    let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
     let mut hits = Vec::new();
     let mut item_slots: Vec<(usize, usize, R)> = Vec::new();
@@ -1298,7 +1320,6 @@ fn render_view(a: &mut App, vi: usize) {
             let tile = r.w;
             let hit = tl.hit;
             let active = tl.windows.iter().any(|t| t.hwnd == fg);
-            let minimized = !tl.windows.is_empty() && tl.windows.iter().all(|t| t.minimized);
             let several = tl.windows.len() > 1;
             let menu_on = lit == Some(hit);
             let asks = !active && tl.windows.iter().any(|t| wants.contains(&(t.hwnd.0 as isize)));
@@ -1321,16 +1342,17 @@ fn render_view(a: &mut App, vi: usize) {
                     c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), col);
                 }
                 let isz = (tile * 0.72).round();
-                let op = if minimized { 0.55 } else { 1.0 } * come.min(1.0);
+                let op = dimmed(dims[i]) * come.min(1.0);
                 let own = tl.task.as_ref().map(|t| pics.get(&(t.hwnd.0 as isize)).cloned());
                 // On its way: nothing yet, rather than a letter that turns into a picture.
                 let pinned = tl.pin.and_then(|p| cfg.dock_pinned.get(p)).map(|k| pin_pics.get(k).cloned());
                 let coming = matches!(own, Some(None)) || own.is_none() && matches!(pinned, Some(None));
                 let pic = own.flatten().flatten().or_else(|| pinned.flatten().flatten());
-                match pic {
+                // The same for a picture, a letter and Hull's logo.
+                c.veiled(op, |c| match pic {
                     // Hull Settings: its logo, in the chosen colour.
                     _ if tl.task.as_ref().is_some_and(|t| util::class_name(t.hwnd) == "HullSettings") => c.keel(R::new(r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, isz), theme::icon()),
-                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, op),
+                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, 1.0),
                     None if coming => {}
                     None => {
                         let name = match (&tl.task, tl.pin.and_then(|p| cfg.dock_pinned.get(p))) {
@@ -1340,7 +1362,7 @@ fn render_view(a: &mut App, vi: usize) {
                         };
                         c.letter_tile(&name, r.inset(5.0), 8.0);
                     }
-                }
+                });
                 // Unread notifications: a dot at the logo's corner, ringed in the dock's colour so it reads over the logo.
                 if badges.get(&tile_key(hit)).is_some_and(|n| *n > 0) {
                     let d = (tile * 0.1).clamp(3.5, 4.5);
@@ -1355,7 +1377,7 @@ fn render_view(a: &mut App, vi: usize) {
             let mark = |u: f32, w: f32| mapr(u - w / 2.0, outer + 3.5 - if bar_style { 1.5 } else { 0.0 }, w, 3.0);
             let dot = |c: &mut Canvas, u: f32| {
                 let m = mark(u, 3.2);
-                c.circle(m.cx(), m.cy(), 1.6, if minimized { theme::dim() } else { theme::muted() });
+                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::dim(), dims[i]));
             };
             if asks {
                 let m = mark(u, 12.0);
@@ -2806,6 +2828,15 @@ mod gesture_tests {
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn a_minimized_apps_tile_is_dimmed_to_a_little_over_half() {
+        assert_eq!(dimmed(0.0), 1.0);
+        assert!((dimmed(1.0) - 0.55).abs() < 1e-6);
+        // On the way, between the two; never past them.
+        assert!(dimmed(0.5) < 1.0 && dimmed(0.5) > 0.55);
+        assert_eq!(dimmed(2.0), dimmed(1.0));
     }
 
     #[test]

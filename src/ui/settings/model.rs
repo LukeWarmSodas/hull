@@ -221,6 +221,7 @@ pub fn waits(p: &Place, accounts: &[Account]) -> bool {
         && match p.tool {
             Tool::Claude => !accounts.iter().any(|a| limits::is_claude(&a.id) && a.email.eq_ignore_ascii_case(&p.email)),
             Tool::Codex => !accounts.iter().any(|a| a.id == p.id()),
+            Tool::Antigravity => !accounts.iter().any(|a| limits::is_antigravity(&a.id)),
         }
 }
 
@@ -920,7 +921,7 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                     false
                 }
                 Row::Looks => has(&format!("theme themes look {}", LOOKS.iter().map(|l| l.name).collect::<Vec<_>>().join(" ")), q),
-                Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex openai anthropic usage add remove", q),
+                Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex antigravity openai anthropic google gemini usage add remove", q),
                 Row::Controls => has("controls control centre quick settings add remove", q),
                 Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { s.info.as_str() } else { "" }), q),
                 Row::Key(i) => {
@@ -1078,6 +1079,8 @@ mod tests {
         assert!(!waits(&claude, &[a("claude-0123abcd.json", "Ana@b.example")]));
         assert!(!waits(&p(Tool::Codex, true, "", Link::Ours), &[a("codex", "")]) && waits(&p(Tool::Codex, false, "", Link::Ours), &[a("codex", "")]));
         assert!(!waits(&p(Tool::Claude, true, "", Link::Can), &[]), "not connected");
+        let agy = p(Tool::Antigravity, true, "", Link::Ours);
+        assert!(waits(&agy, &[a("codex", ""), a("claude.json", "")]) && !waits(&agy, &[a("antigravity-0123abcd.json", "ana@b.example")]));
     }
 
     #[test]
