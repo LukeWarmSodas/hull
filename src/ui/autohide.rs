@@ -370,6 +370,11 @@ pub fn tick() {
     }
 }
 
+/// Whether the pointer is looked at now, for the self-test.
+pub fn polling() -> bool {
+    POLLING.with(|p| p.get())
+}
+
 /// How often the pointer is looked at while a hidden bar is out, in ms: every frame for one that goes at once.
 fn pace() -> u32 {
     let c = super::config::get();
