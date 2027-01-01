@@ -43,12 +43,11 @@ pub fn visible_thickness() -> f32 {
     c.tile() + 12.0 + outer_gap(&c)
 }
 
-/// One of the dock's islands. Along the bottom its shadow falls off the screen; elsewhere it would be cut where the dock's
-/// window ends, so it stays close.
-fn dock_panel(c: &mut draw::Canvas, r: R, edge: Edge) {
+/// One of the dock's islands. Without a shadow, as the top bar's are: the dock's window ends 3 past it, where the room for other
+/// windows begins, and would cut it.
+fn dock_panel(c: &mut draw::Canvas, r: R) {
     // What is lit on it lies 6 further in, and its corners go with these (`draw::dock_round`).
-    let k = draw::dock_island(r.w, r.h);
-    if edge == Edge::Bottom { c.panel(r.x, r.y, r.w, r.h, k) } else { c.panel_close(r.x, r.y, r.w, r.h, k) }
+    c.panel_bare(r.x, r.y, r.w, r.h, draw::dock_island(r.w, r.h));
 }
 
 /// The start button in `sr`: Windows' four panes, a search glass, Hull's logo or the user's picture. On the dock (`tile`) it is
@@ -1215,7 +1214,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             c.rect(l.x, l.y, l.w, l.h, theme::border());
         } else if has_pill {
             to_the_edge(c, edge, total, p0 + 6.0, p1 - p0 - 12.0, outer + thick / 2.0);
-            dock_panel(c, pill, edge);
+            dock_panel(c, pill);
         }
         let mut ihits = Vec::new();
         // The far ends, each an island of its own (or at the ends of the bar).
@@ -1226,7 +1225,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             if !bar_style {
                 let p = mapr(u, outer, w + 12.0, thick);
                 to_the_edge(c, edge, total, u + 6.0, w, outer + thick / 2.0);
-                dock_panel(c, p, edge);
+                dock_panel(c, p);
             }
             for (k, r) in super::topbar::draw_row(c, items, u + 6.0, cross, &ictx, &mut ihits) {
                 item_slots.push((z, k, r));
@@ -1259,7 +1258,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 if bar_style {
                     c.ground(p.x, p.y, p.w, p.h, 0.0);
                 } else {
-                    dock_panel(c, p, edge);
+                    dock_panel(c, p);
                 }
                 if lit {
                     c.rrect(p.x, p.y, p.w, p.h, r, theme::accent().alpha(0.18));
@@ -1304,7 +1303,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             let p = mapr(u, outer, shelf_w, thick);
             if !bar_style {
                 to_the_edge(c, edge, total, u, shelf_w, outer + thick / 2.0);
-                dock_panel(c, p, edge);
+                dock_panel(c, p);
             }
             let on = |h: Option<Hit>| h == Some(Hit::Shelf);
             super::shelf::draw_tile(c, p, mapr(u + 6.0, outer + 6.0, tile_max, tile_max), t, on(hover), on(pressed));
@@ -2776,7 +2775,7 @@ mod gesture_tests {
                 // One island, 5 in from the edge and 52 thick, from 20 to 120 of the dock.
                 let px = draw::tests::pixels(scale, |c| {
                     to_the_edge(c, edge, total, 26.0, 88.0, 5.0 + 26.0);
-                    dock_panel(c, map(edge, total, 20.0, 5.0, 100.0, 52.0), edge);
+                    dock_panel(c, map(edge, total, 20.0, 5.0, 100.0, 52.0));
                 });
                 let (w, h) = ((360.0 * scale) as i32, (250.0 * scale) as i32);
                 // How much there is of the pixel `d` pixels in from the edge.
@@ -2795,10 +2794,8 @@ mod gesture_tests {
                     assert!(gap.iter().all(|a| *a > 0), "{edge:?} at {scale}, {d} px in: {gap:?}");
                     assert_eq!([150.0, len - 10.0].map(|u| seen(u, d)), [0, 0], "{edge:?} at {scale}: clicks go through beside it");
                 }
-                // Nobody sees it: where the island has no shadow, the least a pixel can have.
-                if edge != Edge::Bottom {
-                    assert_eq!(seen(70.0, 0), 1, "{edge:?} at {scale}");
-                }
+                // Nobody sees it: the least a pixel can have.
+                assert_eq!(seen(70.0, 0), 1, "{edge:?} at {scale}");
             }
         }
     }
