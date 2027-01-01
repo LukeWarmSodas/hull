@@ -67,6 +67,30 @@ fn map(edge: Edge, total: f32, u: f32, v: f32, lu: f32, lv: f32) -> R {
     }
 }
 
+/// What is meant at (`x`, `y`): what lies there, else what is in line with it towards the screen's edge, so that the pointer
+/// can be pushed against that. Of several in line, the one nearest to the edge. Pure.
+fn hit_in(hits: &[(R, Hit)], edge: Edge, x: f32, y: f32) -> Option<Hit> {
+    if let Some((_, h)) = hits.iter().find(|(r, _)| r.contains(x, y)) {
+        return Some(*h);
+    }
+    let past = |r: &R| match edge {
+        Edge::Bottom => y - r.bottom(),
+        Edge::Top => r.y - y,
+        Edge::Left => r.x - x,
+        Edge::Right => x - r.right(),
+    };
+    let in_line = |r: &R| if edge.vertical() { y >= r.y && y < r.bottom() } else { x >= r.x && x < r.right() };
+    hits.iter().filter(|(r, _)| in_line(r) && past(r) >= 0.0).min_by(|a, b| past(&a.0).total_cmp(&past(&b.0))).map(|(_, h)| *h)
+}
+
+/// Lets the pointer press what is on an island (from `u`, `lu` long) at the very edge of the screen: Windows gives a click on
+/// a pixel with nothing drawn on it to the window below, so there is a trace of black, too faint to see. Drawn before the
+/// island, and up to the middle of it (its corners are round); a little past the screen, so that its last pixel is whole.
+fn to_the_edge(c: &mut Canvas, edge: Edge, total: f32, u: f32, lu: f32, middle: f32) {
+    let r = map(edge, total, u, -2.0, lu, middle + 2.0);
+    c.rect(r.x, r.y, r.w, r.h, theme::BLACK.alpha(1.0 / 255.0));
+}
+
 /// Between two parts of the dock: enough more than between tiles that they read as two, with no line.
 const PART_GAP: f32 = 16.0;
 
@@ -149,6 +173,16 @@ fn tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Til
 
 /// As `tiles`, with the minimized windows whatever the settings say (pinned apps not running show on every dock).
 fn all_tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Tile> {
+    let slots = |s| if super::config::get().dock_separate_windows { super::pins::apart(s) } else { s };
+    laid(tb, pins, keep, slots)
+}
+
+/// One tile for each app, also where every window has its own: its first window's.
+fn apps(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec<Tile> {
+    laid(tb, pins, keep, |s| s)
+}
+
+fn laid(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool, slots: impl Fn(Vec<super::pins::Slot>) -> Vec<super::pins::Slot>) -> Vec<Tile> {
     let windows: Vec<&Task> = tb.tasks.iter().filter(|t| keep(t)).collect();
     let of: Vec<(Option<usize>, Option<String>)> = windows
         .iter()
@@ -157,7 +191,7 @@ fn all_tiles(tb: &Taskbar, pins: &[String], keep: impl Fn(&Task) -> bool) -> Vec
             (super::pins::pin_of(pins, t, id), super::pins::app_of(t.exe.as_deref(), id))
         })
         .collect();
-    super::pins::arrange(pins.len(), &of)
+    slots(super::pins::arrange(pins.len(), &of))
         .into_iter()
         .map(|slot| match slot {
             super::pins::Slot::Pin(i) => Tile { hit: Hit::Pin(i), task: None, windows: Vec::new(), pin: Some(i) },
@@ -190,8 +224,9 @@ pub struct DockView {
     /// A tile being dragged to a new place: the tile, where the press began (pixels along), the pointer now (DIPs along),
     /// moved far enough to count.
     drag: Option<(Hit, i32, f32, bool)>,
-    /// The tile the dragged one would land in front of (none: at the end).
+    /// The tile the dragged one would land in front of (none: at the end), and the one it would land behind.
     drop_before: Option<Hit>,
+    drop_after: Option<Hit>,
     /// The items on it: (zone 3 to 6, place in the zone, rectangle); and the apps' pill (DIPs; empty when there is none).
     slots: Vec<(usize, usize, R)>,
     pill: R,
@@ -217,6 +252,12 @@ const PILL_END: isize = -1002;
 const START: isize = -1003;
 const LEFT: isize = -1004;
 const RIGHT: isize = -1005;
+
+/// What each tile is to the glide. Of a pin's several tiles (one for every window) the first is the pin's.
+fn glide_keys(shown: &[Tile], pins: &[String]) -> Vec<isize> {
+    let first = |i: usize| i == 0 || shown[i].pin.is_none() || shown[i - 1].pin != shown[i].pin;
+    shown.iter().enumerate().map(|(i, t)| if first(i) { glide_key(t, pins) } else { tile_key(t.hit) }).collect()
+}
 
 /// What a tile is to the glide: its pin, by name (starting its app, or another order of the pins, does not make it another
 /// tile), or its window.
@@ -310,6 +351,7 @@ impl DockView {
             last_x: 0.0,
             drag: None,
             drop_before: None,
+            drop_after: None,
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
@@ -322,6 +364,8 @@ pub struct Taskbar {
     pub hwnd: HWND,
     pub shell: bool,
     pub tasks: Vec<Task>,
+    /// The screen each of them was on when they were last read, while each dock shows only its own screen's; else empty.
+    places: Vec<RECT>,
     /// One per screen with a dock; the main one first.
     pub views: Vec<DockView>,
     /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
@@ -381,6 +425,7 @@ impl Taskbar {
             hwnd,
             shell,
             tasks: Vec::new(),
+            places: Vec::new(),
             views: vec![DockView::new(hwnd, gdi::screen())],
             away: None,
             icons: HashMap::new(),
@@ -458,14 +503,16 @@ pub fn start(hwnd: HWND) {
     }
     refresh_tasks();
     super::quick::refresh_async();
+    super::quick::follow_status();
 }
 
 pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let edge = super::config::get().dock_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
     let main = with_app(|a| a.taskbar.hwnd == hwnd).unwrap_or(true);
     let s = if main { gdi::screen() } else { with_app(|a| a.taskbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
-    let s = super::beside_other(s, true, hwnd);
+    // By its screen's scaling: a new one is not there yet.
+    let t = gdi::px_on(&s, thickness() as i32);
+    let s = super::beside_other(s, true);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         // Nobody answers appbar messages without Explorer: take the strip and set the work area ourselves (the main
@@ -494,7 +541,7 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
 /// The main dock is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
 pub fn first_look(hwnd: HWND) {
     refresh_tasks();
-    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true, hwnd), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), true), super::config::get().dock_edge, gdi::px(hwnd, thickness() as i32));
     if !put(hwnd, strip, false) {
         with_app(render);
         draw::show(hwnd, true, false);
@@ -504,23 +551,24 @@ pub fn first_look(hwnd: HWND) {
 /// Moves a dock to its strip. Whether a full-screen app covers it.
 fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     let edge = super::config::get().dock_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
+    let t = if edge.vertical() { rc.right - rc.left } else { rc.bottom - rc.top };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let ((x, y), covered) = with_app(|a| {
-        let covered = a.taskbar.view(hwnd).is_some_and(|v| {
+    let (to, covered) = with_app(|a| {
+        let main = a.taskbar.hwnd == hwnd;
+        let (covered, s) = a.taskbar.view(hwnd).map_or((false, gdi::screen()), |v| {
             v.rest = rc;
-            v.hidden_for_fullscreen
+            (v.hidden_for_fullscreen, if main { gdi::screen() } else { v.monitor })
         });
         a.taskbar.away = None;
-        (a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
+        (super::screens::put_at(rc, a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), covered)
     })
-    .unwrap_or(((rc.left, rc.top), false));
+    .unwrap_or((rc, false));
     if work_area {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE);
     }
     covered
 }
@@ -651,6 +699,24 @@ fn same_tiles(old: &[Task], new: &[Task]) -> bool {
     old.len() == new.len() && old.iter().zip(new).all(|(o, n)| o.hwnd == n.hwnd && o.minimized == n.minimized)
 }
 
+/// Whether each dock shows only the windows on its own screen.
+fn each_its_own() -> bool {
+    let c = super::config::get();
+    c.dock_all_monitors && c.dock_windows == "here"
+}
+
+/// The same for the docks of several screens, with the screen each window is on (empty: every dock shows them all). Pure.
+fn same_docks(old: (&[Task], &[RECT]), new: (&[Task], &[RECT])) -> bool {
+    same_tiles(old.0, new.0) && old.1 == new.1
+}
+
+/// A window was let go of, or went to another screen: its tile goes to that screen's dock.
+pub fn window_moved() {
+    if each_its_own() {
+        refresh_tasks_soon();
+    }
+}
+
 pub fn refresh_tasks() {
     let mut list = sys::tasks::list();
     let mut ask: Vec<(isize, Option<String>)> = Vec::new();
@@ -689,7 +755,9 @@ pub fn refresh_tasks() {
         FIRST_TASK.store(list.first().map(|t| t.hwnd.0 as isize).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         // Drawn again only when something the dock shows changed (this runs every few seconds as a fallback). Titles are not on
         // it, and some programs change theirs all the time; menus and previews read them from the list.
-        let same = same_tiles(&a.taskbar.tasks, &list);
+        let places: Vec<RECT> = if each_its_own() { list.iter().map(|t| gdi::monitor_of(t.hwnd)).collect() } else { Vec::new() };
+        let same = same_docks((&a.taskbar.tasks, &a.taskbar.places), (&list, &places));
+        a.taskbar.places = places;
         let fg = sys::tasks::front().0 as isize;
         let fg_changed = LAST_FG.with(|l| l.replace(fg) != fg);
         a.taskbar.tasks = list;
@@ -785,15 +853,21 @@ pub fn refresh_badges(a: &mut App) {
 
 /// The windows of a tile on this dock, in their order.
 fn windows_of(a: &App, dock: HWND, hit: Hit) -> Vec<HWND> {
+    windows_in(a, dock, hit, false)
+}
+
+/// The same, or (`app`) those of its whole app, also where each has a tile of its own.
+fn windows_in(a: &App, dock: HWND, hit: Hit, app: bool) -> Vec<HWND> {
     let c = super::config::get();
     let here = a.taskbar.views.iter().find(|v| v.hwnd == dock).map(|v| v.monitor).filter(|_| c.dock_all_monitors && c.dock_windows == "here");
-    let all = tiles(&a.taskbar, &c.dock_pinned, |t| here.is_none_or(|m| same(&gdi::monitor_of(t.hwnd), &m)));
+    let keep = |t: &Task| !hidden(t) && here.is_none_or(|m| same(&gdi::monitor_of(t.hwnd), &m));
+    let all = if app { apps(&a.taskbar, &c.dock_pinned, keep) } else { all_tiles(&a.taskbar, &c.dock_pinned, keep) };
     all.into_iter().find(|t| t.is(hit)).map(|t| t.windows.iter().map(|w| w.hwnd).collect()).unwrap_or_default()
 }
 
 /// All the windows of a tile's app, on every screen, hidden ones too.
 fn all_windows_of(a: &App, hit: Hit) -> Vec<HWND> {
-    let all = all_tiles(&a.taskbar, &super::config::get().dock_pinned, |_| true);
+    let all = apps(&a.taskbar, &super::config::get().dock_pinned, |_| true);
     all.into_iter().find(|t| t.is(hit)).map(|t| t.windows.iter().map(|w| w.hwnd).collect()).unwrap_or_default()
 }
 
@@ -802,23 +876,28 @@ fn latest(windows: &[HWND], mru: &[HWND]) -> Option<HWND> {
     mru.iter().find(|h| windows.contains(h)).or(windows.first()).copied()
 }
 
-/// The window a tile stands for now: the one of its app that was used last.
+/// The window a tile stands for now: the one of its app that was used last (its own, where every window has a tile).
 pub fn latest_of(h: HWND) -> HWND {
     with_app(|a| latest(&windows_of(a, a.taskbar.hwnd, Hit::Task(h)), &a.mru)).flatten().unwrap_or(h)
 }
 
-/// Win+1..9 and 0: the nth tile after the start button (a pinned app not running starts). Again and again, it goes through the
-/// app's windows.
+/// The window of this one's app that was used last.
+pub fn latest_of_app(h: HWND) -> HWND {
+    with_app(|a| latest(&windows_in(a, a.taskbar.hwnd, Hit::Task(h), true), &a.mru)).flatten().unwrap_or(h)
+}
+
+/// Win+1..9 and 0: the nth app after the start button (a pinned one not running starts). Again and again, it goes through the
+/// app's windows, also where each has a tile of its own (as Windows' taskbar counts them).
 pub fn activate_nth(n: usize) {
     let pins = super::config::get().dock_pinned.clone();
-    let hit = with_app(|a| tiles(&a.taskbar, &pins, |_| true).get(n).map(|t| t.hit)).flatten();
+    let hit = with_app(|a| apps(&a.taskbar, &pins, |t| !hidden(t)).get(n).map(|t| t.hit)).flatten();
     match hit {
         Some(Hit::Task(h)) => {
-            let w = with_app(|a| windows_of(a, a.taskbar.hwnd, Hit::Task(h))).unwrap_or_default();
+            let w = with_app(|a| windows_in(a, a.taskbar.hwnd, Hit::Task(h), true)).unwrap_or_default();
             match w.iter().position(|w| sys::tasks::is_foreground(*w)) {
                 _ if w.len() < 2 => click_task(h),
                 Some(i) => sys::tasks::activate(w[(i + 1) % w.len()]),
-                None => sys::tasks::activate(latest_of(h)),
+                None => sys::tasks::activate(latest_of_app(h)),
             }
         }
         Some(Hit::Pin(i)) => open_pin(i),
@@ -881,6 +960,7 @@ fn render_view(a: &mut App, vi: usize) {
     };
     let (dh, dp) = (item(a.taskbar.views[vi].hover), item(a.taskbar.views[vi].pressed));
     let mut ictx = super::topbar::item_ctx(a, dh, dp, true);
+    let desk_moving = cfg.zone_of("desktops").is_some_and(|z| z >= 3) && super::topbar::desk_lit(a).1;
     let target = super::itemdrag::target();
     let shelf = super::shelf::tile(a);
     let tb = &mut a.taskbar;
@@ -969,7 +1049,7 @@ fn render_view(a: &mut App, vi: usize) {
         v.mag.to(if on { 1.0 } else { 0.0 }, if on { 140 } else { 220 }, Curve::Out);
     }
     let mag = v.mag.value();
-    let mut moving = reveal_moving || !v.mag.done();
+    let mut moving = reveal_moving || desk_moving || !v.mag.done();
     // The pointer stays where it last was while magnification eases out.
     if let Some(x) = v.mouse_x {
         v.last_x = x;
@@ -984,6 +1064,7 @@ fn render_view(a: &mut App, vi: usize) {
     };
     let drop_at = drag.map(|(_, _, x, _)| landing(&order.iter().map(|i| rest[i + 1]).collect::<Vec<_>>(), x)).unwrap_or(0);
     v.drop_before = order.get(drop_at).map(|i| shown[*i].hit);
+    v.drop_after = drop_at.checked_sub(1).and_then(|k| order.get(k)).map(|i| shown[*i].hit);
     // Sizes (grown), then places, kept centred.
     let sizes: Vec<f32> = std::iter::once(grow(0, tile_max)).chain((0..n).map(|i| grow(i + 1, tile))).collect();
     let mut slots: Vec<(usize, f32)> = Vec::new(); // (task index, width), in drawing order along the dock
@@ -1007,7 +1088,7 @@ fn render_view(a: &mut App, vi: usize) {
         tile_u.push((*i, u, *w));
         u += w + GAP;
     }
-    let keys: Vec<isize> = shown.iter().map(|t| glide_key(t, &cfg.dock_pinned)).collect();
+    let keys: Vec<isize> = glide_keys(&shown, &cfg.dock_pinned);
     {
         let mut all = vec![(PILL_START, pu), (PILL_END, pu + inner + 12.0), (START, iu + at[1]), (LEFT, iu + at[0]), (RIGHT, iu + at[3])];
         let mut order = vec![start_w as isize, (lw > 0.0) as isize, (rw > 0.0) as isize];
@@ -1059,6 +1140,7 @@ fn render_view(a: &mut App, vi: usize) {
             let l = mapr(0.0, thick - 1.0, len, 1.0);
             c.rect(l.x, l.y, l.w, l.h, theme::border());
         } else if has_pill {
+            to_the_edge(c, edge, total, p0 + 6.0, p1 - p0 - 12.0, outer + thick / 2.0);
             dock_panel(c, pill, edge);
         }
         let mut ihits = Vec::new();
@@ -1069,6 +1151,7 @@ fn render_view(a: &mut App, vi: usize) {
             }
             if !bar_style {
                 let p = mapr(u, outer, w + 12.0, thick);
+                to_the_edge(c, edge, total, u + 6.0, w, outer + thick / 2.0);
                 dock_panel(c, p, edge);
             }
             for (k, r) in super::topbar::draw_row(c, items, u + 6.0, cross, &ictx, &mut ihits) {
@@ -1146,6 +1229,7 @@ fn render_view(a: &mut App, vi: usize) {
             let u = if !has_pill { pill_u(tile_max) } else if shelf_first { pu - 8.0 - shelf_w } else { pu + inner + 12.0 + 8.0 };
             let p = mapr(u, outer, shelf_w, thick);
             if !bar_style {
+                to_the_edge(c, edge, total, u, shelf_w, outer + thick / 2.0);
                 dock_panel(c, p, edge);
             }
             let on = |h: Option<Hit>| h == Some(Hit::Shelf);
@@ -1304,6 +1388,7 @@ fn render_view(a: &mut App, vi: usize) {
     if !v.hidden_for_fullscreen {
         let off = ((1.0 - reveal) * (thickness() + 4.0) * v.surf.scale) as i32;
         let (x, y) = super::topbar::slid(rest_px, edge, off);
+        v.surf.keep_on(super::screens::bounds(if vi == 0 { gdi::screen() } else { monitor }, off));
         v.surf.present(x - grown.0, y - grown.1, 1.0);
     }
     if moving {
@@ -1371,7 +1456,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = (util::hiword(wparam.0) as i16) > 0;
+    let up = super::config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
     use super::topbar::Hit as B;
     match hit_at(hwnd, pt.x, pt.y) {
         Some(Hit::Item(B::Ctl("volume") | B::Slide("volume") | B::Sound)) => super::quick::nudge("volume", up),
@@ -1381,10 +1466,16 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
 }
 
 fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
+    // While a button is held the pointer is followed past the dock too, where there is nothing on it.
+    let r = gdi::window_rect(hwnd);
+    if x < 0 || y < 0 || x >= r.right - r.left || y >= r.bottom - r.top {
+        return None;
+    }
+    let edge = super::config::get().dock_edge;
     with_app(|a| {
         let v = a.taskbar.view(hwnd)?;
-        let (dx, dy) = v.surf.dip(x, y);
-        v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(_, h)| *h)
+        let (dx, dy) = v.surf.spot(x, y);
+        hit_in(&v.hits, edge, dx, dy)
     })
     .flatten()
 }
@@ -1595,8 +1686,9 @@ fn tile_menu(dock: HWND, hit: Hit) {
     let own = super::pins::own_exe();
     let Some((key, pinned, window, windows, name, logo)) = with_app(|a| {
         let tb = &a.taskbar;
-        // The app's hidden minimized windows too: they can be brought back from here.
-        let all = all_tiles(tb, &pins, |_| true);
+        // The app's hidden minimized windows too: they can be brought back from here (from its pin, where every window has
+        // a tile of its own).
+        let all = if matches!(hit, Hit::Pin(_)) { apps(tb, &pins, |_| true) } else { all_tiles(tb, &pins, |_| true) };
         let tile = all.iter().find(|t| t.is(hit) || matches!(hit, Hit::Pin(i) if t.pin == Some(i)))?.clone();
         let id_of = |t: &Task| tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
         let key = tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| tile.task.as_ref().and_then(|t| super::pins::key_of(t.exe.as_deref(), id_of(t).as_deref(), &own)));
@@ -1615,7 +1707,11 @@ fn tile_menu(dock: HWND, hit: Hit) {
         return;
     };
     let n = windows.len();
+    // Pictures never show a window's title.
+    let separate = super::config::get().dock_separate_windows && !super::shots::active();
     let line = match (pinned, n) {
+        // Which of the app's windows it is.
+        (_, 1) if separate && !windows[0].title.is_empty() && windows[0].title != name => windows[0].title.clone(),
         (true, 0) => "Pinned · not open".to_string(),
         (true, 1) => "Pinned · 1 window".to_string(),
         (true, n) => format!("Pinned · {n} windows"),
@@ -1725,6 +1821,8 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
     const HSHELL_GETMINRECT: usize = 5;
     const HSHELL_REDRAW: usize = 6;
     const HSHELL_APPCOMMAND: usize = 12;
+    /// A window is on another screen now, however it got there: dragged, by Win+Shift+arrows, or by its program.
+    const HSHELL_MONITORCHANGED: usize = 16;
     const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
     const HSHELL_FLASH: usize = 0x8006;
     let h = HWND(lparam.0 as *mut _);
@@ -1767,6 +1865,7 @@ fn on_shell_hook(code: usize, lparam: LPARAM) {
             }
         }
         HSHELL_WINDOWDESTROYED | HSHELL_REDRAW => refresh_tasks_soon(),
+        HSHELL_MONITORCHANGED => window_moved(),
         HSHELL_APPCOMMAND => {
             // Only reaches us when no other shell took the key (Shell mode): the media and volume keys.
             let cmd = (util::hiword(lparam.0 as usize) & 0x0FFF) as u32;
@@ -1821,11 +1920,11 @@ fn on_tick() {
     if N.load(std::sync::atomic::Ordering::Relaxed) % 3 == 0 {
         refresh_tasks();
     }
-    // Re-read the slower status every 30 seconds.
+    // The slower status, where Windows does not tell of it.
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if n % 30 == 29 {
-        super::quick::refresh_async();
+        super::quick::status_tick(n / 30);
         super::follow_sound();
     }
     if n % 120 == 119 {
@@ -1897,7 +1996,9 @@ fn on_mail() {
             Mail::Quick(mut snap) => {
                 with_app(|a| {
                     snap.brightness = snap.brightness.or(a.taskbar.brightness);
-                    let new = a.quick.snapshot.as_ref() != Some(&snap) || a.taskbar.status.as_ref() != Some(&snap);
+                    // How long the battery lasts is another number each time, and nothing shows it but the open control centre.
+                    let same = |s: &Option<super::quick::Snapshot>| s.as_ref().is_some_and(|s| if a.quick.pres.open { *s == snap } else { s.looks_as(&snap) });
+                    let new = !same(&a.quick.snapshot) || !same(&a.taskbar.status);
                     a.taskbar.brightness = snap.brightness;
                     a.quick.snapshot = Some(snap.clone());
                     a.taskbar.status = Some(snap);
@@ -1924,9 +2025,37 @@ fn on_mail() {
     }
 }
 
-/// A tile dropped in front of another (none: at the end). A pinned app's tile moves its pin among the pins; another
-/// window moves among the windows.
-fn move_tile(h: Hit, before: Option<Hit>) {
+/// Puts `w` in front of `before`, or behind `after`, where one of them is among `mine`; false when neither is: it leaves
+/// them. Pure.
+fn put_beside(tasks: &mut Vec<Task>, mine: &[HWND], w: HWND, before: Option<HWND>, after: Option<HWND>) -> bool {
+    let near = |h: Option<HWND>| h.filter(|h| *h != w && mine.contains(h));
+    let (next, last) = (near(before), near(after));
+    let Some(from) = tasks.iter().position(|t| t.hwnd == w).filter(|_| next.is_some() || last.is_some()) else { return false };
+    let t = tasks.remove(from);
+    let at = |h: Option<HWND>| tasks.iter().position(|t| Some(t.hwnd) == h);
+    let to = at(next).or(at(last).map(|i| i + 1)).unwrap_or(from);
+    tasks.insert(to, t);
+    true
+}
+
+/// A tile dropped between two others (before none: at the end). A pinned app's tile moves its pin among the pins; another
+/// window moves among the windows. Where every window has a tile, one dropped beside another of its app changes places with
+/// those only; anywhere else its app's tiles go together, as on Windows' taskbar.
+fn move_tile(h: Hit, before: Option<Hit>, after: Option<Hit>) {
+    if let (true, Hit::Task(w)) = (super::config::get().dock_separate_windows, h) {
+        let window = |h: Option<Hit>| if let Some(Hit::Task(w)) = h { Some(w) } else { None };
+        let stays = with_app(|a| {
+            let mine = all_windows_of(a, h);
+            let stays = put_beside(&mut a.taskbar.tasks, &mine, w, window(before), window(after));
+            for v in a.taskbar.views.iter().filter(|_| stays) {
+                gdi::invalidate(v.hwnd);
+            }
+            stays
+        });
+        if stays == Some(true) {
+            return;
+        }
+    }
     let pins = super::config::get().dock_pinned.clone();
     let pin_of_hit = |a: &App, h: Hit| -> Option<usize> {
         match h {
@@ -2052,12 +2181,12 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             let dropped = with_app(|a| {
                 let Some(v) = a.taskbar.views.iter_mut().find(|v| v.hwnd == hwnd) else { return None };
                 match v.drag.take() {
-                    Some((h, _, _, true)) => Some((h, v.drop_before)),
+                    Some((h, _, _, true)) => Some((h, v.drop_before, v.drop_after)),
                     _ => None,
                 }
             })
             .flatten()
-            .map(|(h, before)| move_tile(h, before))
+            .map(|(h, before, after)| move_tile(h, before, after))
             .is_some();
             if dropped {
                 super::ghost::unwatch();
@@ -2175,7 +2304,7 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
     let (text, command) = with_app(|a| {
         // Win+1 to Win+0 go by the main dock's order.
         let nth = || {
-            let n = tiles(&a.taskbar, &c.dock_pinned, |_| true).iter().position(|t| t.is(hit) || t.hit == hit)?;
+            let n = apps(&a.taskbar, &c.dock_pinned, |t| !hidden(t)).iter().position(|t| t.is(hit) || t.hit == hit)?;
             super::commands::find(&format!("app-{}", n + 1)).map(|c| c.id)
         };
         Some(match hit {
@@ -2184,6 +2313,8 @@ fn tip(dock: HWND, hit: Hit) -> Option<super::tips::Tip> {
             Hit::Item(x) => super::topbar::say(a, x),
             Hit::Pin(i) => (super::pins::name(c.dock_pinned.get(i)?, &a.index), nth().unwrap_or("")),
             Hit::Task(_) if c.dock_previews => return None,
+            // Which of the app's windows it is.
+            Hit::Task(h) if c.dock_separate_windows => (a.taskbar.tasks.iter().find(|t| t.hwnd == h)?.title.clone(), nth().unwrap_or("")),
             Hit::Task(h) => {
                 let t = a.taskbar.tasks.iter().find(|t| t.hwnd == h)?;
                 let id = a.taskbar.app_ids.get(&(h.0 as isize)).cloned().flatten();
@@ -2218,6 +2349,16 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
                 place(hwnd, shell, false);
             }
+            LRESULT(0)
+        }
+        // On its screen, or that screen's scaling is another one now.
+        WM_DPICHANGED => {
+            let fits = with_app(|a| {
+                let v = a.taskbar.view(hwnd)?;
+                let t = if super::config::get().dock_edge.vertical() { v.rest.right - v.rest.left } else { v.rest.bottom - v.rest.top };
+                Some(t == gdi::px_on(&v.monitor, thickness() as i32))
+            });
+            if fits == Some(Some(true)) { gdi::invalidate(hwnd) } else { super::ui_call(super::place_bars) }
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -2358,6 +2499,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             super::itemdrag::let_go();
             LRESULT(0)
         }
+        // A device came or went (DBT_DEVNODES_CHANGED).
+        WM_DEVICECHANGE => {
+            if wparam.0 == 7 {
+                super::quick::follow_status();
+            }
+            LRESULT(1)
+        }
         WM_POWERBROADCAST => {
             if wparam.0 == PBT_APMPOWERSTATUSCHANGE as usize {
                 battery_changed();
@@ -2389,6 +2537,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 None => {}
             }
             LRESULT(1)
+        }
+        // In the middle of a drawing, by which it moved: what is asked of the app now is not answered, and the dock would be put
+        // back where it shows, and stay there.
+        WM_DPICHANGED if with_app(|_| ()).is_none() => {
+            super::ui_call(super::place_bars);
+            LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
@@ -2437,6 +2591,14 @@ pub fn tile_of(exe: &str) -> Option<(i32, i32)> {
     Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
 }
 
+/// The same for one window's (it may be one tile with others of its app).
+pub fn tile_of_window(w: isize) -> Option<(i32, i32)> {
+    let hit = Hit::Task(HWND(w as *mut _));
+    let hit = with_app(|a| tiles(&a.taskbar, &super::config::get().dock_pinned, |_| true).into_iter().find(|t| t.is(hit)).map(|t| (a.taskbar.hwnd, t.hit))).flatten()?;
+    let r = tile_rect(hit.0, hit.1)?;
+    Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+}
+
 /// Draws it now, for what needs to know where things are on it (and `selftest speed`).
 pub fn draw_now() {
     with_app(|a| a.taskbar.away = None);
@@ -2471,6 +2633,68 @@ mod gesture_tests {
     }
 
     #[test]
+    fn what_is_on_the_dock_reaches_the_screens_edge() {
+        let w = |n: usize| Hit::Task(HWND(n as *mut _));
+        // Two tiles 11 in from the edge (islands), then 6 (the bar), on a dock 60 thick; a pixel at 125% is 0.8.
+        for edge in super::super::config::EDGES.map(|e| e.0) {
+            for v in [11.0, 6.0] {
+                let hits = [(map(edge, 60.0, 100.0, v, 40.0, 40.0), w(1)), (map(edge, 60.0, 146.0, v, 40.0, 40.0), Hit::Search)];
+                // The middle of the pixel `d` in from the edge, `u` along.
+                let at = |u: f32, d: f32| {
+                    let p = map(edge, 60.0, u, d, 0.0, 0.0);
+                    hit_in(&hits, edge, p.x, p.y)
+                };
+                for d in [0.4, 4.0, 30.0] {
+                    assert_eq!([at(120.0, d), at(143.0, d), at(150.0, d), at(300.0, d)], [Some(w(1)), None, Some(Hit::Search), None], "{edge:?}, {v} in, {d} from the edge");
+                }
+                assert_eq!(at(120.0, 55.0), None, "{edge:?}: not on the inner side");
+            }
+            // Two above each other: at the edge it is the outer one, and each has its own place.
+            let two = [(map(edge, 60.0, 100.0, 30.0, 20.0, 18.0), w(1)), (map(edge, 60.0, 100.0, 12.0, 20.0, 18.0), w(2))];
+            let at = |d: f32| {
+                let p = map(edge, 60.0, 110.0, d, 0.0, 0.0);
+                hit_in(&two, edge, p.x, p.y)
+            };
+            assert_eq!([at(0.4), at(20.0), at(40.0)], [Some(w(2)), Some(w(2)), Some(w(1))], "{edge:?}");
+        }
+    }
+
+    #[test]
+    fn an_island_can_be_pressed_at_the_edge_and_nothing_beside_it() {
+        let _held = draw::tests::LOOK.lock();
+        for (edge, total, len) in [(Edge::Bottom, 250.0, 360.0), (Edge::Top, 250.0, 360.0), (Edge::Left, 360.0, 250.0), (Edge::Right, 360.0, 250.0)] {
+            for scale in [1.0, 1.25, 1.5, 1.75] {
+                // One island, 5 in from the edge and 52 thick, from 20 to 120 of the dock.
+                let px = draw::tests::pixels(scale, |c| {
+                    to_the_edge(c, edge, total, 26.0, 88.0, 5.0 + 26.0);
+                    dock_panel(c, map(edge, total, 20.0, 5.0, 100.0, 52.0), edge);
+                });
+                let (w, h) = ((360.0 * scale) as i32, (250.0 * scale) as i32);
+                // How much there is of the pixel `d` pixels in from the edge.
+                let seen = |u: f32, d: i32| {
+                    let u = (u * scale) as i32;
+                    let (x, y) = match edge {
+                        Edge::Bottom => (u, h - 1 - d),
+                        Edge::Top => (u, d),
+                        Edge::Left => (d, u),
+                        Edge::Right => (w - 1 - d, u),
+                    };
+                    px[((y * w + x) * 4 + 3) as usize]
+                };
+                for d in 0..(20.0 * scale) as i32 {
+                    let gap = [26.5, 40.0, 70.0, 113.0].map(|u| seen(u, d));
+                    assert!(gap.iter().all(|a| *a > 0), "{edge:?} at {scale}, {d} px in: {gap:?}");
+                    assert_eq!([150.0, len - 10.0].map(|u| seen(u, d)), [0, 0], "{edge:?} at {scale}: clicks go through beside it");
+                }
+                // Nobody sees it: where the island has no shadow, the least a pixel can have.
+                if edge != Edge::Bottom {
+                    assert_eq!(seen(70.0, 0), 1, "{edge:?} at {scale}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn drops_find_their_end_of_the_dock() {
         let pill = Some((400.0, 600.0));
         assert_eq!(drop_zone(50.0, 1000.0, pill), 5);
@@ -2489,12 +2713,54 @@ mod gesture_tests {
     }
 
     #[test]
+    fn a_window_changes_places_with_its_own_apps() {
+        let w = |n: usize| HWND(n as *mut _);
+        // 1, 2 and 4 are one app's, 3 and 5 others'.
+        let mine = [w(1), w(2), w(4)];
+        let put = |n: usize, before: Option<usize>, after: Option<usize>| {
+            let mut tasks: Vec<Task> = (1..=5).map(|n| Task { hwnd: w(n), title: String::new(), pid: 1, exe: None, minimized: false }).collect();
+            let stays = put_beside(&mut tasks, &mine, w(n), before.map(w), after.map(w));
+            (stays, tasks.iter().map(|t| t.hwnd.0 as usize).collect::<Vec<_>>())
+        };
+        assert_eq!(put(4, Some(1), None), (true, vec![4, 1, 2, 3, 5]));
+        assert_eq!(put(4, Some(2), Some(1)), (true, vec![1, 4, 2, 3, 5]));
+        assert_eq!(put(1, Some(3), Some(4)), (true, vec![2, 3, 4, 1, 5]), "behind its app's last");
+        assert_eq!(put(1, None, Some(5)), (false, vec![1, 2, 3, 4, 5]), "away from them: the app moves");
+        assert_eq!(put(1, Some(3), Some(5)), (false, vec![1, 2, 3, 4, 5]));
+    }
+
+    #[test]
+    fn several_tiles_of_a_pin_glide_apart() {
+        let t = |n: usize, pin| Tile { hit: Hit::Task(HWND(n as *mut _)), task: None, windows: Vec::new(), pin };
+        let pins = ["a.exe".to_string(), "b.exe".to_string()];
+        let k = glide_keys(&[t(1, Some(0)), t(2, Some(0)), t(3, Some(1)), t(4, None), t(5, None)], &pins);
+        assert!((0..5).all(|i| k[..i].iter().all(|o| *o != k[i])), "{k:?}");
+        // The first keeps the pin's, which it had before the app was started.
+        assert_eq!(k[0], glide_keys(&[Tile { hit: Hit::Pin(0), ..t(1, Some(0)) }], &pins)[0]);
+    }
+
+    #[test]
     fn a_new_title_does_not_redraw_the_dock() {
         let t = |n: usize, title: &str, minimized| Task { hwnd: HWND(n as *mut _), title: title.into(), pid: 1, exe: None, minimized };
         let was = [t(1, "Song one", false), t(2, "Mail", false)];
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn a_window_on_another_screen_changes_docks() {
+        let t = |n: usize| Task { hwnd: HWND(n as *mut _), title: String::new(), pid: 1, exe: None, minimized: false };
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let main = r(0, 0, 1920, 1080);
+        let list = [t(1), t(2)];
+        // Beside, below, above, to the left; larger ones too.
+        for other in [r(1920, 0, 4480, 1440), r(0, 1080, 1920, 2160), r(-300, -1440, 2260, 0), r(-1080, -400, 0, 1520)] {
+            assert!(!same_docks((&list, &[main, main]), (&list, &[main, other])) && !same_docks((&list, &[main, other]), (&list, &[main, main])));
+            assert!(same_docks((&list, &[main, other]), (&list, &[main, other])));
+        }
+        assert!(same_docks((&list, &[]), (&list, &[])), "every dock shows them all");
+        assert!(!same_docks((&list, &[]), (&list, &[main, main])), "from now on each its own");
     }
 
     #[test]

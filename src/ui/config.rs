@@ -57,6 +57,9 @@ pub struct Config {
     pub weather_place: String,
     pub weather_at: String,
     pub fahrenheit: bool,
+    // [scroll]
+    /// Scrolling turns volume and brightness the other way: up is quieter and darker. Lists and pages scroll as ever.
+    pub reverse_levels: bool,
     // [calendar]
     /// Calendars of other programs, only read: .ics files or https addresses.
     pub calendars: Vec<String>,
@@ -86,6 +89,8 @@ pub struct Config {
     pub dock_windows: String,
     /// Minimized windows are left off the dock (Alt+Tab and Task View still have them).
     pub dock_hide_minimized: bool,
+    /// Every window has a tile of its own, instead of one for all of its app's.
+    pub dock_separate_windows: bool,
     /// The shelf, where dragged files wait: "auto" (its tile shows while files are dragged to the dock and while it holds
     /// some), "always" or "off".
     pub dock_shelf: String,
@@ -99,6 +104,8 @@ pub struct Config {
     pub dock_instant: bool,
     /// "small", "medium" or "large".
     pub dock_size: String,
+    /// Items that can stand above each other on the dock do: the processor and the memory, and two rows of small tray icons.
+    pub dock_two_rows: bool,
     /// "windows", "search" or "image".
     pub start_button: String,
     pub start_image: String,
@@ -133,6 +140,9 @@ pub struct Config {
     // [dock]
     /// Apps kept on the dock, in order: a program's path, or a Store app's ID (`Publisher.App_hash!App`).
     pub dock_pinned: Vec<String>,
+    // [desktop]
+    /// A right click on the empty desktop opens Hull's own menu; false: Windows'.
+    pub desktop_menu: bool,
     // [clipboard]
     /// Keep what is copied (texts and pictures), to paste again from Win+V.
     pub clipboard_history: bool,
@@ -272,7 +282,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 39] = [
+pub const BAR_ITEMS: [(&str, &str); 40] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -302,6 +312,7 @@ pub const BAR_ITEMS: [(&str, &str); 39] = [
     ("record", "Screen recording"),
     ("color-picker", "Colour picker"),
     ("lock", "Lock screen"),
+    ("battery", "Battery"),
     ("cpu", "Processor"),
     ("memory", "Memory"),
     ("disk", "Disk space"),
@@ -316,7 +327,7 @@ pub const BAR_ITEMS: [(&str, &str); 39] = [
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 32] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 33] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -337,6 +348,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 32] = [
     ("record", SM),
     ("color-picker", SM),
     ("lock", SM),
+    ("battery", MS),
     ("awake", SM),
     ("search", SM),
     ("cpu", MSL),
@@ -563,6 +575,7 @@ impl Default for Config {
             weather_place: String::new(),
             weather_at: String::new(),
             fahrenheit: false,
+            reverse_levels: false,
             calendars: Vec::new(),
             remind: 10,
             limit_emails: false,
@@ -577,6 +590,8 @@ impl Default for Config {
             dock_all_monitors: false,
             dock_windows: "all".into(),
             dock_hide_minimized: false,
+            dock_separate_windows: false,
+            dock_two_rows: false,
             dock_shelf: "auto".into(),
             dock_shelf_keep: false,
             bar_all_monitors: false,
@@ -632,6 +647,7 @@ impl Default for Config {
             take_win_keys: true,
             take_banners: true,
             take_osd: true,
+            desktop_menu: false,
         }
     }
 }
@@ -674,6 +690,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.dock_all_monitors = d.dock_all_monitors;
             c.dock_windows = d.dock_windows;
             c.dock_hide_minimized = d.dock_hide_minimized;
+            c.dock_separate_windows = d.dock_separate_windows;
+            c.dock_two_rows = d.dock_two_rows;
             c.dock_shelf = d.dock_shelf;
             c.dock_shelf_keep = d.dock_shelf_keep;
             c.dock_attention = d.dock_attention;
@@ -703,7 +721,10 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.tray_order = d.tray_order;
             c.item_sizes = d.item_sizes;
         }
-        "control" => c.controls = d.controls,
+        "control" => {
+            c.controls = d.controls;
+            c.reverse_levels = d.reverse_levels;
+        }
         "island" => c.island = d.island,
         "day" | "extras" | "weather" | "calendar" => {
             c.weather_place = d.weather_place;
@@ -743,6 +764,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_win_keys = d.take_win_keys;
             c.take_banners = d.take_banners;
             c.take_osd = d.take_osd;
+            c.desktop_menu = d.desktop_menu;
         }
         "about" | "updates" => c.updates = d.updates,
         _ => return false,
@@ -816,6 +838,12 @@ impl Config {
         if all.contains(&size) && all.first() != Some(&size) {
             self.item_sizes.push(format!("{item}:{}", SIZES.iter().find(|s| s.0 == size).map(|s| s.1).unwrap_or("s")));
         }
+    }
+
+    /// How far the wheel or two fingers turn a volume or a brightness that were scrolled by `delta`: more is louder and
+    /// brighter. Pure.
+    pub fn turn(&self, delta: i32) -> i32 {
+        if self.reverse_levels { -delta } else { delta }
     }
 
     /// Which accounts' limits are read.
@@ -907,6 +935,8 @@ impl Config {
         o += &format!("pinned = {}   # apps before all others while nothing is typed: right-click one in the search\npinned_size = {}   # small, medium, large\n", l(&self.search_pinned), q(&self.search_pinned_size));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
+        o += "\n[scroll]\n";
+        o += &format!("reverse_levels = {}   # true: scrolling up turns volume and brightness down\n", b(self.reverse_levels));
         o += "\n[calendar]\n";
         o += &format!("calendars = {}   # .ics files or https addresses, only read\nremind = {}   # minutes before an event; 0: never\n", l(&self.calendars), self.remind);
         o += "\n[limits]\n";
@@ -920,6 +950,8 @@ impl Config {
         o += &format!("all_monitors = {}   # a dock on every screen\n", b(self.dock_all_monitors));
         o += &format!("windows = {}   # with a dock on every screen: all, here (only that screen's windows)\n", q(&self.dock_windows));
         o += &format!("hide_minimized = {}   # true: minimized windows are not on the dock\n", b(self.dock_hide_minimized));
+        o += &format!("separate_windows = {}   # true: a tile for every window, not one for each app\n", b(self.dock_separate_windows));
+        o += &format!("two_rows = {}   # true: the processor above the memory, tray icons in two rows (not with small tiles)\n", b(self.dock_two_rows));
         o += &format!("shelf = {}   # where dragged files wait: auto (there when needed), always, off\nshelf_keep = {}   # true: what is dragged out of it stays on it too\n", q(&self.dock_shelf), b(self.dock_shelf_keep));
         o += &format!("attention = {}   # a window that wants you lights its tile up\n", b(self.dock_attention));
         o += &format!("size = {}   # small, medium, large\nstart_button = {}   # windows, search, hull, image, none\nstart_image = {}\n", q(&self.dock_size), q(&self.start_button), q(&self.start_image));
@@ -942,6 +974,8 @@ impl Config {
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
         o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
+        o += "\n[desktop]\n";
+        o += &format!("menu = {}   # true: a right click on the empty desktop opens Hull's own menu; Windows' is its last row\n", b(self.desktop_menu));
         o += "\n[clipboard]\n";
         o += &format!("history = {}   # Win+V lists what was copied\n", b(self.clipboard_history));
         o += &format!("max_entries = {}   # 10 to 1000; pinned ones do not count\nkeep_days = {}   # 0: always; pinned ones stay\n", self.clipboard_items, self.clipboard_days);
@@ -1108,6 +1142,7 @@ impl Config {
                 ("weather", "place") => c.weather_place = s,
                 ("weather", "at") => c.weather_at = s,
                 ("weather", "fahrenheit") => c.fahrenheit = flag(),
+                ("scroll", "reverse_levels") => c.reverse_levels = flag(),
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
                 ("limits", "emails") => c.limit_emails = flag(),
@@ -1121,6 +1156,8 @@ impl Config {
                 ("dock", "all_monitors") => c.dock_all_monitors = flag(),
                 ("dock", "windows") if s == "all" || s == "here" => c.dock_windows = s,
                 ("dock", "hide_minimized") => c.dock_hide_minimized = flag(),
+                ("dock", "separate_windows") => c.dock_separate_windows = flag(),
+                ("dock", "two_rows") => c.dock_two_rows = flag(),
                 ("dock", "shelf") if ["auto", "always", "off"].contains(&s.as_str()) => c.dock_shelf = s,
                 ("dock", "shelf_keep") => c.dock_shelf_keep = flag(),
                 ("topbar", "all_monitors") => c.bar_all_monitors = flag(),
@@ -1157,6 +1194,7 @@ impl Config {
                 ("state", "airplane_off") => c.airplane_off = arr(),
                 ("state", "settings_width") => c.settings_size.0 = v.parse().unwrap_or(880).clamp(600, 4000),
                 ("state", "settings_height") => c.settings_size.1 = v.parse().unwrap_or(700).clamp(360, 4000),
+                ("desktop", "menu") => c.desktop_menu = flag(),
                 ("clipboard", "history") => c.clipboard_history = flag(),
                 ("clipboard", "max_entries") => c.clipboard_items = v.parse().unwrap_or(c.clipboard_items).clamp(10, 1000),
                 ("picker", "format") if super::picker::FORMATS.contains(&s.as_str()) => c.picker_format = s,
@@ -1489,10 +1527,12 @@ mod tests {
         c.dock_align = "start".into();
         c.dock_apps = false;
         (c.dock_hide_minimized, c.dock_preview_minimized) = (true, true);
+        (c.dock_separate_windows, c.dock_two_rows) = (true, true);
         c.three_click = "control".into();
         c.swipes[3] = "volume-down".into();
         c.corners = "round".into();
         c.keep_awake = true;
+        c.desktop_menu = true;
         c.airplane = true;
         c.airplane_off = vec!["wifi".into()];
         c.settings_size = (1000, 800);
@@ -1506,6 +1546,7 @@ mod tests {
         c.search_pinned = vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(), r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe".into()];
         c.search_pinned_size = "large".into();
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
+        c.reverse_levels = true;
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
         (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
         assert_eq!(Config::parse(&c.to_toml()), c);
@@ -1519,6 +1560,16 @@ mod tests {
         assert_eq!(c.background, 0x141417, "a short hex is ignored");
         assert_eq!(c.right, vec!["bell".to_string(), "status".to_string()]);
         assert!(c.takeover && !c.take_alt_tab, "a part off keeps the rest");
+        assert!(!c.desktop_menu, "the desktop is Windows' own until somebody says otherwise");
+    }
+
+    #[test]
+    fn scrolling_turns_levels_either_way() {
+        let old = Config::parse("[popups]\nosd = \"top\"\n");
+        assert!(!old.reverse_levels, "a file from before it has it off");
+        assert_eq!((old.turn(120), old.turn(-7)), (120, -7));
+        let c = Config::parse("[scroll]\nreverse_levels = true\n");
+        assert_eq!((c.turn(120), c.turn(-7), c.turn(0)), (-120, 7, 0));
     }
 
     #[test]
@@ -1613,6 +1664,11 @@ mod tests {
         assert_eq!((c.item_size("cpu"), c.item_size("wifi")), (Size::Large, Size::Small), "not a size it has");
         c.set_item_size("cpu", Size::Medium);
         assert!(c.item_sizes.is_empty(), "as it comes: nothing to write down");
+        assert_eq!((sizes_offered("battery"), c.item_size("battery")), (vec![Size::Small, Size::Medium], Size::Medium), "with its number, as in the button");
+        c.set_item_size("battery", Size::Small);
+        c.set_zone("battery", Some(4));
+        let read = Config::parse(&c.to_toml());
+        assert_eq!((read.zone_of("battery"), read.item_size("battery")), (Some(4), Size::Small));
         for (id, sizes) in ITEM_SIZES {
             assert!(BAR_ITEMS.iter().any(|b| b.0 == id) && sizes.len() > 1, "{id}");
         }

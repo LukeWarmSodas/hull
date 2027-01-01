@@ -61,7 +61,8 @@ pub fn is_task(hwnd: HWND) -> bool {
         let has_size = rc.right > rc.left && rc.bottom > rc.top;
         let minimized = IsIconic(hwnd).as_bool();
         let title_empty = GetWindowTextLengthW(hwnd) == 0;
-        is_task_style(visible, is_cloaked(hwnd), !owner.is_invalid(), ex, title_empty, has_size, minimized)
+        // Whether it is cloaked last: the desktop's compositor answers that, and most windows are none by their style.
+        is_task_style(visible, false, !owner.is_invalid(), ex, title_empty, has_size, minimized) && !is_cloaked(hwnd)
     }
 }
 
