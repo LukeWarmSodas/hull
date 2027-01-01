@@ -50,6 +50,57 @@ fn dock_panel(c: &mut draw::Canvas, r: R) {
     c.panel_close(r.x, r.y, r.w, r.h, draw::dock_island(r.w, r.h));
 }
 
+/// The start button in `sr`: Windows' four panes, a search glass, Hull's logo or the user's picture. On the dock (`tile`) it is
+/// a tile like the apps'; on the top bar it is a picture among the items, lit by the bar as they are.
+pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc<sys::image::Image>>, open: bool, hover: bool, tile: bool) {
+    let s_on = open || hover;
+    let col = if s_on { theme::text() } else { theme::text_2() };
+    if !tile {
+        // As large as the tray's pictures, and the icons as the other items' are: open, the bar lights what is behind them.
+        let sq = R::new(sr.cx() - 8.0, sr.cy() - 8.0, 16.0, 16.0);
+        match (kind, img) {
+            ("hull", _) => c.keel(sq, theme::icon()),
+            ("image", Some(img)) => c.image(img, sq, if img.shaped() { 0.0 } else { sq.w * draw::LOGO_CORNER }, 1.0),
+            ("search", _) => c.icon(icon::SEARCH, sr.cx(), sr.cy(), 15.0, col, 1.8),
+            _ => c.icon(icon::WINDOWS, sr.cx(), sr.cy(), 15.0, col, 1.8),
+        }
+        return;
+    }
+    let g = (sr.w * 0.5).round();
+    // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
+    let full = |c: &mut Canvas| {
+        if s_on {
+            c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if open { 0.18 } else { 0.09 }));
+        }
+    };
+    match (kind, img) {
+        ("hull", _) => {
+            c.keel(sr, theme::icon());
+            full(c);
+        }
+        ("image", Some(img)) => {
+            c.image(img, sr, if img.shaped() { 0.0 } else { sr.w * draw::LOGO_CORNER }, 1.0);
+            full(c);
+        }
+        (b, _) => {
+            c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
+            if b == "search" {
+                c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
+            } else {
+                c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if open { theme::accent() } else { col }, 1.8);
+            }
+        }
+    }
+}
+
+/// How long a tile takes to dim or to brighten: as long as its light takes to go.
+const DIM_MS: u32 = 200;
+
+/// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
+fn dimmed(by: f32) -> f32 {
+    1.0 - 0.45 * by.clamp(0.0, 1.0)
+}
+
 /// Between the dock and the screen's edge.
 fn outer_gap(c: &super::config::Config) -> f32 {
     if c.dock_is_bar() { 0.0 } else { 5.0 }
@@ -211,6 +262,8 @@ pub struct DockView {
     pub hover: Option<Hit>,
     pressed: Option<Hit>,
     lift: HashMap<isize, Tween>,
+    /// How far each tile is dimmed, its app's windows all minimized (0 to 1): it goes there over a moment.
+    dim: HashMap<isize, Tween>,
     pub surf: Surface,
     hidden_for_fullscreen: bool,
     /// Its strip on the screen while it shows, and its window's corner then (higher, with room for tiles to grow), in pixels.
@@ -341,6 +394,7 @@ impl DockView {
             hover: None,
             pressed: None,
             lift: HashMap::new(),
+            dim: HashMap::new(),
             surf: Surface::new(hwnd),
             hidden_for_fullscreen: false,
             rest: RECT::default(),
@@ -375,6 +429,8 @@ pub struct Taskbar {
     pub shellhook_msg: u32,
     pub taskbar_created_msg: u32,
     pub volume: Option<sys::audio::Volume>,
+    /// What Windows calls the output that is used.
+    pub output: Option<String>,
     pub brightness: Option<u8>,
     pub status: Option<super::quick::Snapshot>,
     pub toast_count: usize,
@@ -432,6 +488,7 @@ impl Taskbar {
             shellhook_msg,
             taskbar_created_msg,
             volume: None,
+            output: None,
             brightness: None,
             status: None,
             toast_count: 0,
@@ -597,7 +654,7 @@ pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     with_app(|a| {
         let views = &a.taskbar.views;
         let v = views.iter().find(|v| same(&v.monitor, s)).or(views.first())?;
-        let r = if item == "start" || item == "shelf" && cfg.zone_of("shelf").is_none() {
+        let r = if matches!(item, "start" | "shelf") && cfg.zone_of(item).is_none() {
             let want = if item == "start" { Hit::Search } else { Hit::Shelf };
             v.hits.iter().find(|(_, h)| *h == want)?.0
         } else {
@@ -749,6 +806,7 @@ pub fn refresh_tasks() {
         for v in &mut a.taskbar.views {
             // Pinned tiles (negative keys) stay.
             v.lift.retain(|k, _| *k < 0 || alive.contains(k));
+            v.dim.retain(|k, _| *k < 0 || alive.contains(k));
         }
         a.mru.retain(|h| alive.contains(&(h.0 as isize)));
         FIRST_TASK.store(list.first().map(|t| t.hwnd.0 as isize).unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
@@ -811,6 +869,7 @@ pub fn pins_changed() {
         a.taskbar.pin_pics.retain(|k, _| pins.contains(k));
         for v in &mut a.taskbar.views {
             v.lift.retain(|k, _| *k >= 0);
+            v.dim.retain(|k, _| *k >= 0);
         }
         refresh_badges(a);
         for v in &a.taskbar.views {
@@ -941,13 +1000,15 @@ fn render(a: &mut App) {
     if away.is_some() && away == a.taskbar.away {
         return;
     }
+    // What changed meanwhile has changed already when it comes out.
+    let unseen = a.taskbar.away.is_some();
     a.taskbar.away = away;
     for i in 0..a.taskbar.views.len() {
-        render_view(a, i);
+        render_view(a, i, unseen);
     }
 }
 
-fn render_view(a: &mut App, vi: usize) {
+fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
     let reveal = a.dock_reveal.value();
@@ -1008,7 +1069,8 @@ fn render_view(a: &mut App, vi: usize) {
     let rw = super::topbar::row_width(&cfg.dock_right, &ictx);
     let flw = super::topbar::row_width(&cfg.dock_far_left, &ictx);
     let frw = super::topbar::row_width(&cfg.dock_far_right, &ictx);
-    let start_w = if cfg.start_button == "none" { 0.0 } else { tile_max };
+    // The start button is beside the apps unless it is one of the items (`[dock] left`, `[topbar] left` and the rest).
+    let start_w = if cfg.start_by_apps() { tile_max } else { 0.0 };
     // What the far ends leave for the apps' pill.
     let side = if bar_style { 0.0 } else { 8.0 };
     let room = |w: f32| if w > 0.0 { w + 12.0 + 8.0 } else { 0.0 };
@@ -1118,8 +1180,15 @@ fn render_view(a: &mut App, vi: usize) {
             if target > 0.5 { tw.to(target, 260, Curve::Settle) } else { tw.to(target, 200, Curve::Out) }
         }
         moving |= !tw.done();
+        // A tile dims when its app's windows are all minimized, and brightens when one is back: over a moment. A new tile
+        // starts as it is.
+        let dim = if !t.windows.is_empty() && t.windows.iter().all(|w| w.minimized) { 1.0 } else { 0.0 };
+        let dw = v.dim.entry(k).or_insert_with(|| Tween::new(dim));
+        if unseen { dw.set(dim) } else { dw.to(dim, DIM_MS, Curve::Out) }
+        moving |= !dw.done();
     }
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
+    let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
     let mut hits = Vec::new();
     let mut item_slots: Vec<(usize, usize, R)> = Vec::new();
@@ -1238,36 +1307,8 @@ fn render_view(a: &mut App, vi: usize) {
         if start_w > 0.0 {
             // The start button: Windows' four panes, a search glass, or the user's picture.
             let sr = mapr(iu + at[1] + glide.off(START), outer + 6.0, sizes[0], sizes[0]);
-            let s_on = launcher_open || hover == Some(Hit::Search);
             let press = if pressed == Some(Hit::Search) { 0.97 } else { 1.0 };
-            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| {
-                let col = if s_on { theme::text() } else { theme::text_2() };
-                let g = (tile_max * 0.5).round();
-                // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
-                let full = |c: &mut Canvas| {
-                    if s_on {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if launcher_open { 0.18 } else { 0.09 }));
-                    }
-                };
-                match (cfg.start_button.as_str(), &start_img) {
-                    ("hull", _) => {
-                        c.keel(sr, theme::icon());
-                        full(c);
-                    }
-                    ("image", Some(img)) => {
-                        c.image(img, sr, if img.shaped() { 0.0 } else { sr.w * draw::LOGO_CORNER }, 1.0);
-                        full(c);
-                    }
-                    (b, _) => {
-                        c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if launcher_open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
-                        if b == "search" {
-                            c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
-                        } else {
-                            c.icon(icon::WINDOWS, sr.cx(), sr.cy(), g * 1.1, if launcher_open { theme::accent() } else { col }, 1.8);
-                        }
-                    }
-                }
-            });
+            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| draw_start(c, sr, &cfg.start_button, start_img.as_ref(), launcher_open, hover == Some(Hit::Search), true));
             hits.push((sr, Hit::Search));
         }
         if tasks.is_empty() {
@@ -1294,7 +1335,6 @@ fn render_view(a: &mut App, vi: usize) {
             let tile = r.w;
             let hit = tl.hit;
             let active = tl.windows.iter().any(|t| t.hwnd == fg);
-            let minimized = !tl.windows.is_empty() && tl.windows.iter().all(|t| t.minimized);
             let several = tl.windows.len() > 1;
             let menu_on = lit == Some(hit);
             let asks = !active && tl.windows.iter().any(|t| wants.contains(&(t.hwnd.0 as isize)));
@@ -1317,16 +1357,17 @@ fn render_view(a: &mut App, vi: usize) {
                     c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), col);
                 }
                 let isz = (tile * 0.72).round();
-                let op = if minimized { 0.55 } else { 1.0 } * come.min(1.0);
+                let op = dimmed(dims[i]) * come.min(1.0);
                 let own = tl.task.as_ref().map(|t| pics.get(&(t.hwnd.0 as isize)).cloned());
                 // On its way: nothing yet, rather than a letter that turns into a picture.
                 let pinned = tl.pin.and_then(|p| cfg.dock_pinned.get(p)).map(|k| pin_pics.get(k).cloned());
                 let coming = matches!(own, Some(None)) || own.is_none() && matches!(pinned, Some(None));
                 let pic = own.flatten().flatten().or_else(|| pinned.flatten().flatten());
-                match pic {
+                // The same for a picture, a letter and Hull's logo.
+                c.veiled(op, |c| match pic {
                     // Hull Settings: its logo, in the chosen colour.
                     _ if tl.task.as_ref().is_some_and(|t| util::class_name(t.hwnd) == "HullSettings") => c.keel(R::new(r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, isz), theme::icon()),
-                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, op),
+                    Some(p) => c.picture(&p, r.cx() - isz / 2.0, r.cy() - isz / 2.0, isz, 1.0),
                     None if coming => {}
                     None => {
                         let name = match (&tl.task, tl.pin.and_then(|p| cfg.dock_pinned.get(p))) {
@@ -1336,7 +1377,7 @@ fn render_view(a: &mut App, vi: usize) {
                         };
                         c.letter_tile(&name, r.inset(5.0), 8.0);
                     }
-                }
+                });
                 // Unread notifications: a dot at the logo's corner, ringed in the dock's colour so it reads over the logo.
                 if badges.get(&tile_key(hit)).is_some_and(|n| *n > 0) {
                     let d = (tile * 0.1).clamp(3.5, 4.5);
@@ -1351,7 +1392,7 @@ fn render_view(a: &mut App, vi: usize) {
             let mark = |u: f32, w: f32| mapr(u - w / 2.0, outer + 3.5 - if bar_style { 1.5 } else { 0.0 }, w, 3.0);
             let dot = |c: &mut Canvas, u: f32| {
                 let m = mark(u, 3.2);
-                c.circle(m.cx(), m.cy(), 1.6, if minimized { theme::dim() } else { theme::muted() });
+                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::dim(), dims[i]));
             };
             if asks {
                 let m = mark(u, 12.0);
@@ -1813,11 +1854,66 @@ fn tile_menu(dock: HWND, hit: Hit) {
     super::menu::open((name, line, logo.map(super::menu::Mark::Picture)), e, super::menu::At::Bar(anchor), pick, closed);
 }
 
+const HSHELL_GETMINRECT: usize = 5;
+
+/// What `HSHELL_GETMINRECT` points to: the window, and where its button is (16-bit numbers, as Windows has them here).
+#[repr(C)]
+struct MinRect {
+    hwnd: HWND,
+    left: i16,
+    top: i16,
+    right: i16,
+    bottom: i16,
+}
+
+/// The four numbers Windows takes for a place on the screen. Pure.
+fn shorts(r: &RECT) -> [i16; 4] {
+    [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+}
+
+/// Where the window `w` has its tile, in screen pixels: on the dock of its screen, or another's. One whose tile is not there
+/// while it is minimized (`hide_minimized`) belongs to the middle of the apps. None: no dock shows apps.
+fn tile_place(a: &App, w: HWND) -> Option<RECT> {
+    let c = super::config::get();
+    if !c.dock_apps {
+        return None;
+    }
+    // Its app's windows have one tile.
+    let tile = all_tiles(&a.taskbar, &c.dock_pinned, |_| true).into_iter().find(|t| t.windows.iter().any(|x| x.hwnd == w))?;
+    let on = |v: &DockView| v.hits.iter().find(|(_, h)| matches!(h, Hit::Task(x) if tile.windows.iter().any(|t| t.hwnd == *x))).map(|(r, _)| to_screen(v, *r));
+    let screen = gdi::monitor_of(w);
+    let docks = &a.taskbar.views;
+    let here = docks.iter().find(|v| same(&v.monitor, &screen));
+    here.and_then(on).or_else(|| docks.iter().find_map(on)).or_else(|| here.or(docks.first()).filter(|v| v.pill_seen()).map(|v| to_screen(v, middle(v.pill))))
+}
+
+/// A square in the middle of the apps' pill, as large as a tile. Pure.
+fn middle(pill: R) -> R {
+    let side = (pill.w.min(pill.h) - 12.0).max(1.0);
+    R::new(pill.cx() - side / 2.0, pill.cy() - side / 2.0, side, side)
+}
+
+/// Answers `HSHELL_GETMINRECT` with the window's tile. Explorer's own taskbar, hidden as it is, has answered with where its
+/// button would be (the middle of the screen's bottom); Hull is asked after it, and what it writes is what Windows uses.
+/// False: the window has no tile, and Explorer's answer stands.
+fn min_rect(lparam: LPARAM) -> bool {
+    // Windows sends this one and waits for the answer. What was posted (by any program: the message has a name) points to
+    // nothing of Hull's, and reading there would end it.
+    let info = lparam.0 as *mut MinRect;
+    if info.is_null() || unsafe { InSendMessageEx(None) } == ISMEX_NOSEND {
+        return false;
+    }
+    let w = unsafe { (*info).hwnd };
+    let Some(r) = with_app(|a| tile_place(a, w)).flatten() else { return false };
+    let [left, top, right, bottom] = shorts(&r);
+    unsafe { *info = MinRect { hwnd: w, left, top, right, bottom } };
+    true
+}
+
 fn on_shell_hook(code: usize, lparam: LPARAM) {
     const HSHELL_WINDOWCREATED: usize = 1;
     const HSHELL_WINDOWDESTROYED: usize = 2;
     const HSHELL_WINDOWACTIVATED: usize = 4;
-    const HSHELL_GETMINRECT: usize = 5;
     const HSHELL_REDRAW: usize = 6;
     const HSHELL_APPCOMMAND: usize = 12;
     /// A window is on another screen now, however it got there: dragged, by Win+Shift+arrows, or by its program.
@@ -1897,6 +1993,7 @@ fn on_tick() {
         super::watch_config();
     }
     super::beside_work_area();
+    super::autohide::tick();
     // The control centre asks by itself while open, for how far it has got.
     if !with_app(|a| a.quick.pres.open).unwrap_or(false) {
         super::quick::follow_media(N.load(std::sync::atomic::Ordering::Relaxed));
@@ -2015,6 +2112,8 @@ fn on_mail() {
             Mail::StartImage(path, img) => with_app(|a| {
                 a.taskbar.start_image = img.map(|i| (path, i));
                 gdi::invalidate(a.taskbar.hwnd);
+                // The start button may be on the top bar. Every screen's is drawn with the main one.
+                gdi::invalidate(a.topbar.hwnd);
             })
             .unwrap_or(()),
             Mail::Media(m) => super::quick::on_media(m),
@@ -2370,7 +2469,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     let (shellhook, created) = with_app(|a| (a.taskbar.shellhook_msg, a.taskbar.taskbar_created_msg)).unwrap_or((0, 0));
     if msg != 0 && msg == shellhook {
         on_shell_hook(wparam.0, lparam);
-        return LRESULT(0);
+        // Windows asks where a window that is minimized or brought back has its button: it flies there.
+        return LRESULT((wparam.0 == HSHELL_GETMINRECT && min_rect(lparam)) as isize);
     }
     if msg != 0 && msg == created {
         // Explorer (re)made its taskbar, and a new one knows no strips: ask for every dock's and bar's again, and hide its
@@ -2746,6 +2846,15 @@ mod gesture_tests {
     }
 
     #[test]
+    fn a_minimized_apps_tile_is_dimmed_to_a_little_over_half() {
+        assert_eq!(dimmed(0.0), 1.0);
+        assert!((dimmed(1.0) - 0.55).abs() < 1e-6);
+        // On the way, between the two; never past them.
+        assert!(dimmed(0.5) < 1.0 && dimmed(0.5) > 0.55);
+        assert_eq!(dimmed(2.0), dimmed(1.0));
+    }
+
+    #[test]
     fn a_window_on_another_screen_changes_docks() {
         let t = |n: usize| Task { hwnd: HWND(n as *mut _), title: String::new(), pid: 1, exe: None, minimized: false };
         let r = |left, top, right, bottom| RECT { left, top, right, bottom };
@@ -2758,6 +2867,24 @@ mod gesture_tests {
         }
         assert!(same_docks((&list, &[]), (&list, &[])), "every dock shows them all");
         assert!(!same_docks((&list, &[]), (&list, &[main, main])), "from now on each its own");
+    }
+
+    #[test]
+    fn a_place_on_the_screen_is_told_in_sixteen_bits() {
+        assert_eq!(shorts(&RECT { left: 425, top: 5, right: 462, bottom: 38 }), [425, 5, 462, 38]);
+        // A screen above or to the left of the main one has places below zero.
+        assert_eq!(shorts(&RECT { left: -1920, top: -2160, right: -1883, bottom: -2127 }), [-1920, -2160, -1883, -2127]);
+        assert_eq!(shorts(&RECT { left: 40000, top: -40000, right: 0, bottom: 0 }), [i16::MAX, i16::MIN, 0, 0]);
+        assert_eq!(std::mem::size_of::<MinRect>(), std::mem::size_of::<HWND>() + 8);
+    }
+
+    #[test]
+    fn a_window_with_no_tile_belongs_to_the_middle_of_the_apps() {
+        let m = middle(R::new(100.0, 4.0, 400.0, 56.0));
+        assert_eq!((m.x, m.y, m.w, m.h), (278.0, 10.0, 44.0, 44.0));
+        // Down a side.
+        let m = middle(R::new(4.0, 100.0, 56.0, 400.0));
+        assert_eq!((m.x, m.y, m.w, m.h), (10.0, 278.0, 44.0, 44.0));
     }
 
     #[test]

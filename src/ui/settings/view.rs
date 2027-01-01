@@ -623,6 +623,9 @@ impl Page<'_> {
             (Tool::Claude, Link::Can) => ("Claude Code can tell Hull its limits, with a paid plan", &[("Connect", Ctl::Found(i, true))]),
             (Tool::Claude, Link::Ours) => ("Connected. Ask it something in a terminal to see its limits", &[("Disconnect", Ctl::Found(i, true))]),
             (Tool::Claude, _) => ("Claude Code has another status line; put Hull's in its place", &[("Copy", Ctl::Found(i, true)), ("Open file", Ctl::Found(i, false))]),
+            (Tool::Antigravity, Link::Can) => ("Its command line tool, agy, can tell Hull its limits", &[("Connect", Ctl::Found(i, true))]),
+            (Tool::Antigravity, Link::Ours) => ("Connected. Ask agy something in a terminal to see its limits", &[("Disconnect", Ctl::Found(i, true))]),
+            (Tool::Antigravity, _) => ("It has another status line; put Hull's in its place", &[("Copy", Ctl::Found(i, true)), ("Open file", Ctl::Found(i, false))]),
             (Tool::Codex, Link::Ours) => ("Nothing yet. Its limits show once you have used it", &[("Remove", Ctl::Found(i, true))]),
             (Tool::Codex, _) => ("Its limits are on this PC already", &[("Add", Ctl::Found(i, true))]),
         };
@@ -1184,7 +1187,7 @@ impl Page<'_> {
     /// What can be added to the one that is chosen.
     fn adder(&mut self, c: &mut Canvas, y: f32) -> f32 {
         let to = if self.s.dock { "Add to the dock" } else { "Add to the top bar" };
-        let of = |ids: &[&'static str]| -> Vec<_> { ids.iter().copied().filter(|id| self.cfg.zone_of(id).is_none() && model::offered(id)).map(|id| (model::item_label(id).to_string(), topbar::icon_of(id), Ctl::Add(id))).collect() };
+        let of = |ids: &[&'static str]| -> Vec<_> { ids.iter().copied().filter(|id| self.cfg.zone_of(id).is_none() && model::offered(&self.cfg, id)).map(|id| (model::item_label(id).to_string(), topbar::icon_of(id), Ctl::Add(id))).collect() };
         let groups: Vec<_> = ADDS.iter().map(|(name, ids)| (*name, of(ids))).filter(|g| !g.1.is_empty()).collect();
         let mut y = y + 12.0;
         if groups.is_empty() {
@@ -1310,7 +1313,11 @@ impl Page<'_> {
                     let col = if on { theme::on_accent() } else { theme::text() };
                     let fade = if away { 0.3 } else { 1.0 };
                     c.rrect(r.x, r.y, r.w, r.h, round::CHIP, back.alpha(fade));
-                    c.icon(topbar::icon_of(id), r.cx(), r.cy(), r.w * 0.56, col.alpha(fade), 1.6);
+                    if id == "start" && self.cfg.start_button == "hull" {
+                        c.veiled(fade, |c| c.keel(r.inset(r.w * 0.2), theme::icon()));
+                    } else {
+                        c.icon(topbar::icon_of(id), r.cx(), r.cy(), r.w * 0.56, col.alpha(fade), 1.6);
+                    }
                     self.add(r, Ctl::Item(id));
                 }
                 Part::Start => {
@@ -1319,9 +1326,7 @@ impl Page<'_> {
                     }
                     match self.cfg.start_button.as_str() {
                         "hull" => c.app_mark(r),
-                        "search" => c.icon(icon::SEARCH, r.cx(), r.cy(), r.w * 0.6, theme::text(), 1.8),
-                        "image" => c.icon(icon::PERSON, r.cx(), r.cy(), r.w * 0.6, theme::text(), 1.8),
-                        _ => c.icon(icon::WINDOWS, r.cx(), r.cy(), r.w * 0.6, theme::text(), 1.8),
+                        kind => c.icon(topbar::start_icon(kind), r.cx(), r.cy(), r.w * 0.6, theme::text(), 1.8),
                     }
                     self.add(r, Ctl::Start);
                 }

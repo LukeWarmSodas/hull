@@ -1025,6 +1025,7 @@ pub fn shot() {
             place(limits::Tool::Claude, r"C:\Users\ana\.claude-lab", false, "lab@mail.example", limits::Link::Can),
             place(limits::Tool::Claude, r"C:\Users\ana\.claude-old", false, "", limits::Link::Other),
             place(limits::Tool::Codex, r"C:\Users\ana\.codex-work", false, "", limits::Link::Can),
+            place(limits::Tool::Antigravity, r"C:\Users\ana\.gemini\antigravity-cli", true, "", limits::Link::Can),
         ];
         x.in_use = InUse { mic: vec!["Video call".into()], camera: vec!["Video call".into()] };
         x.timer = Some(Timer { ends: 0, total: 1500, held: Some(1123), name: "Tea".into() });
@@ -1032,7 +1033,7 @@ pub fn shot() {
     });
 }
 
-/// Five plans of four companies, for a picture.
+/// Six plans of five companies, for a picture.
 pub fn shot_five() {
     with_app(|a| {
         let w = |label: &str, used, h: i64| limits::Window { label: label.into(), used, resets: Some(limits::unix_now() + h * 3600) };
@@ -1043,6 +1044,7 @@ pub fn shot_five() {
             acc(limits::CODEX, "Codex", "", "Plus", vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)]),
             acc("opencode.json", "OpenCode", "", "Go", vec![w("5 h", 0.35, 1), w("7 d", 0.51, 96)]),
             acc("gemini.json", "Gemini", "", "AI Pro", vec![w("24 h", 0.18, 9)]),
+            acc("antigravity-00000003.json", "Antigravity", "ana.smith@mail.example", "Pro", vec![w("Gemini 5 h", 0.24, 3), w("Gemini 7 d", 0.58, 82), w("Claude GPT 7 d", 0.05, 82)]),
         ];
         super::quick::redraw(a);
     });

@@ -1117,8 +1117,8 @@ fn enter() {
     }
 }
 
-/// Changes something about Claude Code's settings away from the window, and says how it went.
-fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+/// Changes something about the settings of Claude Code or Antigravity away from the window, and says how it went.
+fn with_theirs(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
     super::spawn("hull-limits-change", move || {
         let r = f();
         super::ui_call(move || {
@@ -1133,9 +1133,9 @@ fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send
 
 /// Takes an account away. The files of other programs stay: they are only not read any more.
 fn forget(a: limits::Account) {
-    if limits::is_claude(&a.id) {
+    if limits::is_claude(&a.id) || limits::is_antigravity(&a.id) {
         let c = config::get().limits_choice();
-        return with_claude("Removed", move || limits::forget_claude(&a, &c));
+        return with_theirs("Removed", move || limits::forget_written(&a, &c));
     }
     forget_place(&a.id);
 }
@@ -1157,17 +1157,20 @@ fn forget_place(id: &str) {
 fn found(p: limits::Place, first: bool) {
     use limits::{Link, Tool};
     match (p.tool, p.link) {
-        (Tool::Claude, Link::Can) => with_claude("Connected. Ask Claude Code something in a terminal", move || {
-            crate::cli::refresh_launcher();
-            limits::connect(&p.folder)
-        }),
-        (Tool::Claude, Link::Ours) => with_claude("Disconnected", move || limits::disconnect(&p.folder)),
-        (Tool::Claude, _) if first => {
+        (Tool::Claude | Tool::Antigravity, Link::Can) => {
+            let done = if p.tool == Tool::Claude { "Connected. Ask Claude Code something in a terminal" } else { "Connected. Ask agy something in a terminal" };
+            with_theirs(done, move || {
+                crate::cli::refresh_launcher();
+                limits::connect(&p.folder, p.tool)
+            })
+        }
+        (Tool::Claude | Tool::Antigravity, Link::Ours) => with_theirs("Disconnected", move || limits::disconnect(&p.folder, p.tool)),
+        (Tool::Claude | Tool::Antigravity, _) if first => {
             let hwnd = with_app(|a| a.settings.hwnd).unwrap_or_default();
-            let ok = crate::sys::clip::write(hwnd, &limits::status_line());
+            let ok = crate::sys::clip::write(hwnd, &limits::status_line(p.tool));
             super::island::hint(icon::CLIPBOARD, if ok { "Copied. Put it where statusLine is now" } else { "Another program holds the clipboard" });
         }
-        (Tool::Claude, _) => super::opening::program("notepad.exe".into(), format!("\"{}\"", limits::claude_settings(&p.folder).display())),
+        (Tool::Claude | Tool::Antigravity, _) => super::opening::program("notepad.exe".into(), format!("\"{}\"", limits::settings_file(&p.folder).display())),
         (Tool::Codex, Link::Ours) => forget_place(&p.id()),
         (Tool::Codex, _) => {
             let id = p.id();
