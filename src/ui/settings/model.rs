@@ -1082,6 +1082,7 @@ mod tests {
 
     #[test]
     fn the_search_finds_reversed_scrolling() {
+        let _held = crate::ui::draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
