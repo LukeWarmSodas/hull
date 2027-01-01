@@ -2474,7 +2474,7 @@ fn view_of(a: &App) -> View {
         limit_emails: config::get().limit_emails,
         limits_busy: a.extras.limits_busy,
         update: super::update::offer().filter(|_| !q.editing),
-        limit_waits: a.extras.places.iter().any(|p| p.tool == sys::limits::Tool::Claude && p.link == sys::limits::Link::Ours),
+        limit_waits: a.extras.places.iter().find(|p| p.tool != sys::limits::Tool::Codex && p.link == sys::limits::Link::Ours).map(|p| p.tool),
     }
 }
 

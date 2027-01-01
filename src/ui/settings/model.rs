@@ -59,7 +59,7 @@ pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
     ("This PC", &["cpu", "memory", "network", "disk", "battery", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
-    ("Parts of Hull", &["search", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
+    ("Parts of Hull", &["search", "start", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];
 
 /// A page by its id, or by the one it had.
@@ -108,9 +108,13 @@ pub fn size_names(c: &Config, id: &str) -> Vec<&'static str> {
     config::sizes_offered(id).into_iter().map(|s| config::size_word(c, id, s)).collect()
 }
 
-/// Whether an item is offered on this PC: a battery only where there is one.
-pub fn offered(id: &str) -> bool {
-    id != "battery" || crate::sys::status::battery().is_some()
+/// Whether an item is offered: a battery only on a PC that has one, the start button only where it is not switched off.
+pub fn offered(c: &Config, id: &str) -> bool {
+    match id {
+        "battery" => crate::sys::status::battery().is_some(),
+        "start" => c.start_button != "none",
+        _ => true,
+    }
 }
 
 pub fn item_label(id: &str) -> &'static str {
@@ -221,6 +225,7 @@ pub fn waits(p: &Place, accounts: &[Account]) -> bool {
         && match p.tool {
             Tool::Claude => !accounts.iter().any(|a| limits::is_claude(&a.id) && a.email.eq_ignore_ascii_case(&p.email)),
             Tool::Codex => !accounts.iter().any(|a| a.id == p.id()),
+            Tool::Antigravity => !accounts.iter().any(|a| limits::is_antigravity(&a.id)),
         }
 }
 
@@ -651,6 +656,9 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     }
     v.push(Row::Head("Start button"));
     v.push(seg("start_button", "Start button", "What the first tile shows. It opens the search palette. Hull's logo and a picture fill the whole tile.", "logo windows picture image"));
+    if c.start_button != "none" {
+        v.push(set(Kind::Place, "start", "Move the start button to", "Among the other items, on the top bar or at an end of the dock. Off: it stays beside the apps.", "start button item add place move left centre right corner logo"));
+    }
     if c.start_button == "image" {
         let name = if c.start_image.is_empty() { "PNG, JPEG, ICO or BMP.".to_string() } else { util::file_name(&c.start_image).to_string() };
         v.push(set(Kind::Button("Choose…"), "choose_image", "Its picture", name, "image logo start"));
@@ -909,7 +917,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf") && (offered(b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf" | "start") && (offered(c, b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {
@@ -926,7 +934,7 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                     false
                 }
                 Row::Looks => has(&format!("theme themes look {}", LOOKS.iter().map(|l| l.name).collect::<Vec<_>>().join(" ")), q),
-                Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex openai anthropic usage add remove", q),
+                Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex antigravity openai anthropic google gemini usage add remove", q),
                 Row::Controls => has("controls control centre quick settings add remove", q),
                 Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { s.info.as_str() } else { "" }), q),
                 Row::Key(i) => {
@@ -1084,10 +1092,13 @@ mod tests {
         assert!(!waits(&claude, &[a("claude-0123abcd.json", "Ana@b.example")]));
         assert!(!waits(&p(Tool::Codex, true, "", Link::Ours), &[a("codex", "")]) && waits(&p(Tool::Codex, false, "", Link::Ours), &[a("codex", "")]));
         assert!(!waits(&p(Tool::Claude, true, "", Link::Can), &[]), "not connected");
+        let agy = p(Tool::Antigravity, true, "", Link::Ours);
+        assert!(waits(&agy, &[a("codex", ""), a("claude.json", "")]) && !waits(&agy, &[a("antigravity-0123abcd.json", "ana@b.example")]));
     }
 
     #[test]
     fn the_search_finds_reversed_scrolling() {
+        let _held = crate::ui::draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);

@@ -123,6 +123,8 @@ pub enum Hit {
     Battery,
     Bell,
     Search,
+    /// The start button, where it is one of the items.
+    Start,
     Media,
     Clock,
     App,
@@ -157,6 +159,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
             if config::get().zone_of("clock").is_some() { "clock" } else { "island" }
         }
         Hit::Search => "search",
+        Hit::Start => "start",
         Hit::Media => "media",
         Hit::More => "tray",
         Hit::Awake => "awake",
@@ -171,6 +174,15 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
     })
 }
 
+/// The start button's icon, by what it shows (`start_button`). Hull's logo is no icon: where it can be drawn, it is.
+pub fn start_icon(kind: &str) -> &'static str {
+    match kind {
+        "search" => icon::SEARCH,
+        "image" => icon::PERSON,
+        _ => icon::WINDOWS,
+    }
+}
+
 /// An item's icon, for what is dragged.
 pub fn icon_of(item: &str) -> &'static str {
     match item {
@@ -178,6 +190,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "app" => icon::WINDOW,
         "island" | "clock" => icon::CLOCK,
         "search" => icon::SEARCH,
+        "start" => start_icon(&config::get().start_button),
         "media" => icon::PLAY,
         "tray" => icon::CHEVRON_UP,
         "awake" => icon::CUP,
@@ -696,6 +709,8 @@ pub struct Ctx {
     bright: Option<u8>,
     /// The shelf, when it is an item here.
     shelf: Option<super::shelf::Tile>,
+    /// The user's picture for the start button, when that is what it shows.
+    start_image: Option<std::sync::Arc<sys::image::Image>>,
 }
 
 impl Ctx {
@@ -1094,6 +1109,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
         "search" => worded("search"),
+        "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
             Some(m) if !m.title.is_empty() => match cx.size("media") {
@@ -1235,6 +1251,17 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let (hv, pr) = is(Hit::Search);
             button(c, cx, slot, hv, pr, cx.launcher_open, |c| with_word(c, cx, "search", slot, |c, x| c.icon(icon::SEARCH, x, slot.cy(), 15.0, theme::text_2(), 1.8)));
             hits.push((slot, Hit::Search));
+        }
+        "start" => {
+            let (hv, pr) = is(Hit::Start);
+            let f = |c: &mut draw::Canvas| super::taskbar::draw_start(c, slot, &cx.cfg.start_button, cx.start_image.as_ref(), cx.launcher_open, hv, cx.on_dock);
+            if cx.on_dock {
+                // A tile, as beside the apps.
+                c.with_transform(if pr { 0.97 } else { 1.0 }, slot.cx(), slot.cy(), 0.0, 0.0, f);
+            } else {
+                button(c, cx, slot, hv, pr, cx.launcher_open, f);
+            }
+            hits.push((slot, Hit::Start));
         }
         "media" => {
             let Some(m) = &cx.media else { return };
@@ -1512,6 +1539,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
         bright: a.taskbar.brightness,
         shelf: cfg.zone_of("shelf").filter(|z| (*z > 2) == on_dock).map(|_| super::shelf::item(a)),
+        start_image: a.taskbar.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone()),
         cfg,
     }
 }
@@ -1979,15 +2007,15 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::More => ("Hidden icons".into(), ""),
         Hit::Awake => ("Keep awake".into(), "awake"),
         Hit::Net => (a.taskbar.status.as_ref().and_then(|s| s.network.as_ref()).map(|n| if n.internet { n.name.clone() } else { format!("{}\nNo internet", n.name) }).unwrap_or_else(|| "Not connected".into()), "control"),
-        Hit::Sound => (volume_said(a.taskbar.volume), "control"),
+        Hit::Sound => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
         Hit::Battery | Hit::Ctl("battery") => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
-        Hit::Search => ("Search".into(), "search"),
+        Hit::Search | Hit::Start => ("Search".into(), "search"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
-        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume), "control"),
+        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
         Hit::Skip(next) => (if next { "Next track" } else { "Previous track" }.into(), if next { "next" } else { "previous" }),
         Hit::Slide(id) => (label(id), "control"),
         Hit::Live(id) => (super::island::part_said(a, id), ""),
@@ -1999,13 +2027,11 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
     }
 }
 
-/// Pure.
-fn volume_said(v: Option<sys::audio::Volume>) -> String {
-    match v {
-        Some(v) if v.muted => "Volume: muted".into(),
-        Some(v) => format!("Volume {:.0}%", v.level * 100.0),
-        None => "No sound output".into(),
-    }
+/// "Volume 40%", and where it plays on a line of its own: "Headphones (Realtek(R) Audio)". Pure.
+fn volume_said(v: Option<sys::audio::Volume>, output: Option<&str>) -> String {
+    let Some(v) = v else { return "No sound output".into() };
+    let level = if v.muted { "Volume: muted".into() } else { format!("Volume {:.0}%", v.level * 100.0) };
+    output.map(|o| format!("{level}\n{o}")).unwrap_or(level)
 }
 
 /// A tray icon's own tip, else its program's name.
@@ -2052,6 +2078,9 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         }
         Hit::Shelf if right => super::shelf::tile_menu(super::screens::panel_anchor(&[])),
         Hit::Shelf => super::shelf::toggle(),
+        // The start button does what it does beside the apps: the search, and the power menu on a right click.
+        Hit::Start if right => super::power_menu::toggle(None),
+        Hit::Start => super::launcher::toggle(),
         _ if right => super::item_menu::for_item(item_of(hit).unwrap_or("tray"), super::screens::panel_anchor(&[])),
         Hit::Awake if !right => super::quick::run("awake"),
         Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle(),
@@ -2891,6 +2920,7 @@ mod tests {
 
     #[test]
     fn what_a_charge_means() {
+        let _held = draw::tests::LOOK.lock();
         // Text is measured, and each test has a thread of its own.
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
@@ -2950,6 +2980,7 @@ mod tests {
             tells: vec![("cpu", tell("41%")), ("memory", tell("63%"))],
             bright: None,
             shelf: None,
+            start_image: None,
             cfg: std::rc::Rc::new(cfg),
         }
     }
@@ -3035,6 +3066,15 @@ mod tests {
         for (n, last) in [(5, (1, 2)), (6, (1, 3)), (2, (1, 1))] {
             assert_eq!(Grid::of(n, Some(19.0)).place(n), last, "{n} icons");
         }
+    }
+
+    #[test]
+    fn the_volume_says_where_it_plays() {
+        let v = |muted| Some(sys::audio::Volume { level: 0.4, muted });
+        assert_eq!(volume_said(v(false), Some("Headphones (USB)")), "Volume 40%\nHeadphones (USB)");
+        assert_eq!(volume_said(v(true), Some("Headphones (USB)")), "Volume: muted\nHeadphones (USB)");
+        assert_eq!(volume_said(v(false), None), "Volume 40%", "its name is not known");
+        assert_eq!(volume_said(None, None), "No sound output");
     }
 
     #[test]

@@ -518,9 +518,11 @@ fn follow_volume_of(id: Option<String>) {
     drop(VOLUME.with(|v| v.take()));
     let sub = id.as_ref().and_then(|_| sys::audio::follow(h, WM_HULL_VOLUME).map_err(|e| crate::log!("volume events: {e}")).ok());
     let vol = id.as_ref().and_then(|_| sys::audio::get());
+    let name = id.as_deref().and_then(sys::mixer::output_name);
     VOLUME.with(|v| *v.borrow_mut() = (id, sub));
     with_app(|a| {
         a.taskbar.volume = vol;
+        a.taskbar.output = name;
         gdi::invalidate(a.quick.hwnd);
         gdi::invalidate(a.topbar.hwnd);
         gdi::invalidate(a.taskbar.hwnd);
@@ -1094,7 +1096,7 @@ pub fn place_bars() {
 /// Nothing shows on the dock now.
 fn dock_empty(a: &App) -> bool {
     let c = config::get();
-    !shelf::stays(a) && (c.dock_is_empty() || (c.start_button == "none" && (3..config::ZONE_COUNT).all(|z| c.zone(z).is_empty()) && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
+    !shelf::stays(a) && (c.dock_is_empty() || (c.dock_is_apps() && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
 }
 
 /// The dock or the bar came to hold nothing, or something again: hidden, or back with its strip.
