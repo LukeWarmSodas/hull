@@ -174,6 +174,15 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
     })
 }
 
+/// The start button's icon, by what it shows (`start_button`). Hull's logo is no icon: where it can be drawn, it is.
+pub fn start_icon(kind: &str) -> &'static str {
+    match kind {
+        "search" => icon::SEARCH,
+        "image" => icon::PERSON,
+        _ => icon::WINDOWS,
+    }
+}
+
 /// An item's icon, for what is dragged.
 pub fn icon_of(item: &str) -> &'static str {
     match item {
@@ -181,7 +190,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "app" => icon::WINDOW,
         "island" | "clock" => icon::CLOCK,
         "search" => icon::SEARCH,
-        "start" => icon::WINDOWS,
+        "start" => start_icon(&config::get().start_button),
         "media" => icon::PLAY,
         "tray" => icon::CHEVRON_UP,
         "awake" => icon::CUP,
@@ -695,8 +704,8 @@ pub struct Ctx {
     bright: Option<u8>,
     /// The shelf, when it is an item here.
     shelf: Option<super::shelf::Tile>,
-    /// The start button, when it is an item here: what it shows (`start_button`), and the user's picture.
-    start: Option<(String, Option<std::sync::Arc<sys::image::Image>>)>,
+    /// The user's picture for the start button, when that is what it shows.
+    start_image: Option<std::sync::Arc<sys::image::Image>>,
 }
 
 impl Ctx {
@@ -1095,7 +1104,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
         "search" => worded("search"),
-        "start" if cx.start.is_some() => cx.one(),
+        "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
             Some(m) if !m.title.is_empty() => match cx.size("media") {
@@ -1239,13 +1248,13 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             hits.push((slot, Hit::Search));
         }
         "start" => {
-            let Some((kind, img)) = &cx.start else { return };
             let (hv, pr) = is(Hit::Start);
+            let f = |c: &mut draw::Canvas| super::taskbar::draw_start(c, slot, &cx.cfg.start_button, cx.start_image.as_ref(), cx.launcher_open, hv, cx.on_dock);
             if cx.on_dock {
                 // A tile, as beside the apps.
-                c.with_transform(if pr { 0.97 } else { 1.0 }, slot.cx(), slot.cy(), 0.0, 0.0, |c| super::taskbar::draw_start(c, slot, kind, img.as_ref(), cx.launcher_open, hv, true));
+                c.with_transform(if pr { 0.97 } else { 1.0 }, slot.cx(), slot.cy(), 0.0, 0.0, f);
             } else {
-                button(c, cx, slot, hv, pr, cx.launcher_open, |c| super::taskbar::draw_start(c, slot, kind, img.as_ref(), cx.launcher_open, hv, false));
+                button(c, cx, slot, hv, pr, cx.launcher_open, f);
             }
             hits.push((slot, Hit::Start));
         }
@@ -1525,7 +1534,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
         bright: a.taskbar.brightness,
         shelf: cfg.zone_of("shelf").filter(|z| (*z > 2) == on_dock).map(|_| super::shelf::item(a)),
-        start: cfg.zone_of("start").filter(|z| (*z > 2) == on_dock && cfg.start_button != "none").map(|_| (cfg.start_button.clone(), a.taskbar.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone()))),
+        start_image: a.taskbar.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone()),
         cfg,
     }
 }
@@ -2967,6 +2976,7 @@ mod tests {
             tells: vec![("cpu", tell("41%")), ("memory", tell("63%"))],
             bright: None,
             shelf: None,
+            start_image: None,
             cfg: std::rc::Rc::new(cfg),
         }
     }

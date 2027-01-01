@@ -108,9 +108,13 @@ pub fn size_names(c: &Config, id: &str) -> Vec<&'static str> {
     config::sizes_offered(id).into_iter().map(|s| config::size_word(c, id, s)).collect()
 }
 
-/// Whether an item is offered on this PC: a battery only where there is one.
-pub fn offered(id: &str) -> bool {
-    id != "battery" || crate::sys::status::battery().is_some()
+/// Whether an item is offered: a battery only on a PC that has one, the start button only where it is not switched off.
+pub fn offered(c: &Config, id: &str) -> bool {
+    match id {
+        "battery" => crate::sys::status::battery().is_some(),
+        "start" => c.start_button != "none",
+        _ => true,
+    }
 }
 
 pub fn item_label(id: &str) -> &'static str {
@@ -906,7 +910,7 @@ pub fn find(q: &str, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
 }
 
 fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
-    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf" | "start") && (offered(b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
+    let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf" | "start") && (offered(c, b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
     for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {
