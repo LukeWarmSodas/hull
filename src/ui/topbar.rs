@@ -2002,7 +2002,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::More => ("Hidden icons".into(), ""),
         Hit::Awake => ("Keep awake".into(), "awake"),
         Hit::Net => (a.taskbar.status.as_ref().and_then(|s| s.network.as_ref()).map(|n| if n.internet { n.name.clone() } else { format!("{}\nNo internet", n.name) }).unwrap_or_else(|| "Not connected".into()), "control"),
-        Hit::Sound => (volume_said(a.taskbar.volume), "control"),
+        Hit::Sound => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
         Hit::Battery | Hit::Ctl("battery") => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
         Hit::Search | Hit::Start => ("Search".into(), "search"),
@@ -2010,7 +2010,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
-        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume), "control"),
+        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
         Hit::Skip(next) => (if next { "Next track" } else { "Previous track" }.into(), if next { "next" } else { "previous" }),
         Hit::Slide(id) => (label(id), "control"),
         Hit::Live(id) => (super::island::part_said(a, id), ""),
@@ -2022,13 +2022,11 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
     }
 }
 
-/// Pure.
-fn volume_said(v: Option<sys::audio::Volume>) -> String {
-    match v {
-        Some(v) if v.muted => "Volume: muted".into(),
-        Some(v) => format!("Volume {:.0}%", v.level * 100.0),
-        None => "No sound output".into(),
-    }
+/// "Volume 40%", and where it plays on a line of its own: "Headphones (Realtek(R) Audio)". Pure.
+fn volume_said(v: Option<sys::audio::Volume>, output: Option<&str>) -> String {
+    let Some(v) = v else { return "No sound output".into() };
+    let level = if v.muted { "Volume: muted".into() } else { format!("Volume {:.0}%", v.level * 100.0) };
+    output.map(|o| format!("{level}\n{o}")).unwrap_or(level)
 }
 
 /// A tray icon's own tip, else its program's name.
@@ -3062,6 +3060,15 @@ mod tests {
         for (n, last) in [(5, (1, 2)), (6, (1, 3)), (2, (1, 1))] {
             assert_eq!(Grid::of(n, Some(19.0)).place(n), last, "{n} icons");
         }
+    }
+
+    #[test]
+    fn the_volume_says_where_it_plays() {
+        let v = |muted| Some(sys::audio::Volume { level: 0.4, muted });
+        assert_eq!(volume_said(v(false), Some("Headphones (USB)")), "Volume 40%\nHeadphones (USB)");
+        assert_eq!(volume_said(v(true), Some("Headphones (USB)")), "Volume: muted\nHeadphones (USB)");
+        assert_eq!(volume_said(v(false), None), "Volume 40%", "its name is not known");
+        assert_eq!(volume_said(None, None), "No sound output");
     }
 
     #[test]

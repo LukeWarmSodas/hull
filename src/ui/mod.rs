@@ -518,9 +518,11 @@ fn follow_volume_of(id: Option<String>) {
     drop(VOLUME.with(|v| v.take()));
     let sub = id.as_ref().and_then(|_| sys::audio::follow(h, WM_HULL_VOLUME).map_err(|e| crate::log!("volume events: {e}")).ok());
     let vol = id.as_ref().and_then(|_| sys::audio::get());
+    let name = id.as_deref().and_then(sys::mixer::output_name);
     VOLUME.with(|v| *v.borrow_mut() = (id, sub));
     with_app(|a| {
         a.taskbar.volume = vol;
+        a.taskbar.output = name;
         gdi::invalidate(a.quick.hwnd);
         gdi::invalidate(a.topbar.hwnd);
         gdi::invalidate(a.taskbar.hwnd);
