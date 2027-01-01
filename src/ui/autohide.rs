@@ -1,6 +1,12 @@
 //! Auto-hide for the dock and the top bar: with it on, a bar gives its strip back to other windows, slides off its edge,
 //! and slides back while the mouse touches that edge or is over the bar (or a panel opened from it is open).
 //!
+//! A bar can hide only for windows (`hide_for_windows`): it stays out while no window lies where it is, and slides away
+//! when one is moved or opened there, or fills the screen. Windows tells when to look (`look`): the window in front moved
+//! (dragged, maximized, snapped by a key), another came to the front, one opened or closed. Hull's own tick looks too, once
+//! a second, for a window behind that was moved by its program. While the bar is out with nothing under it, the pointer is
+//! not looked at.
+//!
 //! A bar with nothing on it is hidden the same way, with no edge to touch: it comes out only while something is being
 //! dragged, to take it. While something is dragged both bars are out, whatever the settings.
 //!
@@ -15,6 +21,7 @@
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{Curve, Tween};
@@ -23,6 +30,10 @@ use super::screens::Host;
 use super::{App, gdi, with_app};
 
 pub const TIMER_AUTOHIDE: usize = 41;
+/// Set when Windows tells of a window that moved: a moment later it is looked whether one lies where a bar is. A window being
+/// dragged says so many times a second.
+pub const TIMER_WINDOWS: usize = 43;
+const WINDOWS_MS: u32 = 60;
 
 /// What a strip has as its user data: whose it is.
 const DOCK: isize = 1;
@@ -94,6 +105,131 @@ thread_local! {
     static SLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The screen a full-screen app covers: no strips there.
     static FULL: std::cell::Cell<Option<RECT>> = const { std::cell::Cell::new(None) };
+    /// Whether a window lay where the dock is, and where the bar is, when it was last looked (`look`). Only for a bar that
+    /// hides for windows; false for the other.
+    static UNDER: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, false)) };
+    /// Hears moves of the windows of one thread, the one in front's: every program's would wake Hull for each move of the mouse.
+    static MOVES: std::cell::Cell<Option<(HWINEVENTHOOK, u32)>> = const { std::cell::Cell::new(None) };
+    /// A look is on its way (`TIMER_WINDOWS`).
+    static SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether two rectangles share a point. Pure.
+fn meet(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/// Whether one of `windows` lies in `strip`: one that shows on this desktop and is not minimized.
+fn window_in(strip: &RECT, windows: &[HWND]) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+    windows.iter().any(|h| unsafe {
+        if !IsWindowVisible(*h).as_bool() || IsIconic(*h).as_bool() {
+            return false;
+        }
+        // Its outline first, which has an unseen border around it to be resized by: most windows are nowhere near.
+        let mut r = RECT::default();
+        if GetWindowRect(*h, &mut r).is_err() || !meet(&r, strip) || crate::sys::tasks::is_cloaked(*h) {
+            return false;
+        }
+        // Then what is seen of it.
+        let mut seen = RECT::default();
+        if DwmGetWindowAttribute(*h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as *mut _, std::mem::size_of::<RECT>() as u32).is_err() {
+            seen = r;
+        }
+        meet(&seen, strip)
+    })
+}
+
+/// Whether the dock and the bar hide for windows only.
+fn for_windows(c: &super::config::Config) -> (bool, bool) {
+    (c.dock_auto_hide && c.dock_hide_for_windows, c.bar_auto_hide && c.bar_hide_for_windows)
+}
+
+/// Whether a window lies where the dock is, and where the bar is: asked only of one that hides for windows. With a dock or
+/// bar on every screen they come and go together, so the one on the pointer's screen is the one that counts.
+fn under(a: &App, c: &super::config::Config) -> (bool, bool) {
+    let (dock, bar) = for_windows(c);
+    if !dock && !bar {
+        return (false, false);
+    }
+    let windows: Vec<HWND> = a.taskbar.tasks.iter().map(|t| t.hwnd).collect();
+    let here = gdi::pointer_monitor();
+    let main = gdi::screen();
+    (
+        dock && window_in(&super::taskbar::rest_on(a, if c.dock_all_monitors { &here } else { &main }), &windows),
+        bar && window_in(&super::topbar::rest_on(a, if c.bar_all_monitors { &here } else { &main }), &windows),
+    )
+}
+
+unsafe extern "system" fn on_moved(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    // Not the caret or the pointer, which say the same.
+    if id_object == OBJID_WINDOW.0 && id_child == 0 && !hwnd.is_invalid() {
+        look_soon();
+    }
+}
+
+fn look_soon() {
+    if SOON.with(|s| s.replace(true)) {
+        return;
+    }
+    let set = with_app(|a| unsafe { SetTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS, WINDOWS_MS, None) } != 0);
+    // Hull was in the middle of something: the next move tries again.
+    if set != Some(true) {
+        SOON.with(|s| s.set(false));
+    }
+}
+
+/// Another window is in front: its moves are followed from now on, while a bar hides for windows.
+pub fn front_changed() {
+    let (dock, bar) = for_windows(&super::config::get());
+    follow_front(dock || bar);
+    if dock || bar {
+        look_soon();
+    }
+}
+
+fn follow_front(on: bool) {
+    let mut pid = 0;
+    let thread = if on { unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) } } else { 0 };
+    if MOVES.with(|m| m.get().map_or(0, |(_, t)| t)) == thread {
+        return;
+    }
+    unsafe {
+        if let Some((h, _)) = MOVES.with(|m| m.take()) {
+            let _ = UnhookWinEvent(h);
+        }
+        if thread != 0 {
+            let h = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_moved), pid, thread, WINEVENT_OUTOFCONTEXT);
+            if !h.is_invalid() {
+                MOVES.with(|m| m.set(Some((h, thread))));
+            }
+        }
+    }
+}
+
+/// `TIMER_WINDOWS`: once for each time it is set.
+pub fn on_timer() {
+    SOON.with(|s| s.set(false));
+    with_app(|a| unsafe {
+        let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_WINDOWS);
+    });
+    look();
+}
+
+/// Looks whether a window lies where a bar is that hides for windows; when that changed, the bar goes or comes.
+pub fn look() {
+    let c = super::config::get();
+    if for_windows(&c) == (false, false) {
+        return;
+    }
+    let changed = with_app(|a| {
+        let now = under(a, &c);
+        UNDER.with(|u| u.replace(now)) != now
+    });
+    if changed == Some(true) {
+        wake();
+        poll();
+    }
 }
 
 /// A full-screen app came to the front of a screen (or went).
@@ -234,6 +370,11 @@ pub fn tick() {
     }
 }
 
+/// Whether the pointer is looked at now, for the self-test.
+pub fn polling() -> bool {
+    POLLING.with(|p| p.get())
+}
+
 /// How often the pointer is looked at while a hidden bar is out, in ms: every frame for one that goes at once.
 fn pace() -> u32 {
     let c = super::config::get();
@@ -283,11 +424,16 @@ pub fn configure(a: &mut App) {
     let c = super::config::get();
     let (dock_empty, bar_empty) = super::config::empty();
     let (dock, bar) = (c.dock_auto_hide || dock_empty, c.bar_auto_hide || bar_empty);
-    for (r, on) in [(&mut a.dock_reveal, dock), (&mut a.bar_reveal, bar)] {
+    // One that hides for windows only stays where it is while there is none.
+    let lies = under(a, &c);
+    UNDER.with(|u| u.set(lies));
+    let smart = for_windows(&c);
+    let stays = (smart.0 && !lies.0 && !dock_empty, smart.1 && !lies.1 && !bar_empty);
+    for (r, on, stays) in [(&mut a.dock_reveal, dock, stays.0), (&mut a.bar_reveal, bar, stays.1)] {
         if r.enabled != on {
             r.enabled = on;
             r.out_since = None;
-            if on {
+            if on && !stays {
                 r.t.to(0.0, 160, Curve::Out);
             } else {
                 r.t.set(1.0);
@@ -305,6 +451,7 @@ pub fn configure(a: &mut App) {
             let _ = KillTimer(Some(a.taskbar.hwnd), TIMER_AUTOHIDE);
         }
     }
+    follow_front(smart.0 || smart.1);
 }
 
 /// The screen changed size: the strips follow.
@@ -337,6 +484,9 @@ pub fn poll() {
     let ds = if cfg.dock_all_monitors { here } else { gdi::screen() };
     let bs = if cfg.bar_all_monitors { here } else { gdi::screen() };
     let menu = super::trayhold::showing() || foreign_menu();
+    // A bar that hides for windows only is out while none lies where it is.
+    let (smart, lies) = (for_windows(&cfg), UNDER.with(|u| u.get()));
+    let (dock_clear, bar_clear) = (smart.0 && !lies.0 && !dock_empty, smart.1 && !lies.1 && !bar_empty);
     with_app(|a| {
         let dragging = dragging || a.topbar.dragging();
         // The bar an open panel belongs to stays as long as the panel.
@@ -349,7 +499,7 @@ pub fn poll() {
             let over = at_edge(&ds, cfg.dock_edge, &pt, 2) || (shown && at_edge(&ds, cfg.dock_edge, &pt, t));
             let keep = a.launcher.open || a.peek.showing() || host == Some(Host::Dock) || (shown && menu);
             held |= dragging || (!dock_empty && keep);
-            if a.dock_reveal.want(dragging || (!dock_empty && (over || keep)), cfg.dock_hide_delay, cfg.dock_instant) {
+            if a.dock_reveal.want(dragging || (!dock_empty && (over || keep || dock_clear)), cfg.dock_hide_delay, cfg.dock_instant) {
                 gdi::invalidate(a.taskbar.hwnd);
             }
         }
@@ -359,14 +509,15 @@ pub fn poll() {
             let over = at_edge(&bs, cfg.bar_edge, &pt, 2) || (shown && at_edge(&bs, cfg.bar_edge, &pt, t));
             let keep = host == Some(Host::Bar) || (shown && menu);
             held |= dragging || (!bar_empty && keep);
-            if a.bar_reveal.want(dragging || (!bar_empty && (over || keep)), cfg.bar_hide_delay, cfg.bar_instant) {
+            if a.bar_reveal.want(dragging || (!bar_empty && (over || keep || bar_clear)), cfg.bar_hide_delay, cfg.bar_instant) {
                 gdi::invalidate(a.topbar.hwnd);
                 gdi::invalidate(a.island.hwnd);
             }
         }
-        // Both hidden and still, the pointer away and nothing open that needs them: sleep until an edge is touched.
-        let still = |r: &Reveal| !r.enabled || (r.t.target() < 0.5 && r.t.done());
-        if still(&a.dock_reveal) && still(&a.bar_reveal) && !held {
+        // Both hidden and still, the pointer away and nothing open that needs them: sleep until an edge is touched. One
+        // that is out because no window lies there is as still: `look` wakes this when one does.
+        let still = |r: &Reveal, clear: bool| !r.enabled || (r.t.done() && (r.t.target() < 0.5 || clear));
+        if still(&a.dock_reveal, dock_clear) && still(&a.bar_reveal, bar_clear) && !held {
             sleep_(a);
             return;
         }
@@ -408,6 +559,17 @@ mod tests {
         assert_eq!(r.spot(rest, Edge::Top, 44), (0, -44), "a new screen size does not bring it back");
         r.enabled = false;
         assert_eq!(r.spot(rest, Edge::Top, 44), (0, 0));
+    }
+
+    #[test]
+    fn a_window_lies_where_a_bar_is_or_does_not() {
+        let dock = RECT { left: 0, top: 540, right: 1000, bottom: 600 };
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        assert!(meet(&r(0, 0, 1000, 600), &dock), "a maximized window, with no strip kept for the dock");
+        assert!(meet(&r(100, 300, 500, 541), &dock), "one row of it is enough");
+        assert!(!meet(&r(100, 300, 500, 540), &dock), "ending where the dock begins, it is not in its way");
+        assert!(!meet(&r(100, 100, 500, 400), &dock));
+        assert!(!meet(&r(1000, 500, 1400, 700), &dock), "on the screen beside this one");
     }
 
     #[test]

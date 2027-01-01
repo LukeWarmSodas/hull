@@ -497,6 +497,11 @@ pub fn rest(a: &App) -> RECT {
     a.topbar.views[0].rest
 }
 
+/// The strip of the bar on `screen`, or the main screen's where that one has none.
+pub fn rest_on(a: &App, screen: &RECT) -> RECT {
+    a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, screen)).unwrap_or(&a.topbar.views[0]).rest
+}
+
 /// The inner side of what a bar draws, in pixels: (edge, line, screen). See `screens::Anchor`.
 pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     let edge = config::get().bar_edge;

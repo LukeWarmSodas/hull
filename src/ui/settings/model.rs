@@ -247,6 +247,8 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "limit_emails" => c.limit_emails,
         "dock_auto_hide" => c.dock_auto_hide,
         "bar_auto_hide" => c.bar_auto_hide,
+        "dock_hide_for_windows" => c.dock_hide_for_windows,
+        "bar_hide_for_windows" => c.bar_hide_for_windows,
         "dock_reserve" => c.dock_reserve,
         "dock_previews" => c.dock_previews,
         "dock_preview_minimized" => c.dock_preview_minimized,
@@ -283,6 +285,8 @@ pub fn flip(c: &mut Config, key: &str) {
         "limit_emails" => &mut c.limit_emails,
         "dock_auto_hide" => &mut c.dock_auto_hide,
         "bar_auto_hide" => &mut c.bar_auto_hide,
+        "dock_hide_for_windows" => &mut c.dock_hide_for_windows,
+        "bar_hide_for_windows" => &mut c.bar_hide_for_windows,
         "dock_reserve" => &mut c.dock_reserve,
         "dock_previews" => &mut c.dock_previews,
         "dock_preview_minimized" => &mut c.dock_preview_minimized,
@@ -608,6 +612,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
         toggle("dock_auto_hide", "Hide until I touch the edge", "The dock slides away when the pointer leaves it. Push the pointer against its edge of the screen to bring it back.", "auto-hide autohide always show behaviour delay"),
     ];
     if c.dock_auto_hide {
+        v.push(toggle("dock_hide_for_windows", "Only while a window is in its way", "The dock stays out as long as no window lies where it is. It hides when one is moved or opened there, or fills the screen, and comes back when that one is gone. The edge of the screen still brings it back.", "smart intelligent dodge windows overlap cover auto-hide autohide maximised full screen"));
         v.push(seg("dock_delay", "Hide after", "How long the dock stays once the pointer has left it. Instant: it comes and goes at once, with no slide and no wait.", "instant instantly at once animation speed fast delay auto-hide show"));
     } else {
         v.push(toggle("dock_reserve", "Keep windows off it", "Windows stop at the dock. Off: it floats over them.", "take up space reserve float maximised"));
@@ -670,6 +675,7 @@ fn bar_rows(c: &Config, st: &State) -> Vec<Row> {
         toggle("bar_auto_hide", "Hide until I touch the edge", "The bar slides away when the pointer leaves it. Push the pointer against its edge of the screen to bring it back.", "auto-hide autohide always show behaviour delay"),
     ];
     if c.bar_auto_hide {
+        v.push(toggle("bar_hide_for_windows", "Only while a window is in its way", "The bar stays out as long as no window lies where it is. It hides when one is moved or opened there, or fills the screen, and comes back when that one is gone. The edge of the screen still brings it back.", "smart intelligent dodge windows overlap cover auto-hide autohide maximised full screen"));
         v.push(seg("bar_delay", "Hide after", "How long the bar stays once the pointer has left it. Instant: it comes and goes at once, with no slide and no wait.", "instant instantly at once animation speed fast delay auto-hide show"));
     } else {
         v.push(toggle("bar_reserve", "Keep windows off it", "Windows stop at the bar. Off: it floats over them.", "take up space reserve float maximised"));
@@ -961,10 +967,10 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 83] = [
+    const SETTINGS: [&str; 85] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
-        "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_delay", "dock_reserve", "dock_style", "dock_align",
-        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
+        "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
+        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 

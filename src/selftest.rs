@@ -193,6 +193,7 @@ pub fn run(part: &str, args: &[String]) {
         "dock" => dock(),
         "edges" => edges(),
         "corners" => corners(),
+        "in-the-way" => in_the_way(),
         "shelf" => shelf(),
         "shelf-client" => shelf_client(),
         "picker" => picker(),
@@ -212,7 +213,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | edges | items | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | edges | in-the-way | items | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -3694,6 +3695,150 @@ fn edges_checks(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(2500));
     let there = class_at(s.left, bottom);
     check("under a full-screen window it stays away", front && covered && !visible(w!("HullTaskbar")) && there == "HullTestWindow", format!("in front {front}, hidden {covered}; there: {there}"));
+}
+
+/// The dock and the bar that hide only while a window is in their way, with a real window moved about.
+fn in_the_way() {
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        in_the_way_checks(&dummy_out, &mut dummy_proc);
+        let _ = dummy_proc.kill();
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(90), ..Default::default() });
+    let _ = driver.join();
+    finish();
+}
+
+fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::process::Child) {
+    use ui::config::{Config, Edge};
+    if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) || !wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready")) {
+        check("setup", false, "Hull or the test window did not start");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = ask(ui::gdi::screen).unwrap_or_default();
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    let (cx, cy) = ((s.left + s.right) / 2, (s.top + s.bottom) / 2);
+    // Whether the dock and the bar are out, once they stand still.
+    let out = || {
+        ask(|| {
+            ui::with_app(|a| {
+                let of = |r: &ui::autohide::Reveal| r.t.done().then_some(r.t.target() > 0.5);
+                of(&a.dock_reveal).zip(of(&a.bar_reveal))
+            })
+        })
+        .flatten()
+        .flatten()
+    };
+    let expect = |name: &str, want: (bool, bool)| {
+        let t = Instant::now();
+        let first = wait_until(2500, || out() == Some(want));
+        let took = t.elapsed().as_millis();
+        // And it stays so.
+        std::thread::sleep(Duration::from_millis(1300));
+        let there = ask(|| ui::with_app(|a| a.taskbar.tasks.iter().map(|t| format!("{} {}", util::class_name(t.hwnd), fmt(ui::gdi::window_rect(t.hwnd)))).collect::<Vec<_>>())).flatten().unwrap_or_default();
+        check(name, first && out() == Some(want), format!("dock and bar out: {:?}, wanted {want:?}, after {took} ms; windows: {there:?}", out()));
+    };
+    let to = |x: i32, y: i32, w: i32, h: i32| unsafe {
+        let _ = SetWindowPos(dummy, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    let middle = || to(cx - 200, cy - 120, 400, 240);
+    let show = |how: SHOW_WINDOW_CMD| unsafe {
+        let _ = ShowWindowAsync(dummy, how);
+    };
+    let set = |dock: bool, edge: Edge| {
+        ask(move || {
+            let mut c = Config { dock_auto_hide: true, bar_auto_hide: true, dock_hide_for_windows: dock, bar_hide_for_windows: true, dock_hide_delay: 0, bar_hide_delay: 0, ..Default::default() };
+            c.set_edge(true, edge);
+            ui::config::preview(&c);
+        });
+        std::thread::sleep(Duration::from_millis(800));
+    };
+
+    // What else is open is minimized meanwhile: it could be in the way too.
+    let others: Vec<(isize, WINDOWPLACEMENT)> = ask(|| ui::with_app(|a| a.taskbar.tasks.iter().map(|t| t.hwnd.0 as isize).collect::<Vec<_>>()))
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| *h != dummy.0 as isize && !unsafe { IsIconic(HWND(*h as *mut _)) }.as_bool())
+        .filter_map(|h| {
+            let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            unsafe { GetWindowPlacement(HWND(h as *mut _), &mut p) }.ok().map(|_| (h, p))
+        })
+        .collect();
+    for (h, _) in &others {
+        unsafe {
+            let _ = ShowWindowAsync(HWND(*h as *mut _), SW_SHOWMINNOACTIVE);
+        }
+    }
+
+    point(cx, cy, Default::default());
+    middle();
+    focus(dummy);
+    set(true, Edge::Bottom);
+    expect("nothing in the way: both are out", (true, true));
+    check("and the pointer is not looked at meanwhile", ask(ui::autohide::polling) == Some(false), "");
+    to(cx - 200, s.bottom - 200, 400, 200);
+    expect("a window moved over the dock: only the dock hides", (false, true));
+    point(cx, s.bottom - 1, Default::default());
+    expect("its edge is touched: it is out over the window", (true, true));
+    point(cx, cy, Default::default());
+    expect("the pointer leaves it: hidden again", (false, true));
+    middle();
+    expect("the window moved off: it is back", (true, true));
+    to(cx - 200, s.top, 400, 240);
+    expect("a window moved over the bar: only the bar hides", (true, false));
+    middle();
+    show(SW_MAXIMIZE);
+    expect("maximized: both hide", (false, false));
+    show(SW_MINIMIZE);
+    expect("minimized: both are back", (true, true));
+    show(SW_RESTORE);
+    expect("restored to all of the screen: both hide", (false, false));
+    show(SW_RESTORE);
+    expect("its own size again: both are back", (true, true));
+
+    // As a video in a browser.
+    let wear = |style: WINDOW_STYLE, r: RECT| unsafe {
+        SetWindowLongW(dummy, GWL_STYLE, (style | WS_VISIBLE).0 as i32);
+        let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    };
+    let shown = || visible(w!("HullTaskbar")) || visible(w!("HullTopbar"));
+    wear(WS_POPUP, s);
+    let gone = wait_until(3000, || !shown());
+    wear(WS_OVERLAPPEDWINDOW, RECT { left: cx - 200, top: cy - 120, right: cx + 200, bottom: cy + 120 });
+    let back = wait_until(3000, || visible(w!("HullTaskbar")) && visible(w!("HullTopbar")));
+    check("full screen: nothing of them shows, and they show after it", gone && back, format!("gone {gone}, back {back}"));
+    expect("after full screen: both are out", (true, true));
+
+    set(true, Edge::Left);
+    expect("the dock on the left edge: out", (true, true));
+    to(s.left, cy - 120, 400, 240);
+    expect("a window moved there: it hides", (false, true));
+    middle();
+    expect("and is back after it", (true, true));
+
+    set(false, Edge::Bottom);
+    expect("switched off: the dock hides with nothing in its way", (false, true));
+    set(true, Edge::Bottom);
+    expect("switched on again: it is out", (true, true));
+    to(cx - 200, s.bottom - 200, 400, 200);
+    expect("a window over it once more", (false, true));
+    let _ = dummy_proc.kill();
+    expect("the window closed: it is back", (true, true));
+    for (h, p) in &others {
+        unsafe {
+            let _ = SetWindowPlacement(HWND(*h as *mut _), p);
+        }
+    }
 }
 
 /// Things dragged onto the shelf and out of it, with the real mouse. The dock is on the left edge, clear of a Hull that is
