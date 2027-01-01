@@ -1814,11 +1814,62 @@ fn tile_menu(dock: HWND, hit: Hit) {
     super::menu::open((name, line, logo.map(super::menu::Mark::Picture)), e, super::menu::At::Bar(anchor), pick, closed);
 }
 
+const HSHELL_GETMINRECT: usize = 5;
+
+/// What `HSHELL_GETMINRECT` points to: the window, and where its button is (16-bit numbers, as Windows has them here).
+#[repr(C)]
+struct MinRect {
+    hwnd: HWND,
+    left: i16,
+    top: i16,
+    right: i16,
+    bottom: i16,
+}
+
+/// The four numbers Windows takes for a place on the screen. Pure.
+fn shorts(r: &RECT) -> [i16; 4] {
+    [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+}
+
+/// Where the window `w` has its tile, in screen pixels: on the dock of its screen (or another's). None: it has none to be
+/// seen.
+fn tile_place(a: &App, w: HWND) -> Option<RECT> {
+    let c = super::config::get();
+    if !c.dock_apps {
+        return None;
+    }
+    // Its app's windows have one tile.
+    let group: Vec<HWND> = all_tiles(&a.taskbar, &c.dock_pinned, |_| true).into_iter().find(|t| t.windows.iter().any(|x| x.hwnd == w)).map(|t| t.windows.iter().map(|x| x.hwnd).collect())?;
+    let screen = gdi::monitor_of(w);
+    let on = |v: &DockView| v.hits.iter().find(|(_, h)| matches!(h, Hit::Task(x) if group.contains(x))).map(|(r, _)| to_screen(v, *r));
+    let docks = &a.taskbar.views;
+    docks.iter().filter(|v| same(&v.monitor, &screen)).chain(docks.iter().filter(|v| !same(&v.monitor, &screen))).find_map(on)
+}
+
+/// Answers `HSHELL_GETMINRECT` with the window's tile. Explorer's own taskbar, hidden as it is, has answered with where its
+/// button would be (the middle of the screen's bottom); Hull is asked after it, and what it writes is what Windows uses.
+/// False: the window has no tile, and Explorer's answer stands.
+fn min_rect(lparam: LPARAM) -> bool {
+    let info = lparam.0 as *mut MinRect;
+    if info.is_null() {
+        return false;
+    }
+    let w = unsafe { (*info).hwnd };
+    let Some(r) = with_app(|a| tile_place(a, w)).flatten() else { return false };
+    let [left, top, right, bottom] = shorts(&r);
+    unsafe {
+        (*info).left = left;
+        (*info).top = top;
+        (*info).right = right;
+        (*info).bottom = bottom;
+    }
+    true
+}
+
 fn on_shell_hook(code: usize, lparam: LPARAM) {
     const HSHELL_WINDOWCREATED: usize = 1;
     const HSHELL_WINDOWDESTROYED: usize = 2;
     const HSHELL_WINDOWACTIVATED: usize = 4;
-    const HSHELL_GETMINRECT: usize = 5;
     const HSHELL_REDRAW: usize = 6;
     const HSHELL_APPCOMMAND: usize = 12;
     /// A window is on another screen now, however it got there: dragged, by Win+Shift+arrows, or by its program.
@@ -2371,7 +2422,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     let (shellhook, created) = with_app(|a| (a.taskbar.shellhook_msg, a.taskbar.taskbar_created_msg)).unwrap_or((0, 0));
     if msg != 0 && msg == shellhook {
         on_shell_hook(wparam.0, lparam);
-        return LRESULT(0);
+        // Windows asks where a window that is minimized or brought back has its button: it flies there.
+        return LRESULT((wparam.0 == HSHELL_GETMINRECT && min_rect(lparam)) as isize);
     }
     if msg != 0 && msg == created {
         // Explorer (re)made its taskbar, and a new one knows no strips: ask for every dock's and bar's again, and hide its
@@ -2761,6 +2813,15 @@ mod gesture_tests {
         }
         assert!(same_docks((&list, &[]), (&list, &[])), "every dock shows them all");
         assert!(!same_docks((&list, &[]), (&list, &[main, main])), "from now on each its own");
+    }
+
+    #[test]
+    fn a_place_on_the_screen_is_told_in_sixteen_bits() {
+        assert_eq!(shorts(&RECT { left: 425, top: 5, right: 462, bottom: 38 }), [425, 5, 462, 38]);
+        // A screen above or to the left of the main one has places below zero.
+        assert_eq!(shorts(&RECT { left: -1920, top: -2160, right: -1883, bottom: -2127 }), [-1920, -2160, -1883, -2127]);
+        assert_eq!(shorts(&RECT { left: 40000, top: -40000, right: 0, bottom: 0 }), [i16::MAX, i16::MIN, 0, 0]);
+        assert_eq!(std::mem::size_of::<MinRect>(), std::mem::size_of::<HWND>() + 8);
     }
 
     #[test]
