@@ -2015,7 +2015,7 @@ impl Canvas<'_> {
     }
 
     /// The same where only a few DIPs around it are the window's own: a shadow that ends within them, the same on every side
-    /// (the dock along the top or a side).
+    /// (the dock, the top bar's parts).
     pub fn panel_close(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
         for i in 1..=3 {
             let g = i as f32;
