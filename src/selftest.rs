@@ -27,8 +27,8 @@
 //! - `banner`: Hull runs with banners on; a test notification is posted through Windows, Hull's banner must show it; the
 //!   notification is removed again.
 //! - `items`: what items of the bar and the dock do, in Hull's own windows: scrolling over the volume turns it, either way
-//!   round; the battery has its place, says what Windows does and opens the control centre; the
-//!   processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back.
+//!   round; the volume's pop-up is scrolled and its knob dragged; the battery has its place, says what Windows does and opens the control centre; the
+//!   processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down, also to 30%, and is put back.
 //! - `desktops [--five]`: a window of another program is taken to the next desktop and back, and the time to switch one and
 //!   several desktops is measured. Takes nothing over; needs two desktops, and changes between them for half a minute.
 //!   `--five` opens what is missing of five, for four steps at once, and closes it again.
@@ -2240,6 +2240,7 @@ fn items() {
         }
         std::thread::sleep(Duration::from_secs(4));
         items_scrolled();
+        items_popup();
         items_battery();
         items_load();
         unsafe {
@@ -2323,6 +2324,48 @@ fn items_scrolled() {
     std::thread::sleep(Duration::from_millis(200));
     let now = volume();
     check("the volume is as it was", now.is_some_and(|v| (v.level - first.level).abs() < 0.01 && v.muted == first.muted), format!("{first:?}, now {now:?}"));
+}
+
+/// The volume's pop-up: the wheel over it, its knob dragged, and that it leaves afterwards.
+fn items_popup() {
+    let volume = || ask(sys::audio::get).flatten();
+    let Some(first) = volume() else { return };
+    items_with(|c| c.reverse_levels = false);
+    let _ = ask(|| sys::audio::set_level(0.5));
+    std::thread::sleep(Duration::from_millis(300));
+    let _ = ask(|| ui::quick::nudge("volume", true));
+    std::thread::sleep(Duration::from_millis(500));
+    // Its window, and a pixel in it.
+    let at = |v: f32| ask(move || ui::popup::level_place(v).map(|(h, p)| (h.0 as isize, p))).flatten();
+    let level = || volume().map_or(-1.0, |v| v.level);
+    let post = |msg: u32, w: usize, v: f32| {
+        if let Some((h, (x, y))) = at(v) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(w), LPARAM(((y as u16 as isize) << 16) | x as u16 as isize));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let was = level();
+    post(WM_MOUSEWHEEL, (-120i16 as u16 as usize) << 16, 0.5);
+    let down = level();
+    check("the wheel over the volume's pop-up turns it", at(0.5).is_some() && (was - 0.55).abs() < 0.01 && (down - 0.5).abs() < 0.01, format!("{was:.2}, down {down:.2}"));
+    post(WM_LBUTTONDOWN, 1, 0.5);
+    let taken = level();
+    post(WM_MOUSEMOVE, 1, 0.3);
+    let dragged = level();
+    // Longer than it stays by itself.
+    std::thread::sleep(Duration::from_millis(1900));
+    let stays = at(0.3).is_some();
+    post(WM_LBUTTONUP, 0, 0.3);
+    check("its knob is dragged, and it stays as long", (taken - 0.5).abs() < 0.01 && (dragged - 0.3).abs() < 0.01 && stays, format!("taken at {taken:.2}, dragged to {dragged:.2}, there {stays}"));
+    let gone = wait_until(3000, || at(0.3).is_none());
+    check("let go, it leaves", gone, "it is still there (is the pointer on it?)");
+    let _ = ask(move || {
+        let _ = sys::audio::set_level(first.level);
+        let _ = sys::audio::set_muted(first.muted);
+    });
+    std::thread::sleep(Duration::from_millis(200));
 }
 
 fn items_battery() {

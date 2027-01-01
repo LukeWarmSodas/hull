@@ -1903,10 +1903,18 @@ impl Canvas<'_> {
         OTHER.set(before);
     }
 
-    /// The part of a switch that moves, or a round button: a circle, a rounded square or a square, as the settings ask
-    /// (`circle` is always one). `line`: only its edge, this wide.
+    /// The part of a switch or a slider that moves, or a round button: a circle, a rounded square or a square, as the settings
+    /// ask (`circle` is always one). `line`: only its edge, this wide.
     pub fn knob(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        self.knob_box(cx, cy, r, r, c, line);
+        let i = line.unwrap_or(0.0) / 2.0;
+        let (half, k) = (r - i, (shape().knob(r) - i).max(0.0));
+        let rr = D2D1_ROUNDED_RECT { rect: rf(cx - half, cy - half, half * 2.0, half * 2.0), radiusX: k, radiusY: k };
+        unsafe {
+            match line {
+                Some(w) => self.rt.DrawRoundedRectangle(&rr, self.paint(c), w, None::<&ID2D1StrokeStyle>),
+                None => self.rt.FillRoundedRectangle(&rr, self.paint(c)),
+            }
+        }
     }
 
     /// Draws `f` inside a knob only.
@@ -1919,16 +1927,6 @@ impl Canvas<'_> {
         }
     }
 
-    /// A slider's handle: a circle, or an upright bar, with round ends or square ones.
-    pub fn handle(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        let w = match shape() {
-            Shape::Round => r,
-            Shape::Windows if r <= WIN_ROUND => r,
-            _ => r * 0.6,
-        };
-        self.knob_box(cx, cy, w, r, c, line);
-    }
-
     /// Part of a knob's edge, from the top on and with the clock, as far inside it as `r` is short of `out`: how full
     /// something is, around its button.
     pub fn knob_arc(&mut self, cx: f32, cy: f32, out: f32, r: f32, part: f32, c: Color, width: f32) {
@@ -1939,18 +1937,6 @@ impl Canvas<'_> {
         let points = square_part(r, k, part.clamp(0.0, 1.0));
         if part > 0.005 {
             self.polyline(&points.iter().map(|p| (cx + p.0, cy + p.1)).collect::<Vec<_>>(), c, width);
-        }
-    }
-
-    fn knob_box(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Color, line: Option<f32>) {
-        let k = shape().knob(ry).min(rx);
-        let i = line.unwrap_or(0.0) / 2.0;
-        let rr = D2D1_ROUNDED_RECT { rect: rf(cx - rx + i, cy - ry + i, (rx - i) * 2.0, (ry - i) * 2.0), radiusX: (k - i).max(0.0), radiusY: (k - i).max(0.0) };
-        unsafe {
-            match line {
-                Some(w) => self.rt.DrawRoundedRectangle(&rr, self.paint(c), w, None::<&ID2D1StrokeStyle>),
-                None => self.rt.FillRoundedRectangle(&rr, self.paint(c)),
-            }
         }
     }
 

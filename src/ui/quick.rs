@@ -629,7 +629,7 @@ pub fn refresh_screens() {
         ui_call(move || {
             with_app(|a| {
                 // Not while one of them is being changed.
-                if matches!(a.quick.drag, Some(Act::Bright | Act::Screen(_))) {
+                if matches!(a.quick.drag, Some(Act::Bright | Act::Screen(_))) || a.osd.held() {
                     return;
                 }
                 if let Some(s) = main {
@@ -2076,25 +2076,9 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     let Some((busy, detail)) = with_app(|a| (a.quick.swipe.busy(now), a.quick.detail.is_some())) else { return };
     let notch = delta % 120 == 0;
     if let Some(which) = hit.filter(|h| !sideways && !busy && slides(*h)) {
-        // 5 a notch; two fingers move it as finely as they move.
-        let delta = turned(which, delta, &config::get());
-        let cur = level_of(which);
-        let mut next = cur + delta as f32 / 120.0 * 0.05;
-        if notch {
-            next = (next * 20.0).round() / 20.0;
-        } else if which == Act::Bright {
-            // Brightness has whole steps: what is less than one waits.
-            next = cur + BRIGHT_REST.with(|r| {
-                let sum = r.get() + next - cur;
-                let whole = (sum * 100.0).trunc() / 100.0;
-                r.set(sum - whole);
-                whole
-            });
-            if next == cur {
-                return;
-            }
+        if let Some(next) = scrolled(which, delta) {
+            slide_to(which, next);
         }
-        slide_to(which, next);
         return;
     }
     // A list: the hidden controls', a page's, or the controls themselves where the screen has no room for all of them.
@@ -2142,6 +2126,29 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     if let Some(p) = turn {
         go_page(p, true);
     }
+}
+
+/// Where a slider goes that is scrolled by `delta`: 5 a notch; two fingers move it as finely as they move. `None`: not yet.
+pub fn scrolled(which: Act, delta: i32) -> Option<f32> {
+    let notch = delta % 120 == 0;
+    let delta = turned(which, delta, &config::get());
+    let cur = level_of(which);
+    let mut next = cur + delta as f32 / 120.0 * 0.05;
+    if notch {
+        next = (next * 20.0).round() / 20.0;
+    } else if which == Act::Bright {
+        // Brightness has whole steps: what is less than one waits.
+        next = cur + BRIGHT_REST.with(|r| {
+            let sum = r.get() + next - cur;
+            let whole = (sum * 100.0).trunc() / 100.0;
+            r.set(sum - whole);
+            whole
+        });
+        if next == cur {
+            return None;
+        }
+    }
+    Some(next.clamp(0.0, 1.0))
 }
 
 thread_local! {
@@ -2202,7 +2209,7 @@ fn drag_to(which: Act, x: f32) {
     }
 }
 
-/// A slider goes to `v` (0 to 1): the control centre's, and those on the bar and the dock.
+/// A slider goes to `v` (0 to 1): the control centre's, those on the bar and the dock, and the pop-up's.
 pub fn set_level(which: Act, v: f32) {
     match which {
         Act::Volume => {

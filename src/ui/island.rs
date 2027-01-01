@@ -398,8 +398,33 @@ fn render(a: &mut App) {
     }
 }
 
-/// What a pop-up shows, drawn inside `pill`.
-pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
+/// From the middle of a level's knob to its side.
+pub const KNOB: f32 = 9.0;
+
+/// How much room the number beside a level's line has. Every number has the same, so the line keeps its length while it fills.
+fn number_width(muted: bool) -> f32 {
+    draw::measure(if muted { "Muted" } else { "100" }, &Text::new(12.5, theme::text()).w(500).num().right()).ceil() + 1.0
+}
+
+/// A level's line in `pill`.
+pub fn level_line(pill: R, muted: bool) -> R {
+    let x = pill.x + 42.0;
+    R::new(x, pill.cy() - 3.0, pill.right() - 16.0 - number_width(muted) - 12.0 - x, 6.0)
+}
+
+/// Where the middle of the knob is on `line` at the level `v`: it never hangs over an end. Pure.
+pub fn knob_at(line: R, v: f32) -> f32 {
+    line.x + KNOB + (line.w - KNOB * 2.0) * v
+}
+
+/// The level with the knob's middle at `x`, in whole hundredths. Pure.
+pub fn level_at(line: R, x: f32) -> f32 {
+    (((x - line.x - KNOB) / (line.w - KNOB * 2.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0
+}
+
+/// What a pop-up shows, drawn inside `pill`. `knob`: how far a level's knob is out (0: there is just the line; 1: it is out;
+/// a little more while it is held).
+pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f32) {
     match show {
             Show::Level(kind, value) => {
                 let cy = pill.cy();
@@ -408,17 +433,22 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                     Level::Volume => speaker(c, ix, cy, 16.0, *value, theme::text()),
                     Level::Brightness => c.icon(icon::SUN, ix, cy, 16.0, theme::text(), 1.8),
                 }
-                // Every number has the same room, so the line keeps its length while it fills.
-                let t = Text::new(12.5, if value.is_some() { theme::text() } else { theme::muted() }).w(500).num().right();
-                let nw = draw::measure(if value.is_some() { "100" } else { "Muted" }, &t).ceil() + 1.0;
-                let (tx, nx) = (pill.x + 42.0, pill.right() - 16.0 - nw);
-                let tw = nx - 12.0 - tx;
-                c.rrect(tx, cy - 3.0, tw, 6.0, 3.0, theme::fill_sel().alpha(1.4));
+                let s = level_line(pill, value.is_none());
+                // Under the pointer the line is thicker and ends under the knob.
+                let out = knob.clamp(0.0, 1.0);
+                let h = s.h + 4.0 * out;
+                let to = s.x + s.w * lv + (knob_at(s, lv) - s.x - s.w * lv) * out;
+                c.rrect(s.x, cy - h / 2.0, s.w, h, h / 2.0, theme::fill_sel().alpha(1.4));
                 if value.is_some() {
-                    c.rrect(tx, cy - 3.0, (tw * lv).max(6.0), 6.0, 3.0, theme::accent());
+                    c.rrect(s.x, cy - h / 2.0, (to - s.x).max(h), h, h / 2.0, theme::accent());
                 }
+                if out > 0.0 {
+                    c.knob(to, cy, KNOB * knob, theme::text(), None);
+                }
+                let t = Text::new(12.5, if value.is_some() { theme::text() } else { theme::muted() }).w(500).num().right();
+                let nw = number_width(value.is_none());
                 let label = value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_else(|| "Muted".into());
-                c.text(&label, nx, pill.y, nw, pill.h, &t);
+                c.text(&label, pill.right() - 16.0 - nw, pill.y, nw, pill.h, &t);
             }
             Show::Note(it) => {
                 // In the middle of the pill's full height (it grows from the top).
@@ -538,5 +568,22 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_is_where_its_knob_is() {
+        let line = R::new(70.0, 20.0, 190.0, 6.0);
+        for v in 0..=100 {
+            let v = v as f32 / 100.0;
+            assert!((level_at(line, knob_at(line, v)) - v).abs() < 0.0001, "{v}");
+        }
+        // The knob stays on the line, and past its ends there is nothing more.
+        assert_eq!((knob_at(line, 0.0) - KNOB, knob_at(line, 1.0) + KNOB), (line.x, line.right()));
+        assert_eq!((level_at(line, -500.0), level_at(line, 5000.0)), (0.0, 1.0));
     }
 }

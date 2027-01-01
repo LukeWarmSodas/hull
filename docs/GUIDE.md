@@ -589,7 +589,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
-| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre; the processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down by 5% and is put back. Takes nothing over, about a minute |
+| `hull selftest items` | Scrolling over the volume on the bar, on the dock and in the control centre turns it, and the other way round when that is set; the wheel over the volume's pop-up turns it, its knob is dragged, and it stays as long and leaves afterwards; the battery as an item has its place in both sizes (none without a battery), says what Windows does, and opens and closes the control centre; the processor's speed and the graphics card are read while their page or item shows, and not before. Presses no key and moves no pointer; the volume goes up and down, also to 30%, and is put back. Takes nothing over, about a minute |
 | `hull selftest desktops [--five]` | A window of another program and its dialog are taken to the next desktop and back, and to none that is not there; maximized, with the shortcut's keys still held, and asked back on the way; one left hidden by a Hull that died is shown again. One step and several at once end where asked, and how long each takes is said; `--five` opens what is missing of five desktops for that, and closes it again. Takes nothing over; needs two desktops, and changes between them for about half a minute (with `--five`, a minute) |
 | `hull selftest desktop-menu` | With the real mouse: a right click on the empty desktop opens Hull's menu alone; "Show more options", Shift, a file or folder (when one shows) and the setting switched off open Windows'; how long each takes to be there. Minimizes every window for about half a minute and brings them back; changes no files |
 | `hull selftest frames` | One frame of the dock, the control centre, search, Settings and a window preview, and the pointer going to another window in Task View, is drawn and handed over within 8.3 ms, the time between two refreshes at 120 Hz (on mains power; battery saver takes the processor down to a part of its speed). Takes nothing over, about 20 s |
@@ -659,6 +659,10 @@ Volume, brightness and Hull's confirmations show in a pill of their own a little
 `[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
 below the bar (`notifications = "top"`) or in a corner (`"top-right"`, `"bottom-right"`). None of them ever covers the
 bar, the island or the dock, also while these are hidden or windows may lie under them.
+
+Move the pointer onto the volume or the brightness while it shows: it stays, and has a knob. The wheel or two fingers turn it
+(5 a notch, as everywhere), and the knob can be dragged; a press beside it brings it there. It leaves a second and a half
+after the pointer does. One that comes up under a pointer at rest leaves by itself.
 
 ## The dock
 
@@ -790,8 +794,8 @@ bar, the island or the dock, also while these are hidden or windows may lie unde
   an inch or more) to take them off. Settings > Layout does the same in a picture. On the dock the clock shows
   the time over the date. The wheel over a volume or brightness item turns it.
 - **Scrolling turns volume and brightness the wrong way for you?** Turn on "Reverse scrolling for volume and brightness"
-  (Settings > Control centre, or `[scroll] reverse_levels`). It counts on the bar, on the dock and for every volume and
-  brightness in the control centre. Lists, pages and the place in what plays scroll as they did.
+  (Settings > Control centre, or `[scroll] reverse_levels`). It counts on the bar, on the dock, over the pop-up and for every
+  volume and brightness in the control centre. Lists, pages and the place in what plays scroll as they did.
 - **The control centre's controls**: the pencil at its foot (or Settings > Control centre > Arrange) lets you
   arrange them. Hidden controls wait in a panel of their own beside the control centre: drag one across to show it, or
   back to hide it, or click its "+" or "−". Drag within the control centre to order them. The panel opens on whichever side

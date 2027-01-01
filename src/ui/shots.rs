@@ -181,6 +181,8 @@ fn steps() -> Vec<Step> {
             super::island::level(super::island::Level::Brightness, Some(0.4));
             super::popup::hold();
         }),
+        step_(&[(Win::SceneTop, "scene-islands-volume-pointer")], || super::popup::shot_knob(false)),
+        step_(&[(Win::SceneTop, "scene-islands-volume-held")], || super::popup::shot_knob(true)),
         step_(&[(Win::SceneTop, "scene-islands-note")], || {
             super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::popup::hold();
@@ -734,6 +736,9 @@ fn corner_steps() -> Vec<Step> {
                 c.corners = shape.into();
                 c.controls = list(&["wifi:m", "bluetooth:m", "cpu", "memory", "timer", "dark", "power", "brightness:l", "volume:l", "todo:xl"]);
                 (c.osd_pos, c.note_pos) = ("bottom".into(), "bottom-right".into());
+                c.right = list(&["volume", "brightness", "bell"]);
+                c.set_item_size("volume", config::Size::Large);
+                c.set_item_size("brightness", config::Size::Large);
             })();
             super::extras::shot();
             quick::toggle();
@@ -746,6 +751,7 @@ fn corner_steps() -> Vec<Step> {
             super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::island::level(super::island::Level::Volume, Some(0.64));
             super::popup::hold();
+            super::popup::shot_knob(false);
         }));
         add(Some(Win::Calendar), "calendar", Box::new(|| {
             super::popup::clear();

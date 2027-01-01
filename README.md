@@ -110,7 +110,7 @@ you want them.
 | **Screenshot to text** | Draw a box around text anywhere on the screen, and it is on the clipboard. Read on your PC by Windows' own text recognition |
 | **Colour picker** | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd>. Any colour on the screen as hex, RGBA, OKLCH or HSL |
 | **Tray icons** | All your programs' icons, on the bar or behind an arrow |
-| **Volume and brightness** | A small pop-up of Hull's instead of Windows'. External screens too, over their cable. Scrolling can go either way |
+| **Volume and brightness** | A small pop-up of Hull's instead of Windows', to scroll over or drag. External screens too, over their cable. Scrolling can go either way |
 | **Coding agents** | The island says when Claude Code or Codex is done or waits for you |
 | **Trackpad** | Three-finger tap for search, four for notifications. Swipe up for Task View, three fingers sideways to switch windows, four to switch desktops |
 
