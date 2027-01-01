@@ -1831,38 +1831,42 @@ fn shorts(r: &RECT) -> [i16; 4] {
     [r.left, r.top, r.right, r.bottom].map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16)
 }
 
-/// Where the window `w` has its tile, in screen pixels: on the dock of its screen (or another's). None: it has none to be
-/// seen.
+/// Where the window `w` has its tile, in screen pixels: on the dock of its screen, or another's. One whose tile is not there
+/// while it is minimized (`hide_minimized`) belongs to the middle of the apps. None: no dock shows apps.
 fn tile_place(a: &App, w: HWND) -> Option<RECT> {
     let c = super::config::get();
     if !c.dock_apps {
         return None;
     }
     // Its app's windows have one tile.
-    let group: Vec<HWND> = all_tiles(&a.taskbar, &c.dock_pinned, |_| true).into_iter().find(|t| t.windows.iter().any(|x| x.hwnd == w)).map(|t| t.windows.iter().map(|x| x.hwnd).collect())?;
+    let tile = all_tiles(&a.taskbar, &c.dock_pinned, |_| true).into_iter().find(|t| t.windows.iter().any(|x| x.hwnd == w))?;
+    let on = |v: &DockView| v.hits.iter().find(|(_, h)| matches!(h, Hit::Task(x) if tile.windows.iter().any(|t| t.hwnd == *x))).map(|(r, _)| to_screen(v, *r));
     let screen = gdi::monitor_of(w);
-    let on = |v: &DockView| v.hits.iter().find(|(_, h)| matches!(h, Hit::Task(x) if group.contains(x))).map(|(r, _)| to_screen(v, *r));
     let docks = &a.taskbar.views;
-    docks.iter().filter(|v| same(&v.monitor, &screen)).chain(docks.iter().filter(|v| !same(&v.monitor, &screen))).find_map(on)
+    let here = docks.iter().find(|v| same(&v.monitor, &screen));
+    here.and_then(on).or_else(|| docks.iter().find_map(on)).or_else(|| here.or(docks.first()).filter(|v| v.pill_seen()).map(|v| to_screen(v, middle(v.pill))))
+}
+
+/// A square in the middle of the apps' pill, as large as a tile. Pure.
+fn middle(pill: R) -> R {
+    let side = (pill.w.min(pill.h) - 12.0).max(1.0);
+    R::new(pill.cx() - side / 2.0, pill.cy() - side / 2.0, side, side)
 }
 
 /// Answers `HSHELL_GETMINRECT` with the window's tile. Explorer's own taskbar, hidden as it is, has answered with where its
 /// button would be (the middle of the screen's bottom); Hull is asked after it, and what it writes is what Windows uses.
 /// False: the window has no tile, and Explorer's answer stands.
 fn min_rect(lparam: LPARAM) -> bool {
+    // Windows sends this one and waits for the answer. What was posted (by any program: the message has a name) points to
+    // nothing of Hull's, and reading there would end it.
     let info = lparam.0 as *mut MinRect;
-    if info.is_null() {
+    if info.is_null() || unsafe { InSendMessageEx(None) } == ISMEX_NOSEND {
         return false;
     }
     let w = unsafe { (*info).hwnd };
     let Some(r) = with_app(|a| tile_place(a, w)).flatten() else { return false };
     let [left, top, right, bottom] = shorts(&r);
-    unsafe {
-        (*info).left = left;
-        (*info).top = top;
-        (*info).right = right;
-        (*info).bottom = bottom;
-    }
+    unsafe { *info = MinRect { hwnd: w, left, top, right, bottom } };
     true
 }
 
@@ -2822,6 +2826,15 @@ mod gesture_tests {
         assert_eq!(shorts(&RECT { left: -1920, top: -2160, right: -1883, bottom: -2127 }), [-1920, -2160, -1883, -2127]);
         assert_eq!(shorts(&RECT { left: 40000, top: -40000, right: 0, bottom: 0 }), [i16::MAX, i16::MIN, 0, 0]);
         assert_eq!(std::mem::size_of::<MinRect>(), std::mem::size_of::<HWND>() + 8);
+    }
+
+    #[test]
+    fn a_window_with_no_tile_belongs_to_the_middle_of_the_apps() {
+        let m = middle(R::new(100.0, 4.0, 400.0, 56.0));
+        assert_eq!((m.x, m.y, m.w, m.h), (278.0, 10.0, 44.0, 44.0));
+        // Down a side.
+        let m = middle(R::new(4.0, 100.0, 56.0, 400.0));
+        assert_eq!((m.x, m.y, m.w, m.h), (10.0, 278.0, 44.0, 44.0));
     }
 
     #[test]
