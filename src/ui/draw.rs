@@ -2015,7 +2015,7 @@ impl Canvas<'_> {
     }
 
     /// The same where only a few DIPs around it are the window's own: a shadow that ends within them, the same on every side
-    /// (the dock, the top bar's parts).
+    /// (the colour picker's labels).
     pub fn panel_close(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
         for i in 1..=3 {
             let g = i as f32;
@@ -2114,7 +2114,8 @@ impl Canvas<'_> {
         }();
     }
 
-    fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    /// A panel without a shadow (the dock, the top bar).
+    pub fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
         self.ground(x, y, w, h, r);
         self.rim(x, y, w, h, r);
     }

@@ -43,11 +43,11 @@ pub fn visible_thickness() -> f32 {
     c.tile() + 12.0 + outer_gap(&c)
 }
 
-/// One of the dock's islands. Its window ends 3 past it, where the room for other windows begins: a wide shadow would be cut
-/// there, so it stays close, as the top bar's does.
+/// One of the dock's islands. Without a shadow, as the top bar's are: the dock's window ends 3 past it, where the room for other
+/// windows begins, and would cut it.
 fn dock_panel(c: &mut draw::Canvas, r: R) {
     // What is lit on it lies 6 further in, and its corners go with these (`draw::dock_round`).
-    c.panel_close(r.x, r.y, r.w, r.h, draw::dock_island(r.w, r.h));
+    c.panel_bare(r.x, r.y, r.w, r.h, draw::dock_island(r.w, r.h));
 }
 
 /// The start button in `sr`: Windows' four panes, a search glass, Hull's logo or the user's picture. On the dock (`tile`) it is
@@ -2785,7 +2785,7 @@ mod gesture_tests {
                     assert!(gap.iter().all(|a| *a > 0), "{edge:?} at {scale}, {d} px in: {gap:?}");
                     assert_eq!([150.0, len - 10.0].map(|u| seen(u, d)), [0, 0], "{edge:?} at {scale}: clicks go through beside it");
                 }
-                // Nobody sees it: where the island has no shadow, the least a pixel can have.
+                // Nobody sees it: the least a pixel can have.
                 assert_eq!(seen(70.0, 0), 1, "{edge:?} at {scale}");
             }
         }

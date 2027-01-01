@@ -1719,7 +1719,7 @@ fn render_view(a: &mut App, vi: usize) {
                 BarForm::Islands | BarForm::Hanging => {}
                 BarForm::Floating => {
                     let p = pill(geo.end, width - geo.end * 2.0);
-                    c.panel_close(p.x, p.y, p.w, p.h, 15.0);
+                    c.panel_bare(p.x, p.y, p.w, p.h, 15.0);
                 }
                 BarForm::Bar => {
                     let p = area(0.0, 0.0, width, thick);
