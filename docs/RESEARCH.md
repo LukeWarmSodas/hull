@@ -514,6 +514,11 @@ the safe assumption.
   and again before a strip is asked for, once a second at most (Explorer can drop the state).
 - **After a screen changes, Explorer may answer for the old one.** It keeps its own list of screens, renewed when it hears
   `WM_DISPLAYCHANGE` itself, and moves an appbar's rectangle inside the size it knows. Hull asks again 1.5 s later.
+- **Windows asks the shell where a minimized window goes.** `HSHELL_GETMINRECT` (5) comes to every shell hook window when one
+  is minimized or brought back. It is the one shell hook message that is sent, not posted (`InSendMessageEx` says 1, the
+  others 0), and it points to the window's handle and four 16-bit numbers, not to the `SHELLHOOKINFO` with a `RECT` that is
+  documented. Explorer's hidden taskbar has answered by then, with the middle of the screen's bottom; what the last one
+  writes, returning 1, is used.
 - **Windows says when a window changes screens.** The shell hook has `HSHELL_MONITORCHANGED` (16) for it, with the window,
   however it got there. Documented for `RegisterShellHookWindow`, not seen here (one screen), so Hull
   also looks again at the end of every window drag, and every third second as before.
