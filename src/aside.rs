@@ -20,7 +20,7 @@ use windows::core::w;
 use crate::{cli, sys, util};
 
 /// The parts that take what only one Hull can have. The others leave the one that runs alone.
-const TAKES: [&str; 8] = ["tray", "keys", "takeover", "panels", "banner", "notes", "settings", "dock"];
+const TAKES: [&str; 9] = ["tray", "keys", "takeover", "panels", "banner", "notes", "settings", "dock", "edges"];
 
 /// The self-test's folder, once it has one.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
