@@ -16,6 +16,8 @@
 //!   where Windows would be told. Takes the keyboard for about a minute, and puts back what it changes.
 //! - `dock`: with the real mouse, a click on a tile minimizes and brings back, also on the outermost pixels of all four edges
 //!   in both shapes and on items in two rows, previews stay and show their window, and apps started from a pin or from search open in front.
+//! - `edges`: with the real mouse, the hidden dock comes out wherever its edge is touched, in the corners too and when another
+//!   program has a window there, and what is on it can be clicked at the very edge; not under a full-screen window.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
 //!   also with the dock hidden, and all of them out again into that program.
 //! - `picker`: with the real mouse, a colour is picked from a window of known colours, and copied (only when the clipboard
@@ -152,7 +154,7 @@ fn exe_of(hwnd: HWND) -> String {
 
 pub fn run(part: &str, args: &[String]) {
     // Not the parts a test starts beside itself, nor Shell mode's, which go together and end Explorer.
-    let beside = ["tray-client", "tray-silent", "dummy", "dummy-dialog", "shelf-client", "startup-mark", "give-back"];
+    let beside = ["tray-client", "tray-silent", "dummy", "dummy-dialog", "corners", "shelf-client", "startup-mark", "give-back"];
     let shell_mode = ["exit-explorer", "store", "shell", "restore-explorer"];
     if !part.is_empty() && !beside.contains(&part) {
         aside::use_a_copy();
@@ -189,6 +191,8 @@ pub fn run(part: &str, args: &[String]) {
         "frames" => frames(),
         "commands" => commands(),
         "dock" => dock(),
+        "edges" => edges(),
+        "corners" => corners(),
         "shelf" => shelf(),
         "shelf-client" => shelf_client(),
         "picker" => picker(),
@@ -208,7 +212,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | items | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | edges | items | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -3583,6 +3587,113 @@ fn picker() {
     ui::run(ui::Options { no_startup: true, quit_after: Some(60), ..Default::default() });
     let _ = driver.join();
     finish();
+}
+
+/// A program with a small window over each lower corner of the screen, above all others, as Explorer has at times.
+fn corners() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let s = ui::gdi::screen();
+    for x in [s.left, s.right - 60] {
+        make_window(w!("HullTestCorner"), w!(""), Some(plain_proc), WS_POPUP | WS_VISIBLE, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, (x, s.bottom - 60, 60, 60));
+    }
+    println!("ready");
+    let _ = std::io::stdout().flush();
+    pump_for(60_000);
+}
+
+/// The dock, hidden until its edge is touched: touched in the corners, beside them and in the middle.
+fn edges() {
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        edges_checks(&dummy_out);
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(90), ..Default::default() });
+    let _ = driver.join();
+    let _ = dummy_proc.kill();
+    finish();
+}
+
+fn edges_checks(dummy_out: &Arc<Mutex<Vec<String>>>) {
+    use ui::config::Config;
+    let ready = |l: &Arc<Mutex<Vec<String>>>| wait_until(10_000, || l.lock().unwrap().iter().any(|l| l == "ready"));
+    if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) || !ready(dummy_out) {
+        check("setup", false, "Hull or the test window did not start");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let s = ask(ui::gdi::screen).unwrap_or_default();
+    let mut c = Config { dock_auto_hide: true, dock_hide_delay: 0, dock_reserve: false, bar_auto_hide: false, bar_reserve: false, ..Default::default() };
+    (c.dock_far_left, c.dock_far_right) = (vec!["bell".into()], vec!["clock".into()]);
+    ask(move || ui::config::preview(&c));
+    let out = || ask(|| ui::with_app(|a| a.dock_reveal.t.target() > 0.5 && a.dock_reveal.t.done())).flatten() == Some(true);
+    let away = || {
+        point((s.left + s.right) / 2, (s.top + s.bottom) / 2, Default::default());
+        wait_until(3000, || ask(|| ui::with_app(|a| a.dock_reveal.t.target() < 0.5 && a.dock_reveal.t.done())).flatten() == Some(true))
+    };
+    let bottom = s.bottom - 1;
+    let along = [("the left corner", s.left), ("beside it", s.left + 30), ("the middle", (s.left + s.right) / 2), ("beside the right corner", s.right - 31), ("the right corner", s.right - 1)];
+    let class_at = |x: i32, y: i32| util::class_name(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) });
+    let touch = |when: &str| {
+        for (name, x) in along {
+            let hid = away();
+            let there = class_at(x, bottom);
+            let t = Instant::now();
+            point(x, bottom, Default::default());
+            let came = wait_until(2500, out);
+            check(&format!("{when}: touched in {name}, the dock comes out"), hid && came, format!("hidden before {hid}, out {came} after {} ms; there: {there}", t.elapsed().as_millis()));
+        }
+    };
+    std::thread::sleep(Duration::from_millis(1000));
+    touch("nothing in the way");
+
+    // With the pointer pushed into the corner, the item there is what it points at.
+    away();
+    point(s.left + 40, bottom, Default::default());
+    wait_until(2500, out);
+    std::thread::sleep(Duration::from_millis(300));
+    let bell = ask(|| ui::taskbar::item_rect("bell", &ui::gdi::screen()).map(|r| r.1)).flatten().unwrap_or_default();
+    let x = (bell.left + bell.right) / 2;
+    point(x, bottom, Default::default());
+    std::thread::sleep(Duration::from_millis(200));
+    let there = class_at(x, bottom);
+    point(x, bottom, MOUSEEVENTF_LEFTDOWN);
+    std::thread::sleep(Duration::from_millis(40));
+    point(x, bottom, MOUSEEVENTF_LEFTUP);
+    let opened = wait_until(1500, || visible(w!("HullNotifPanel")));
+    check("out, it is clicked on the last row of the screen", opened, format!("the bell at {}, notifications opened {opened}; there: {there}", fmt(bell)));
+    ask(|| ui::notif::close(false));
+    wait_until(1500, || !visible(w!("HullNotifPanel")));
+
+    let (mut covers, covers_out) = helper("corners");
+    let there = ready(&covers_out);
+    std::thread::sleep(Duration::from_millis(1500));
+    check("setup: another program's windows in the corners", there, class_at(s.left + 20, s.bottom - 30));
+    touch("another program's window there");
+    let _ = covers.kill();
+
+    // Under what covers the screen it stays away.
+    away();
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    let front = focus(dummy);
+    unsafe {
+        SetWindowLongW(dummy, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as i32);
+        let _ = SetWindowPos(dummy, None, s.left, s.top, s.right - s.left, s.bottom - s.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    let covered = wait_until(3000, || !visible(w!("HullTaskbar")));
+    point(s.left, bottom, Default::default());
+    std::thread::sleep(Duration::from_millis(2500));
+    let there = class_at(s.left, bottom);
+    check("under a full-screen window it stays away", front && covered && !visible(w!("HullTaskbar")) && there == "HullTestWindow", format!("in front {front}, hidden {covered}; there: {there}"));
 }
 
 /// Things dragged onto the shelf and out of it, with the real mouse. The dock is on the left edge, clear of a Hull that is
