@@ -404,7 +404,8 @@ fn spec(v: &View, id: &str) -> Spec {
             let sub = match v.snap.battery {
                 Some(b) if b.charging => "Charging".to_string(),
                 Some(b) if b.on_ac => "Plugged in".into(),
-                Some(_) => "On battery".into(),
+                // As long as it lasts, where there is room for it.
+                Some(b) => b.left_said().filter(|s| draw::measure(s, &state_text()) <= STATE_ROOM).unwrap_or_else(|| "On battery".into()),
                 None => "None".into(),
             };
             s(icon::BATTERY, sub, false)
@@ -445,6 +446,7 @@ fn brief(v: &View, id: &str, sp: &Spec) -> String {
             Some(_) => sp.sub.clone(),
             None => name.into(),
         },
+        "battery" if v.snap.battery.is_some_and(|b| b.left.is_some()) => "On battery".into(),
         "battery" => sp.sub.clone(),
         "todo" if !v.todos.is_empty() => told().map(|n| format!("{n} to do")).unwrap_or_else(|| "All done".into()),
         "todo" => "To do".into(),
@@ -457,7 +459,7 @@ fn brief(v: &View, id: &str, sp: &Spec) -> String {
 pub fn about_now(v: &View, id: &str) -> String {
     let sp = spec(v, id);
     let sub = match id {
-        "battery" => v.snap.battery.and_then(|b| b.percent).map(|p| format!("{p}%, {}", sp.sub)).unwrap_or(sp.sub),
+        "battery" => v.snap.battery.and_then(|b| b.percent.map(|p| format!("{p}%, {}", b.left_said().unwrap_or(sp.sub.clone())))).unwrap_or(sp.sub),
         "keyboard" => v.layout.as_ref().map(|l| l.language.clone()).unwrap_or(sp.sub),
         "limits" | "disk" | "network" | "memory" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
         _ => sp.sub,
@@ -481,8 +483,15 @@ fn fitted(c: &mut draw::Canvas, s: &str, r: R, t: Text) {
 /// A control's name over how it is, around the middle of `r`. The lines' boxes overlap: large text is not cut off.
 fn name_and_state(c: &mut draw::Canvas, name: &str, state: &str, r: R) {
     fitted(c, name, R::new(r.x, r.cy() - 20.5, r.w, 22.0), Text::new(12.5, theme::text()).w(600));
-    c.text(state, r.x, r.cy() - 2.0, r.w, 22.0, &Text::new(11.5, theme::muted()).num());
+    c.text(state, r.x, r.cy() - 2.0, r.w, 22.0, &state_text());
 }
+
+fn state_text() -> Text {
+    Text::new(11.5, theme::muted()).num()
+}
+
+/// The room beside the button of a control half the panel wide.
+const STATE_ROOM: f32 = (INNER - GAP) / 2.0 - 62.0;
 
 /// What a press on a control does, but for the switch on it: its page when it has both, else what the control does.
 fn body_of(id: &'static str, sp: &Spec) -> Act {
@@ -604,6 +613,11 @@ fn used_of(l: &sys::load::Load) -> String {
     let (used, all) = (sys::load::size(l.memory_used), sys::load::size(l.memory_total));
     let used = used.split_once(' ').filter(|(_, u)| all.ends_with(u)).map(|(n, _)| n.to_string()).unwrap_or(used);
     format!("{used} of {all}")
+}
+
+/// "6.0 of 16.0 GB free". Pure.
+fn free_of(l: &sys::load::Load) -> String {
+    format!("{} free", used_of(&sys::load::Load { memory_used: l.memory_free(), ..l.clone() }))
 }
 
 /// How full something is, as a line.
@@ -1654,8 +1668,8 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         Row::Meter(i) => {
             let l = &v.load;
             let (ic, name, value, sub, part, g) = match i {
-                0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), String::new(), l.cpu, Some(v.graphs[0].clone())),
-                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), used_of(l), l.memory, Some(v.graphs[1].clone())),
+                0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), l.mhz.map(sys::load::ghz).unwrap_or_default(), l.cpu, Some(v.graphs[0].clone())),
+                1 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), free_of(l), l.memory, Some(v.graphs[1].clone())),
                 2 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[2]))),
                 n => {
                     let Some(d) = l.disks.get(n - 3) else { return };
@@ -1667,7 +1681,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             // All on one line: what it is, how much, its last minute, and the share.
             c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
             c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
-            c.text(&sub, r.x + 104.0, r.y, 100.0, r.h, &Text::new(11.0, theme::muted()).num());
+            fitted(c, &sub, R::new(r.x + 104.0, r.y, 100.0, r.h), Text::new(11.0, theme::muted()).num());
             c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
@@ -1961,18 +1975,24 @@ fn update_line(c: &mut draw::Canvas, v: &View, new: sys::update::Version, stage:
     }
 }
 
+/// Where the buttons of the foot begin.
+const FOOT_BUTTONS: f32 = M + W - FOOT_END - FOOT_H * 4.0 - 4.0 * 3.0;
+
 /// Battery, then edit, lock, settings and power.
 fn footer(c: &mut draw::Canvas, v: &View, x0: f32, mut y: f32, hits: &mut Vec<(R, Act)>) {
     match v.snap.battery.and_then(|b| b.percent.map(|p| (p, b))) {
         Some((p, b)) => {
             super::topbar::battery(c, x0 + 2.0, y + 16.0, p, b);
-            let t = if b.charging { format!("{p}% · Charging") } else if b.on_ac { format!("{p}% · Plugged in") } else { format!("{p}%") };
-            c.text(&t, x0 + 32.0, y, 150.0, 32.0, &Text::new(12.0, theme::muted()).num());
+            let style = Text::new(12.0, theme::muted()).num();
+            // Up to the pencil.
+            let left = b.left_said().map(|l| format!("{p}% · {l}")).filter(|t| x0 + 32.0 + draw::measure(t, &style) <= FOOT_BUTTONS);
+            let t = if b.charging { format!("{p}% · Charging") } else if b.on_ac { format!("{p}% · Plugged in") } else { left.unwrap_or_else(|| format!("{p}%")) };
+            c.text(&t, x0 + 32.0, y, 150.0, 32.0, &style);
         }
         None => c.text("Plugged in", x0, y, 150.0, 32.0, &Text::new(12.0, theme::muted())),
     }
     // The last one's icon is as far from the panel's side as from its bottom.
-    let mut bx = M + W - FOOT_END - FOOT_H * 4.0 - 4.0 * 3.0;
+    let mut bx = FOOT_BUTTONS;
     for (act, ic) in [(Act::Edit, icon::PENCIL), (Act::Toggle("lock"), icon::LOCK), (Act::Settings, icon::SETTINGS), (Act::Power, icon::POWER)] {
         let b = R::new(bx, y, 32.0, 32.0);
         let on = act == Act::Power && v.power_open;
@@ -2025,6 +2045,24 @@ mod tests {
         // Something that shows nothing now takes no room.
         let (q, _) = layout(&e, 0, 0.0, 0.0, 308.0, |id| (id != "volume").then_some(MOST));
         assert_eq!(q.len(), 6);
+    }
+
+    #[test]
+    fn the_time_a_battery_lasts_has_room() {
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let b = |left| sys::status::Battery { percent: Some(62), charging: false, on_ac: false, left: Some(left) }.left_said().unwrap_or_default();
+        assert!(draw::measure(&b(190), &state_text()) <= STATE_ROOM, "{} of {STATE_ROOM}", draw::measure(&b(190), &state_text()));
+        let foot = draw::measure(&format!("62% · {}", b(1430)), &Text::new(12.0, theme::muted()).num());
+        assert!(PAD + M + 32.0 + foot <= FOOT_BUTTONS, "{foot}");
+    }
+
+    #[test]
+    fn free_memory_is_said_with_all_of_it() {
+        let of = |used: u64, all: u64| free_of(&sys::load::Load { memory_used: used << 30, memory_total: all << 30, ..Default::default() });
+        assert_eq!([of(10, 16), of(129, 256)], ["6.0 of 16.0 GB free", "127 of 256 GB free"]);
     }
 
     #[test]
