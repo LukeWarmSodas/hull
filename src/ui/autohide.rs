@@ -8,6 +8,9 @@
 //! (every 40 ms; every 15 for a bar that comes and goes at once) that shows the bar and hides it again; once both bars are
 //! hidden and still, the polling stops, so an auto-hidden bar costs nothing while the pointer is elsewhere. Opening the
 //! launcher or a panel by key wakes it too.
+//!
+//! Other programs have windows above all others too, and one that lies over a strip has the touch instead: Explorer's in a
+//! corner of the screen, at times. Once a second, with Hull's tick, a strip that is covered goes above it again (`tick`).
 
 use std::time::{Duration, Instant};
 
@@ -20,6 +23,10 @@ use super::screens::Host;
 use super::{App, gdi, with_app};
 
 pub const TIMER_AUTOHIDE: usize = 41;
+
+/// What a strip has as its user data: whose it is.
+const DOCK: isize = 1;
+const BAR: isize = 2;
 
 pub struct Reveal {
     pub enabled: bool,
@@ -100,8 +107,19 @@ fn screens_with(bottom: bool) -> Vec<RECT> {
     if (bottom && c.dock_all_monitors) || (!bottom && c.bar_all_monitors) { gdi::monitors() } else { vec![gdi::screen()] }
 }
 
+/// Whether the bar a strip belongs to is out. The strip lies above it, and the edge of the screen is the bar's then: what is on
+/// it can be clicked there.
+fn bar_is_out(strip: HWND) -> bool {
+    let dock = unsafe { GetWindowLongPtrW(strip, GWLP_USERDATA) } == DOCK;
+    with_app(|a| {
+        let t = if dock { &a.dock_reveal.t } else { &a.bar_reveal.t };
+        t.target() > 0.5 && t.done()
+    }) == Some(true)
+}
+
 unsafe extern "system" fn edge_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
+        WM_NCHITTEST if bar_is_out(hwnd) => LRESULT(HTTRANSPARENT as isize),
         WM_MOUSEMOVE => {
             // Looked at now, not at the next turn of the polling: the bar starts to move as the pointer arrives.
             wake();
@@ -144,12 +162,12 @@ fn place_edges() {
     let (dock, bar) = (c.dock_auto_hide && !dock_empty, c.bar_auto_hide && !bar_empty);
     let full = FULL.with(|f| f.get());
     let not_full = |m: &RECT| !full.is_some_and(|f| f.left == m.left && f.top == m.top && f.right == m.right && f.bottom == m.bottom);
-    let mut want: Vec<RECT> = Vec::new();
+    let mut want: Vec<(RECT, isize)> = Vec::new();
     if dock {
-        want.extend(screens_with(true).into_iter().filter(not_full).map(|m| crate::sys::appbar::strip(m, c.dock_edge, 2)));
+        want.extend(screens_with(true).into_iter().filter(not_full).map(|m| (crate::sys::appbar::strip(m, c.dock_edge, 2), DOCK)));
     }
     if bar {
-        want.extend(screens_with(false).into_iter().filter(not_full).map(|m| crate::sys::appbar::strip(m, c.bar_edge, 2)));
+        want.extend(screens_with(false).into_iter().filter(not_full).map(|m| (crate::sys::appbar::strip(m, c.bar_edge, 2), BAR)));
     }
     EDGES.with(|e| {
         let mut e = e.borrow_mut();
@@ -159,7 +177,8 @@ fn place_edges() {
         for (i, h) in e.iter().enumerate() {
             unsafe {
                 match want.get(i) {
-                    Some(r) => {
+                    Some((r, whose)) => {
+                        SetWindowLongPtrW(*h, GWLP_USERDATA, *whose);
                         let _ = SetWindowPos(*h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     }
                     None => {
@@ -169,6 +188,50 @@ fn place_edges() {
             }
         }
     });
+}
+
+/// Three points of a strip on the outermost row of the screen `s`: its ends and its middle. Pure.
+fn points_of(strip: &RECT, s: &RECT) -> [POINT; 3] {
+    // The far edges are a pixel past the last row.
+    let x = if strip.right == s.right { s.right - 1 } else { strip.left };
+    let y = if strip.bottom == s.bottom { s.bottom - 1 } else { strip.top };
+    if strip.right - strip.left > strip.bottom - strip.top {
+        [strip.left, (strip.left + strip.right) / 2, strip.right - 1].map(|x| POINT { x, y })
+    } else {
+        [strip.top, (strip.top + strip.bottom) / 2, strip.bottom - 1].map(|y| POINT { x, y })
+    }
+}
+
+/// Once a second: a strip that another program's window lies over goes above it again, and a pointer that is at the edge
+/// already is seen, which the strip was not told of.
+pub fn tick() {
+    let strips: Vec<HWND> = EDGES.with(|e| e.borrow().iter().copied().filter(|h| gdi::visible(*h)).collect());
+    if strips.is_empty() {
+        return;
+    }
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    let mut touched = false;
+    for h in strips {
+        let r = gdi::window_rect(h);
+        touched |= pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
+        let covered = points_of(&r, &gdi::monitor_of(h)).into_iter().any(|p| {
+            let over = unsafe { WindowFromPoint(p) };
+            !over.is_invalid() && over != h && crate::util::window_pid(over) != std::process::id()
+        });
+        // Not while its bar is out: it lets what is below it have the edge then.
+        if covered && !bar_is_out(h) {
+            unsafe {
+                let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+    if touched && !POLLING.with(|p| p.get()) {
+        wake();
+        poll();
+    }
 }
 
 /// How often the pointer is looked at while a hidden bar is out, in ms: every frame for one that goes at once.
@@ -345,6 +408,16 @@ mod tests {
         assert_eq!(r.spot(rest, Edge::Top, 44), (0, -44), "a new screen size does not bring it back");
         r.enabled = false;
         assert_eq!(r.spot(rest, Edge::Top, 44), (0, 0));
+    }
+
+    #[test]
+    fn a_strip_is_looked_at_from_corner_to_corner() {
+        let s = RECT { left: 0, top: 0, right: 100, bottom: 50 };
+        let at = |e| points_of(&crate::sys::appbar::strip(s, e, 2), &s).map(|p| (p.x, p.y));
+        assert_eq!(at(Edge::Bottom), [(0, 49), (50, 49), (99, 49)]);
+        assert_eq!(at(Edge::Top), [(0, 0), (50, 0), (99, 0)]);
+        assert_eq!(at(Edge::Left), [(0, 0), (0, 25), (0, 49)]);
+        assert_eq!(at(Edge::Right), [(99, 0), (99, 25), (99, 49)]);
     }
 
     #[test]
