@@ -1044,7 +1044,7 @@ pub fn shot_five() {
             acc(limits::CODEX, "Codex", "", "Plus", vec![w("5 h", 0.12, 4), w("7 d", 0.93, 30)]),
             acc("opencode.json", "OpenCode", "", "Go", vec![w("5 h", 0.35, 1), w("7 d", 0.51, 96)]),
             acc("gemini.json", "Gemini", "", "AI Pro", vec![w("24 h", 0.18, 9)]),
-            acc("antigravity-00000003.json", "Antigravity", "ana.smith@mail.example", "Pro", vec![w("Gemini 5 h", 0.24, 3), w("Gemini 7 d", 0.58, 82)]),
+            acc("antigravity-00000003.json", "Antigravity", "ana.smith@mail.example", "Pro", vec![w("Gemini 5 h", 0.24, 3), w("Gemini 7 d", 0.58, 82), w("Claude GPT 7 d", 0.05, 82)]),
         ];
         super::quick::redraw(a);
     });
