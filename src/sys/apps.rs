@@ -8,6 +8,7 @@
 //! Starting: a Store app through `IApplicationActivationManager` (works without Explorer; `shell:AppsFolder\...` does not,
 //! as RustyFiles measured), everything else through `ShellExecuteEx` on the real file.
 
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance, CoTaskMemFree};
@@ -171,6 +172,30 @@ pub fn search<'a>(entries: &'a [Entry], query: &str, max: usize) -> Vec<&'a Entr
     hits.into_iter().take(max).map(|(_, e)| e).collect()
 }
 
+thread_local! {
+    /// The program started last on this thread, while somebody wants to know it (see `watched`).
+    static STARTED: std::cell::RefCell<Option<Option<OwnedHandle>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, which starts something, and says which program that was, where Windows tells.
+pub fn watched<R>(f: impl FnOnce() -> R) -> (R, Option<OwnedHandle>) {
+    STARTED.set(Some(None));
+    let r = f();
+    (r, STARTED.take().flatten())
+}
+
+fn execute(info: &mut SHELLEXECUTEINFOW) -> windows::core::Result<()> {
+    let watched = STARTED.with_borrow(Option::is_some);
+    if watched {
+        info.fMask |= SEE_MASK_NOCLOSEPROCESS;
+    }
+    unsafe { ShellExecuteExW(info)? };
+    if watched && !info.hProcess.is_invalid() {
+        STARTED.set(Some(Some(unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) })));
+    }
+    Ok(())
+}
+
 /// Starts an entry: through its shortcut's program when known (works with or without Explorer), else by its target.
 pub fn launch_entry(e: &Entry) -> Result<(), String> {
     if let (Target::Shell(_), Some((program, args))) = (&e.target, &e.link) {
@@ -199,7 +224,7 @@ pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not start {program}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not start {program}: {e}"))
 }
 
 /// Starts a target. Returns a short error text when Windows refused.
@@ -246,7 +271,7 @@ pub fn shell_execute(file: &str, verb: Option<&str>) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not open {file}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not open {file}: {e}"))
 }
 
 /// Opens a Settings page (`ms-settings:...`) or any URI.

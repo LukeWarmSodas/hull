@@ -695,6 +695,10 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   "Headphones (Realtek(R) Audio)". It is the name Windows gives the output, so you see whether your headphones are used.
 - **What you start opens in front**, with the keyboard, also when it takes a while (up to 20 seconds). If you go to
   another window meanwhile, that one stays in front.
+- **A pinned app that is starting** has a short grey line going to and fro under its tile, from half a second after you asked
+  for it, from the dock or from the search. It becomes the app's bar when its window comes. It goes when the app could not
+  be started, when the program ends again or only puts an icon into the tray, and after 20 seconds. With Reduce motion it
+  stands still.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's
   previews and in Alt+Tab, where they otherwise say "Minimized". One never shown yet has a card with its icon.
 - **Magnification** (`[dock] magnify`, 0 to 100, a slider in Settings): tiles grow under the pointer and push their

@@ -31,6 +31,8 @@ pub const TIMER_QUIT: usize = 2;
 pub const TIMER_TASKS: usize = 3;
 /// Once, after the screens changed.
 const TIMER_PLACE: usize = 4;
+/// The next picture of an app's line that goes to and fro while it starts (see `starting`).
+const TIMER_SIGN: usize = 47;
 
 /// How thick the dock's strip is, in DIPs: the tiles plus the pill's padding and a margin (60 for medium tiles).
 pub fn thickness() -> f32 {
@@ -96,6 +98,19 @@ pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc
 
 /// How long a tile takes to dim or to brighten: as long as its light takes to go.
 const DIM_MS: u32 = 200;
+
+/// A line under a tile: how far its middle is from the tile's, how long it is, and its colour.
+type Line = (f32, f32, draw::Color);
+
+/// What stands under a tile whose app has just come, `k` of the way (0 to 1) from the sign that it was starting to what it
+/// has now (None: nothing, as it did not come). Pure.
+fn landed(sign: &super::starting::Mark, quiet: draw::Color, now: Option<Line>, k: f32) -> Line {
+    let from = quiet.alpha(sign.seen);
+    match now {
+        Some((off, w, col)) => (sign.off + (off - sign.off) * k, (sign.w + (w - sign.w) * k).max(0.0), from.lerp(col, k)),
+        None => (sign.off, sign.w, from.alpha((1.0 - k).clamp(0.0, 1.0))),
+    }
+}
 
 /// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
 fn dimmed(by: f32) -> f32 {
@@ -287,6 +302,9 @@ pub struct DockView {
     slots: Vec<(usize, usize, R)>,
     pill: R,
     glide: Glide,
+    /// The pinned apps whose tile said that they are starting: the line as it was last drawn, and once the app has come, how
+    /// far that has become what its tile has now.
+    signs: HashMap<String, (super::starting::Mark, Option<Tween>)>,
 }
 
 /// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
@@ -414,7 +432,38 @@ impl DockView {
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
+            signs: HashMap::new(),
         }
+    }
+
+    /// Brings the signs of these tiles up to now. Whether any is there that moves by itself, and whether one is turning into
+    /// what its tile has now.
+    fn follow_signs(&mut self, shown: &[Tile], pins: &[String], unseen: bool) -> (bool, bool) {
+        let still = anim::reduced();
+        let (mut goes, mut lands) = (false, false);
+        let pin = |t: &Tile| t.pin.and_then(|i| pins.get(i));
+        self.signs.retain(|p, _| shown.iter().any(|t| pin(t) == Some(p)));
+        for (t, p) in shown.iter().filter_map(|t| Some((t, pin(t)?))) {
+            let was = self.signs.get(p).copied();
+            // An app with windows here has its own marks, unless they only just came.
+            match super::starting::shown(p).filter(|_| t.task.is_none() || was.is_some_and(|w| w.1.is_none())) {
+                Some(secs) => {
+                    self.signs.insert(p.clone(), (super::starting::mark(secs, still), None));
+                    goes |= !still;
+                }
+                None => match was {
+                    Some((m, None)) if !unseen => {
+                        let mut k = Tween::new(0.0);
+                        k.to(1.0, 320, Curve::Settle);
+                        self.signs.insert(p.clone(), (m, Some(k)));
+                        lands = true;
+                    }
+                    Some((_, Some(k))) if !k.done() => lands = true,
+                    _ => _ = self.signs.remove(p),
+                },
+            }
+        }
+        (goes, lands)
     }
 }
 
@@ -1178,6 +1227,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         v.glide.lay(&all, order, !has_pill || !v.pill_seen() || anim::reduced());
         moving |= v.glide.moving();
     }
+    let (sign_goes, sign_lands) = v.follow_signs(&shown, &cfg.dock_pinned, unseen);
+    moving |= sign_lands;
     let glide = &v.glide;
     let (p0, p1) = (pu + glide.off(PILL_START), pu + inner + 12.0 + glide.off(PILL_END));
     let pill = if has_pill { mapr(p0, outer, p1 - p0, thick) } else { R::default() };
@@ -1198,6 +1249,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         if unseen { dw.set(dim) } else { dw.to(dim, DIM_MS, Curve::Out) }
         moving |= !dw.done();
     }
+    let signs: Vec<Option<(super::starting::Mark, Option<f32>)>> = shown.iter().map(|t| v.signs.get(cfg.dock_pinned.get(t.pin?)?).map(|(m, k)| (*m, k.map(|k| k.value())))).collect();
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
@@ -1405,13 +1457,23 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 let m = mark(u, 3.2);
                 c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::dim(), dims[i]));
             };
-            if asks {
-                let m = mark(u, 12.0);
-                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::low());
-            } else if active {
-                let m = mark(u - if several { 3.0 } else { 0.0 }, 12.0);
-                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::accent());
-                if several {
+            let line = |c: &mut Canvas, (off, w, col): Line| {
+                let m = mark(u + off, w);
+                c.rrect(m.x, m.y, m.w, m.h, 1.5, col);
+            };
+            let bar = match (asks, active) {
+                (true, _) => Some((0.0, 12.0, theme::low())),
+                (_, true) => Some((if several { -3.0 } else { 0.0 }, 12.0, theme::accent())),
+                _ => None,
+            };
+            if let Some((sign, lands)) = &signs[i] {
+                // It is starting; or it has come, and the line becomes its bar in one movement (or its dot, when it opened
+                // behind another; or goes, when nothing came).
+                let now = bar.or_else(|| tl.task.is_some().then(|| (0.0, 3.2, theme::muted())));
+                line(c, lands.map_or((sign.off, sign.w, theme::muted().alpha(sign.seen)), |k| landed(sign, theme::muted(), now, k)));
+            } else if let Some(bar) = bar {
+                line(c, bar);
+                if active && !asks && several {
                     dot(c, u + 7.5);
                 }
             } else if several {
@@ -1444,6 +1506,11 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
     }
     if moving {
         anim::frame(hwnd);
+    } else if sign_goes && !v.hidden_for_fullscreen && !super::idle::screen_off() {
+        // It is small and slow: half the pictures do, as the PC is busy enough with the app.
+        unsafe {
+            let _ = SetTimer(Some(tb.hwnd), TIMER_SIGN, 30, None);
+        }
     }
 }
 
@@ -2527,6 +2594,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     }
                     super::place_bars();
                 }
+                TIMER_SIGN => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_SIGN);
+                    }
+                    gdi::invalidate(hwnd);
+                }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 },
@@ -2858,6 +2931,18 @@ mod gesture_tests {
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn the_sign_of_a_start_becomes_the_bar() {
+        let sign = super::super::starting::Mark { off: 4.0, w: 5.0, seen: 1.0 };
+        let bar = (-3.0, 12.0, theme::accent());
+        let at = |k| landed(&sign, theme::muted(), Some(bar), k);
+        assert_eq!((at(0.0).0, at(0.0).1), (4.0, 5.0), "from where it was seen");
+        assert_eq!((at(1.0).0, at(1.0).1, at(1.0).2.3), (-3.0, 12.0, 1.0));
+        // Nothing came: it fades where it is.
+        let gone = landed(&sign, theme::muted(), None, 1.0);
+        assert_eq!((gone.0, gone.1, gone.2.3), (4.0, 5.0, 0.0));
     }
 
     #[test]
