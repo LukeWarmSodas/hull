@@ -715,6 +715,7 @@ impl Page<'_> {
             Kind::Size => seg_width(&model::size_names(self.cfg, s.key)),
             Kind::Text(_) => 230.0,
             Kind::Calendar(_) => button_width("Remove"),
+            Kind::Quiet(_) => button_width("Undo"),
         };
         // Not beside its name in a narrow window: under it.
         (control, draw::measure(&s.title, &name_text()) + 58.0 + control > self.cw)
@@ -864,6 +865,7 @@ impl Page<'_> {
                 self.add(r, Ctl::Field(key));
             }
             Kind::Calendar(i) => self.button(c, r, "Remove", Ctl::Uncalendar(*i), false),
+            Kind::Quiet(i) => self.button(c, r, "Undo", Ctl::Unquiet(*i), false),
         }
     }
 

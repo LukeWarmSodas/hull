@@ -4695,20 +4695,25 @@ fn notes() {
                 }
             }
         }
-        // A right click on a screenshot's notification: the latest one saved here opens in Snipping Tool's editor.
+        // The first entry of the menu of a screenshot's notification: the latest one saved here opens in Snipping Tool's editor.
         let snips = || sys::tasks::list().into_iter().filter(|t| t.exe.as_deref().is_some_and(|e| util::file_name(e).eq_ignore_ascii_case("SnippingTool.exe"))).map(|t| t.hwnd).collect::<Vec<_>>();
         match ui::notif::latest_screenshot() {
             Some(when) if snips().is_empty() => {
                 focus(dummy);
-                let item = ui::notif::Item { id: 9100, app: "Snipping Tool".into(), title: "Hull self-test".into(), body: "A right click opens the editor.".into(), app_id: "Microsoft.ScreenSketch_8wekyb3d8bbwe!App".into(), when, ..Default::default() };
+                let item = ui::notif::Item { id: 9100, app: "Snipping Tool".into(), title: "Hull self-test".into(), body: "Its menu opens the editor.".into(), app_id: "Microsoft.ScreenSketch_8wekyb3d8bbwe!App".into(), when, ..Default::default() };
                 let _ = timed(move || ui::popup::note(item));
                 wait_until(2000, || visible(w!("HullToast")));
                 std::thread::sleep(Duration::from_millis(500));
                 let r = frame(ours(w!("HullToast")));
                 click((r.left + r.right) / 2, (r.top + r.bottom) / 2, true);
+                check("a right click on a screenshot's notification opens its menu", wait_until(2000, || visible(w!("HullMenu"))), "");
+                for k in [0x28, 0x0D] {
+                    std::thread::sleep(Duration::from_millis(200));
+                    tap(k);
+                }
                 let front = wait_until(12_000, || snips().contains(&fg()));
                 std::thread::sleep(Duration::from_millis(1500));
-                check("a right click on a screenshot's notification opens Snipping Tool in front", front && snips().contains(&fg()), format!("came to the front {front}; in front: {} ({})", exe_of(fg()), util::class_name(fg())));
+                check("its first entry opens Snipping Tool in front", front && snips().contains(&fg()), format!("came to the front {front}; in front: {} ({})", exe_of(fg()), util::class_name(fg())));
                 if std::env::args().any(|a| a == "--keep") {
                     std::thread::sleep(Duration::from_secs(15)); // to look at it
                 }

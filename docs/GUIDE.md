@@ -102,7 +102,7 @@ tray_order = []          # the order tray icons were dragged into
 sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
 
 [island]
-shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
+shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media", "downloads"
 
 [search]
 position = "center"      # where it opens: center (the middle of the screen) | icon (at the icon that opens it)
@@ -130,7 +130,12 @@ folders = []             # more accounts: other folders of Codex or Claude Code
 off = []                 # accounts taken away
 
 [popups]
+osd = "top"              # volume, brightness, confirmations: top (below the bar) | bottom (above the dock)
+notifications = "top"    # top (the middle) | top-left | top-right | bottom-left | bottom-right
+seconds = 6              # how long a notification stays
+screen = "main"          # where all of these come: main | pointer (the screen it is on)
 dnd = false              # do not disturb: notifications go quietly to the panel
+quiet = []               # the same for some apps only ("ID|name"): right-click a notification
 
 [desktop]
 menu = false             # true: a right click on the empty desktop opens Hull's own menu
@@ -180,7 +185,7 @@ The Settings window has eleven pages:
 | Look | Themes, colours (also from the wallpaper), glass, fonts, text size, corners, motion |
 | Island | Whether it is there, and what it shows beside the clock |
 | Control centre | Which controls it has, and where its button is |
-| Notifications | Do not disturb, where notifications and volume appear |
+| Notifications | Do not disturb, where notifications and volume appear (also on which screen), how long notifications stay, which apps are quiet |
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
@@ -289,14 +294,15 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 |---|---|
 | Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
-| Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
+| Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again. When it is over, a button gives it 5 more minutes |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
 | AI limits | How much of a plan is used (see below) |
 
 **Calendars** are only read, from an `.ics` file or an https address (Google Calendar: Settings, your calendar, "Secret address
-in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood.
+in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood, and so is the address of a video call in an event's place, its text or its
+link: the reminder has a button to join it. That address stays in memory and is never in the log.
 
 ## The island
 
@@ -307,6 +313,10 @@ each can be switched off (Settings > Island). It can sit on the dock too: drag i
 - **Sign-in codes** are found in notifications on this PC, kept in memory for a minute, and written nowhere. A copied one is kept out of every clipboard history.
 - **Screenshots** taken with Win+Shift+S or Print Screen wait on a card under the bar for seven seconds. Drag it into any
   window that takes a file, click it to draw (pen, marker, arrow, box; Ctrl+Z, Enter copies), or save it.
+- **Downloads** (off until you switch it on) wait on the same card: a file that is whole in your Downloads folder, from any
+  browser or copied there. Drag it out, click it to open it (Windows still asks about files from the internet), or show it in
+  its folder. Several at once are one card. None comes in Do not disturb or over a full-screen app, and only the folder
+  Windows has for downloads is followed, not the folders in it.
 
 ## AI plan limits and coding agents
 
@@ -593,7 +603,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
 | `hull selftest banner` | A notification posted through Windows shows in a pop-up with its app's logo (the test removes it again) |
-| `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
+| `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; the first entry of a screenshot's menu brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
 | `hull selftest settings` | With the real mouse and keys: Settings dragged to the left, the right and the top, onto a place of Hull's layouts, and with Win+arrows: it is where any window would be, drawn to its corners, and has its own size again when it is dragged away |
@@ -672,8 +682,17 @@ dock or bar on every screen each looks for windows in its own way only.
 
 Volume, brightness and Hull's confirmations show in a pill of their own a little apart from the bar (or the dock,
 `[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
-below the bar (`notifications = "top"`) or in a corner (`"top-right"`, `"bottom-right"`). None of them ever covers the
-bar, the island or the dock, also while these are hidden or windows may lie under them.
+below the bar (`notifications = "top"`) or in a corner (`"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`).
+None of them ever covers the bar, the island or the dock of its screen, also while these are hidden or windows may lie
+under them.
+
+A notification stays for 6 seconds, or 4, 10 or 20 (Settings > Notifications, `seconds`). The time stops while the pointer is
+on it or its menu is open, and it stays two more seconds at least after that; one that comes up under a pointer at rest
+leaves by itself. Several that come at once go through quicker: 4 seconds each while others wait, a second and a half while
+more than five do, and the last one has its whole time. Those of other programs wait in the notification centre all the same.
+
+With more than one screen all of these come on the main one, or on the one the pointer is on (`screen = "pointer"`).
+One that shows when its screen is unplugged goes on on the main one.
 
 Move the pointer onto the volume or the brightness while it shows: it stays, and has a knob. The wheel or two fingers turn it
 (5 a notch, as everywhere), and the knob can be dragged; a press beside it brings it there. It leaves a second and a half
@@ -790,9 +809,18 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
 
 - **Clicking a notification** (its pop-up, or a card in the notification centre) opens the app it
   came from and dismisses it. Hull brings up the app's open window, or starts the app; with no app it can find, it
-  says so and the notification stays. **A right click on a screenshot's notification** opens the picture in Snipping Tool's editor
-  (when Snipping Tool saved it to the Screenshots folder; else Snipping Tool alone). The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
+  says so and the notification stays. The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
   by its scroll bar, and with PgUp/PgDn/Home/End.
+- **One button**, where there is one obvious next step: *5 more minutes* when a timer is over (it keeps its name), and *Join*
+  on the reminder of an appointment that has a video call (Teams, Zoom, Google Meet or Webex; any other link is not one).
+  Joining opens the address in your browser or the call's own program, and only when you click. The button waits in the
+  notification centre as well: the timer's for half an hour or until another timer runs, the call's until the appointment is over.
+- **Right-click a notification**, in its pop-up or in the notification centre, for its menu. *Keep this app quiet*: from
+  then on that app's notifications go straight to the panel, without a pop-up, and its tile still has the dot. It counts for
+  the app by its ID (a program that only has a tray icon: by its path), also after an update of it. Settings >
+  Notifications lists these apps, each with *Undo*; the same menu in the panel has the way back too. Hull's own, which
+  you asked for (a timer, an appointment), have no such entry. A screenshot's menu begins with *Open the picture*: Snipping
+  Tool's editor, when Snipping Tool saved it to the Screenshots folder; else Snipping Tool alone.
 - **The clock** (or the island, when it shows nothing) opens a month calendar under it. ‹ › or the wheel change the
   month, the month's name goes back to today, and Esc closes it. Days with something on have a dot; click one to see it
   below, and the + to add something. Click one of Hull's own to change it: its day, time and title are one line of text
@@ -858,8 +886,9 @@ Tried with two screens of different size and scaling (2880 × 1800 at 200%, 3840
   the top of each screen. Screens that come or go are followed.
 - **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen. A
   window taken to another screen (dragged, with Win+Shift+arrows, or by its preview) changes docks at once.
-- The island and the pop-ups stay on the main screen. The other screens' bars show the date and time
-  in its place.
+- The island stays on the main screen. The other screens' bars show the date and time in its place.
+- The pop-ups (notifications, volume, brightness, confirmations) come on the main screen, or on the one the pointer is on
+  (Settings > Notifications, shown while there is more than one screen).
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one
   under the pointer.
 - **Auto-hide** is each screen's own: touching an edge brings out the dock or bar there and leaves the other screens'

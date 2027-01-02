@@ -37,6 +37,8 @@ pub enum Entry {
 pub enum Mark {
     Picture(Picture),
     Icon(&'static str),
+    /// An app's own logo.
+    Logo(std::sync::Arc<crate::sys::image::Image>),
 }
 
 /// Where a menu opens.
@@ -274,6 +276,7 @@ fn render(a: &mut App) {
                     c.rrect(hx, iy, icon_sz, icon_sz, round::CHIP, theme::fill());
                     c.icon(i, hx + icon_sz / 2.0, iy + icon_sz / 2.0, if small { 13.0 } else { 15.0 }, theme::text(), 1.8);
                 }
+                Some(Mark::Logo(l)) => c.logo_tile(&l, R::new(hx, iy, icon_sz, icon_sz), round::CHIP),
                 None => c.letter_tile(&name, R::new(hx, iy, icon_sz, icon_sz), round::CHIP),
             }
             let tx = M + head_words(&line);

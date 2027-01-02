@@ -178,9 +178,9 @@ pub fn try_out() -> Vec<String> {
     check("esc leaves the search", with(|s| s.query.is_empty() && s.pres.open) == Some(true));
     open_at("notifications");
     draw();
-    focus(Ctl::Seg("note_pos", 0));
+    focus(Ctl::Seg("note_pos", 1));
     key(0x27);
-    check("right takes the next choice", get().note_pos == "top-right" && with(|s| s.focus) == Some(Some(Ctl::Seg("note_pos", 1))));
+    check("right takes the next choice", get().note_pos == "top-right" && with(|s| s.focus) == Some(Some(Ctl::Seg("note_pos", 2))));
     // Tab goes through every control of a page and comes round, scrolled to each.
     open_at("dock");
     draw();

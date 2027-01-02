@@ -47,6 +47,8 @@ pub struct Change {
     pub id: usize,
     /// The names of what did, from the folder on. None: too many to say, or not a folder.
     pub names: Option<Vec<String>>,
+    /// What happened to each of them (Windows' `FILE_ACTION_...`).
+    pub did: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -112,7 +114,8 @@ impl Watch {
         let events: Vec<HANDLE> = self.all.iter().map(|o| o.event).collect();
         let r = unsafe { WaitForMultipleObjects(&events, false, ms) }.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
         let one = self.all.get_mut(r)?;
-        let change = Change { id: one.id, names: one.taken() };
+        let (did, names) = one.taken().map(|all| all.into_iter().unzip()).unzip();
+        let change = Change { id: one.id, names, did: did.unwrap_or_default() };
         if !one.begin() {
             self.all.remove(r).end();
         }
@@ -156,7 +159,7 @@ impl One {
     }
 
     /// What the last change was.
-    fn taken(&mut self) -> Option<Vec<String>> {
+    fn taken(&mut self) -> Option<Vec<(u32, String)>> {
         let Source::Dir(d) = &mut self.source else { return None };
         let mut n = 0u32;
         unsafe { GetOverlappedResult(d.handle, &*d.over, &mut n, false) }.ok()?;
@@ -188,12 +191,12 @@ impl Drop for Watch {
 
 /// The names in a list of `FILE_NOTIFY_INFORMATION`: how far to the next, what happened, how long the name is, the name.
 /// Pure.
-fn names(mut b: &[u8]) -> Vec<String> {
+fn names(mut b: &[u8]) -> Vec<(u32, String)> {
     let num = |b: &[u8], at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
     let mut out = Vec::new();
-    while let (Some(next), Some(len)) = (num(b, 0), num(b, 8)) {
+    while let (Some(next), Some(did), Some(len)) = (num(b, 0), num(b, 4), num(b, 8)) {
         if let Some(name) = b.get(12..12 + len) {
-            out.push(String::from_utf16_lossy(&name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()));
+            out.push((did as u32, String::from_utf16_lossy(&name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())));
         }
         match b.get(next..) {
             Some(rest) if next > 0 => b = rest,
@@ -218,7 +221,7 @@ mod tests {
             b
         };
         let b = [one("a.txt", false), one("Ordner\\größe", true)].concat();
-        assert_eq!(names(&b), ["a.txt", "Ordner\\größe"]);
+        assert_eq!(names(&b), [(1, "a.txt".to_string()), (1, "Ordner\\größe".to_string())]);
         for n in 0..b.len() {
             names(&b[..n]);
         }
@@ -251,7 +254,7 @@ mod tests {
         assert!(k.key(7, name) && !k.key(8, r"Software\Hull\no such key"));
         for v in 0..3u32 {
             unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(name), windows::core::w!("n"), REG_DWORD.0, Some(&v as *const _ as *const _), 4) }.ok().unwrap();
-            assert_eq!(k.wait(Some(Duration::from_secs(20))), Some(Change { id: 7, names: None }));
+            assert_eq!(k.wait(Some(Duration::from_secs(20))), Some(Change { id: 7, names: None, did: vec![] }));
         }
         drop((w, k));
         unsafe {

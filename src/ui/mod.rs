@@ -43,6 +43,7 @@ pub mod island;
 pub mod launcher;
 pub mod line;
 pub mod notif;
+pub mod downloads;
 pub mod drop;
 pub mod icons;
 pub mod idle;
@@ -60,6 +61,7 @@ pub mod traysync;
 pub mod warm;
 pub mod welcome;
 pub mod quick;
+pub mod quiet;
 pub mod remote;
 pub mod quick_view;
 pub mod settings;
@@ -68,6 +70,7 @@ pub mod picker;
 pub mod shots;
 pub mod snap_picker;
 pub mod start;
+pub mod steps;
 pub mod switcher;
 pub mod taskbar;
 pub mod tips;
@@ -1243,6 +1246,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
     sys::keys::set_chords(&commands::taken(c, shell));
     apply_trackpad(c);
     desk_menu::follow(c);
+    downloads::set(c.island_shows("downloads"));
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
     with_app(|a| {

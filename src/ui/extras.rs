@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::draw::icon;
+use super::steps::{self, Step};
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::{
     ics::{Event, time_said},
@@ -498,6 +499,7 @@ pub fn tick() {
         ask_calendars(c.calendars.clone());
     }
     tick_timer();
+    steps::tidy();
     remind(&c);
     let gone = with_app(|a| {
         let over = a.extras.code.as_ref().is_some_and(|c| Instant::now() >= c.until);
@@ -693,7 +695,11 @@ pub fn calendars_again() {
 
 /// What Hull says on its own behalf, with one of its icons: `kind` is "timer", "event", "agent" or "code".
 pub fn tell_user(kind: &str, app: &str, title: String, body: String) {
-    super::popup::note(super::notif::Item { app: app.into(), title, body, app_id: format!("Hull.{kind}"), ..Default::default() });
+    super::popup::note(own_note(kind, app, title, body));
+}
+
+fn own_note(kind: &str, app: &str, title: String, body: String) -> super::notif::Item {
+    super::notif::Item { app: app.into(), title, body, app_id: format!("Hull.{kind}"), ..Default::default() }
 }
 
 fn chime() {
@@ -724,7 +730,11 @@ fn remind(c: &config::Config) {
     for e in due {
         let m = e.start - now;
         let body = format!("{}, {}", time_said(e.start, c.clock_24h), if m == 0 { "now".into() } else { format!("in {m} min") });
-        tell_user("event", "Calendar", e.title, body);
+        let note = own_note("event", "Calendar", e.title, body);
+        match e.call {
+            Some(call) => steps::tell(super::notif::Item { step: Some(Step::join(call, e.start, e.end)), ..note }, steps::from_to(e.start, e.end, c.clock_24h)),
+            None => super::popup::note(note),
+        }
         chime();
     }
 }
@@ -862,8 +872,9 @@ fn tick_timer() {
         timer_stop();
         let of = when::length_said(t.total);
         // Asked for by the user: it is said in Do not disturb, too.
+        let step = Some(Step::more(&t.name, now()));
         let (title, body) = if t.name.is_empty() { ("Time is up".into(), format!("Your timer of {of} has ended")) } else { (t.name, format!("Time is up after {of}")) };
-        tell_user("timer", "Timer", title, body);
+        steps::tell(super::notif::Item { step, ..own_note("timer", "Timer", title, body.clone()) }, body);
         chime();
     }
 }
@@ -1129,7 +1140,7 @@ mod tests {
 
     #[test]
     fn a_calendar_out_of_reach_keeps_its_events() {
-        let e = |t: &str, from| Event { title: t.into(), start: 0, end: 1, all_day: false, from };
+        let e = |t: &str, from| Event { title: t.into(), start: 0, end: 1, all_day: false, from, call: None };
         let mut all = vec![e("old", 1), e("kept", 2)];
         let said = take_calendars(&mut all, vec![Ok(vec![e("new", 0)]), Err("not reached".into())]);
         assert_eq!(all, [e("kept", 2), e("new", 1)]);
@@ -1161,12 +1172,12 @@ mod tests {
         let mut x = Extras::default();
         let own = |t: &str, start, length| Own { title: t.into(), start, length };
         x.plans.own = vec![own("later", 5000, 30), own("soon", 1010, 30), own("all day", 0, 0), own("over", 900, 30)];
-        x.others = vec![Event { title: "theirs".into(), start: 1005, end: 1035, all_day: false, from: 1 }];
+        x.others = vec![Event { title: "theirs".into(), start: 1005, end: 1035, all_day: false, from: 1, call: None }];
         assert_eq!(x.next(1000).unwrap().title, "theirs");
         assert_eq!(x.next(1011).unwrap().title, "soon", "it began a minute ago");
         assert_eq!(x.next(1100).unwrap().title, "all day", "nothing with a time is left today");
         assert_eq!(x.next(1500).unwrap().title, "later");
-        let near = |start, all_day| nears(&Event { title: String::new(), start, end: start + 1, all_day, from: 0 }, 600, true);
+        let near = |start, all_day| nears(&Event { title: String::new(), start, end: start + 1, all_day, from: 0, call: None }, 600, true);
         assert_eq!([near(600, false), near(625, false), near(900, false), near(0, true)].map(Option::unwrap), ["now", "25 min", "15:00", "Today"]);
         assert_eq!((near(DAY + 540, false).as_deref(), near(DAY, true).as_deref(), near(2 * DAY, false)), (Some("Tomorrow 09:00"), Some("Tomorrow"), None));
         assert_eq!(x.events(0, DAY).len(), 4);

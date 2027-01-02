@@ -139,8 +139,14 @@ pub struct Config {
     // [popups]
     /// Volume, brightness and confirmations: "top" (just below the bar) or "bottom" (just above the dock).
     pub osd_pos: String,
-    /// Notifications: "top" (the middle, below the bar), "top-right" or "bottom-right".
+    /// Notifications: one of `NOTE_PLACES`.
     pub note_pos: String,
+    /// How many seconds each stays.
+    pub note_seconds: u32,
+    /// The screen they and the volume's pop-up come on: "main", or "pointer" (the one it is on).
+    pub popup_screen: String,
+    /// Apps whose notifications go straight to the panel (see `quiet`).
+    pub quiet: Vec<String>,
     /// Do not disturb: notifications go quietly to the panel, no banner.
     pub dnd: bool,
     // [dock]
@@ -388,13 +394,14 @@ pub fn sizes_of(item: &str) -> &'static [Size] {
 }
 
 /// What the island can show beside the date and time: id, name, and what it is.
-pub const ISLAND_SHOWS: [(&str, &str, &str); 7] = [
+pub const ISLAND_SHOWS: [(&str, &str, &str); 8] = [
     ("timer", "A running timer", "What is left of it, beside the time. A click opens it."),
     ("event", "The next event", "Today's or tomorrow's: when it begins, by the minute in the last hour."),
     ("in-use", "Microphone and camera", "A dot while a program uses one of them. Rest on it to see which."),
     ("media", "What is playing", "The title of it, beside the time."),
     ("codes", "Sign-in codes", "A code that arrives in a notification waits in the island: a click copies it. It is found on this PC and written nowhere."),
     ("shots", "Screenshots", "A screenshot waits under the island for a few seconds: drag it into any window, draw on it, or let it go."),
+    ("downloads", "Downloads", "A file that has just arrived in the Downloads folder waits there the same way: drag it into any window, click it to open it, or show it in its folder."),
     ("agents", "Coding agents", "When Claude Code or Codex is done or waits for you, once their hooks run hull agent (see the guide)."),
 ];
 
@@ -629,6 +636,9 @@ impl Default for Config {
             tray_order: Vec::new(),
             osd_pos: "top".into(),
             note_pos: "top".into(),
+            note_seconds: 6,
+            popup_screen: "main".into(),
+            quiet: Vec::new(),
             dnd: false,
             dock_pinned: Vec::new(),
             clipboard_history: true,
@@ -774,6 +784,9 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.dnd = d.dnd;
             c.osd_pos = d.osd_pos;
             c.note_pos = d.note_pos;
+            c.note_seconds = d.note_seconds;
+            c.popup_screen = d.popup_screen;
+            c.quiet = d.quiet;
         }
         "system" | "general" => {
             c.takeover = d.takeover;
@@ -788,6 +801,9 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
     }
     true
 }
+
+/// Where notifications can come, as Settings has them side by side; "top" is the middle.
+pub const NOTE_PLACES: [&str; 5] = ["top-left", "top", "top-right", "bottom-left", "bottom-right"];
 
 /// What `updates` can be.
 pub const UPDATES: [&str; 3] = ["off", "tell", "install"];
@@ -1007,8 +1023,10 @@ impl Config {
         o += &format!("tray_show = {}   # programs always on the bar, e.g. [\"discord.exe\"]\ntray_hide = {}   # programs always behind the arrow\ntray_order = {}   # the order they were dragged into\n", l(&self.tray_show), l(&self.tray_hide), l(&self.tray_order));
         o += "\n[popups]\n";
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
-        o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
+        o += &format!("notifications = {}   # top (the middle, below the bar), top-left, top-right, bottom-left, bottom-right\n", q(&self.note_pos));
+        o += &format!("seconds = {}   # how long a notification stays\nscreen = {}   # where all of these come: main, pointer (the screen it is on)\n", self.note_seconds, q(&self.popup_screen));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
+        o += &format!("quiet = {}   # the same for some apps only: \"ID|name\", from a right click on a notification\n", l(&self.quiet));
         o += "\n[desktop]\n";
         o += &format!("menu = {}   # true: a right click on the empty desktop opens Hull's own menu; Windows' is its last row\n", b(self.desktop_menu));
         o += "\n[clipboard]\n";
@@ -1200,7 +1218,9 @@ impl Config {
                 ("topbar", "all_monitors") => c.bar_all_monitors = flag(),
                 ("dock", "magnify") => c.dock_magnify = v.parse::<u32>().unwrap_or(0).min(100),
                 ("popups", "osd") if s == "top" || s == "bottom" => c.osd_pos = s,
-                ("popups", "notifications") if ["top", "top-right", "bottom-right"].contains(&s.as_str()) => c.note_pos = s,
+                ("popups", "notifications") if NOTE_PLACES.contains(&s.as_str()) => c.note_pos = s,
+                ("popups", "seconds") => c.note_seconds = v.parse().unwrap_or(c.note_seconds).clamp(2, 60),
+                ("popups", "screen") if s == "main" || s == "pointer" => c.popup_screen = s,
                 ("topbar", "reserve") => c.bar_reserve = flag(),
                 ("topbar", "style") if BAR_FORMS.iter().any(|f| f.0 == s) => c.bar_style = s,
                 ("topbar", "size") if ["small", "medium", "large"].contains(&s.as_str()) => c.bar_size = s,
@@ -1227,6 +1247,7 @@ impl Config {
                 ("takeover", "osd") => c.take_osd = flag(),
                 ("dock", "pinned") => c.dock_pinned = arr(),
                 ("popups", "dnd") => c.dnd = flag(),
+                ("popups", "quiet") => c.quiet = arr(),
                 ("state", "keep_awake") => c.keep_awake = flag(),
                 ("state", "airplane") => c.airplane = flag(),
                 ("state", "airplane_off") => c.airplane_off = arr(),
@@ -1556,6 +1577,8 @@ mod tests {
         (c.clipboard_items, c.clipboard_days) = (500, 0);
         (c.picker_format, c.picker_left, c.picker_right) = ("oklch".into(), "both".into(), "cancel".into());
         c.dnd = true;
+        (c.note_pos, c.note_seconds, c.popup_screen) = ("bottom-left".into(), 20, "pointer".into());
+        c.quiet = vec!["Studio.App_abc!App|Studio, the app".into()];
         c.dock_pinned = vec![r"C:\Windows\notepad.exe".into(), "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()];
         c.dock_right = vec!["clock".into(), "tray".into()];
         c.controls = vec!["volume".into(), "wifi:xl".into(), "|".into(), "mic".into()];

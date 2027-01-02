@@ -235,13 +235,14 @@ pub fn host() -> Option<(Host, RECT)> {
     HOST.with(|h| h.get())
 }
 
-/// How far in from a screen edge the main screen's bar (or dock) there reaches when it is out, whether it is now or not, in
-/// DIPs (0: none): for what keeps its place while they come and go.
-pub fn inset_at_rest(edge: Edge) -> f32 {
+/// How far in from an edge of screen `s` the bar (or dock) there reaches when it is out, whether it is now or not, in DIPs
+/// (0: none): for what keeps its place while they come and go.
+pub fn inset_at_rest(edge: Edge, s: &RECT) -> f32 {
     let c = super::config::get();
     let (dock_empty, bar_empty) = super::config::empty();
-    let bar = if c.bar_edge == edge && !bar_empty { super::topbar::visible_thickness() } else { 0.0 };
-    let dock = if c.dock_edge == edge && !dock_empty { super::taskbar::visible_thickness() } else { 0.0 };
+    let main = *s == gdi::screen();
+    let bar = if c.bar_edge == edge && !bar_empty && (main || c.bar_all_monitors) { super::topbar::visible_thickness() } else { 0.0 };
+    let dock = if c.dock_edge == edge && !dock_empty && (main || c.dock_all_monitors) { super::taskbar::visible_thickness() } else { 0.0 };
     bar.max(dock)
 }
 
@@ -250,6 +251,13 @@ pub fn inset_at_rest(edge: Edge) -> f32 {
 pub fn free_top(s: RECT, scale: f32) -> i32 {
     let a = Anchor { screen: s, edge: Edge::Left, ..Default::default() }.clear(scale);
     if s == gdi::screen() { a.screen.top.max(gdi::work_area().top) } else { a.screen.top }
+}
+
+/// Which of the screens there are now (the main one first) something on `s` is on: that one, also in another resolution; the
+/// main one when it is gone. Pure.
+pub fn still_there(s: RECT, all: &[RECT]) -> RECT {
+    let same = all.iter().find(|r| **r == s).or_else(|| all.iter().find(|r| (r.left, r.top) == (s.left, s.top)));
+    same.or(all.first()).copied().unwrap_or(s)
 }
 
 /// Screens came or went, or the settings changed: one dock and bar on each screen that should have them.
@@ -360,6 +368,17 @@ mod place_tests {
             }
         }
         assert_eq!(keep_on(crate::sys::appbar::strip(main, Edge::Bottom, 60), main).window, crate::sys::appbar::strip(main, Edge::Bottom, 60), "out, it is whole");
+    }
+
+    #[test]
+    fn a_screen_that_goes_leaves_nothing_behind() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let (main, second) = (r(0, 0, 2880, 1800), r(2880, -200, 6720, 1960));
+        assert_eq!(still_there(second, &[main, second]), second);
+        assert_eq!(still_there(second, &[main]), main, "unplugged");
+        assert_eq!(still_there(second, &[main, r(2880, -200, 4800, 880)]), r(2880, -200, 4800, 880), "another resolution");
+        assert_eq!(still_there(main, &[r(0, 0, 3840, 2160)]), r(0, 0, 3840, 2160), "the main one is another one now");
+        assert_eq!(still_there(main, &[]), main);
     }
 
     const S: RECT = RECT { left: 0, top: 0, right: 1800, bottom: 1000 };

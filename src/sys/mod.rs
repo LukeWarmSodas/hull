@@ -8,6 +8,7 @@ pub mod chosen;
 pub mod clip;
 pub mod clip_store;
 pub mod brightness;
+pub mod calls;
 pub mod bt;
 pub mod extra;
 pub mod files;

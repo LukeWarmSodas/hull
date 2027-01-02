@@ -143,6 +143,8 @@ pub struct Balloon {
     pub title: String,
     pub text: String,
     pub app: String,
+    /// The path of the program it came from ("" when Windows does not say).
+    pub exe: String,
 }
 
 #[derive(Default)]
@@ -193,7 +195,8 @@ impl TrayModel {
                 }
                 if m.flags & NIF_INFO != 0 && !(m.info.is_empty() && m.info_title.is_empty()) {
                     let app = it.tip.lines().next().unwrap_or_default().to_string();
-                    self.balloons.push(Balloon { title: m.info_title.clone(), text: m.info.clone(), app });
+                    let exe = crate::util::process_path(crate::util::window_pid(it.owner_hwnd())).unwrap_or_default();
+                    self.balloons.push(Balloon { title: m.info_title.clone(), text: m.info.clone(), app, exe });
                     if self.balloons.len() > 50 {
                         self.balloons.remove(0);
                     }

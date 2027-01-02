@@ -306,6 +306,25 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
     shell_execute(uri, None)
 }
 
+/// Opens a file as a double click in Explorer does: Windows itself asks about one from the internet, and says what is wrong.
+pub fn open_file(path: &str) -> Result<(), String> {
+    let f = HSTRING::from(path);
+    let mut info = SHELLEXECUTEINFOW { cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOASYNC, lpFile: PCWSTR(f.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    // What is logged of it does not say which file.
+    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not open it: {e}")) }
+}
+
+/// Shows a file in its folder, marked.
+pub fn show_file(path: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
+    unsafe {
+        let mut id = std::ptr::null_mut();
+        let shown = SHParseDisplayName(&HSTRING::from(path), None, &mut id, 0, None).and_then(|_| SHOpenFolderAndSelectItems(id, None, 0));
+        ILFree(Some(id));
+        shown.map_err(|e| format!("could not show it: {e}"))
+    }
+}
+
 /// The user's file manager: the default handler of folders (Explorer, or RustyFiles when it is the default).
 pub fn open_file_manager() {
     if let Some(home) = known_folder(&FOLDERID_Profile) {

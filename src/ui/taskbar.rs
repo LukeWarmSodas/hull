@@ -908,7 +908,8 @@ pub fn refresh_badges(a: &mut App) {
         })
         .collect();
     let mut b: HashMap<isize, usize> = HashMap::new();
-    for n in &a.notif.items {
+    // Hull's own are no app's, whatever app goes by "Calendar" or "Timer".
+    for n in a.notif.items.iter().filter(|n| !super::steps::is_ours(n.id)) {
         if let Some(i) = who.iter().position(|(exe, id, name)| super::pins::note_is_from(&n.app_id, &n.app, exe.as_deref(), id.as_deref(), name)) {
             *b.entry(tile_key(all[i].hit)).or_insert(0) += 1;
         }
