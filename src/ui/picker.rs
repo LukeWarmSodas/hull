@@ -685,6 +685,7 @@ unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
 fn show(at: (i32, i32)) {
     let Some(hwnd) = with_app(|a| {
         let p = &mut a.picker;
+        p.surf.go_to(&gdi::monitor_at(at.0, at.1));
         let gap = p.surf.px(super::screens::GAP);
         let (w, h) = (p.surf.px(W), p.surf.px(H));
         let (x, y) = menu::at_point((at.0 + gap, at.1 + gap), gdi::areas_at(at.0, at.1).0, w, h, gap);

@@ -335,6 +335,7 @@ fn render(a: &mut App) {
         }
         return;
     }
+    c.surf.go_to(&c.anchor.screen);
     let h = height(listed.len(), trouble.is_some());
     // It keeps its distance from the bar it opened from, however long the day's list is.
     let (x, y) = c.anchor.place(c.surf.px(W), c.surf.px(h), c.surf.px(super::screens::GAP));

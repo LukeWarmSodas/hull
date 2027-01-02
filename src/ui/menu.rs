@@ -166,6 +166,10 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
     with_app(|a| {
         let m = &mut a.menu;
         let (w, h) = (width(&header, &entries), head(&header.1) + below(&entries) + PAD);
+        m.surf.go_to(&match at {
+            At::Bar(a) => a.screen,
+            At::Point(x, y) => gdi::monitor_at(x, y),
+        });
         let (pw, ph) = (m.surf.px(w), m.surf.px(h));
         let gap = m.surf.px(super::screens::GAP);
         let (x, y) = match at {

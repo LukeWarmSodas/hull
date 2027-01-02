@@ -503,6 +503,7 @@ pub fn open() {
         c.pointer = gdi::pointer();
         // In the middle, as the search palette: beside the text cursor it would cover what is typed.
         let s = super::screens::panel_screen();
+        c.surf.go_to(&s);
         let (sw, sh) = ((s.right - s.left) as f32 / c.surf.scale, (s.bottom - s.top) as f32 / c.surf.scale);
         c.size = (W.min(sw - 40.0), H.min(sh - 40.0));
         let top = (sh * 0.18).min((sh - c.size.1) / 2.0);

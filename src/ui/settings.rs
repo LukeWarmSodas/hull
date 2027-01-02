@@ -334,9 +334,9 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
     })
 }
 
-/// The screen's room for the window, in DIPs.
+/// The room for the window on the screen it is on, in DIPs.
 fn room(st: &Settings) -> (f32, f32) {
-    let s = gdi::screen();
+    let s = gdi::monitor_of(st.hwnd);
     let k = gdi::dpi(st.hwnd) as f32 / 96.0;
     ((s.right - s.left) as f32 / k - M * 2.0, (s.bottom - s.top) as f32 / k - M * 2.0 - 40.0)
 }
@@ -376,6 +376,10 @@ pub fn open() {
     let programs = super::topbar::tray_programs();
     let new = with_app(|a| {
         let saved = config::get().settings_size;
+        // Closed on another screen, it opens on the main one again, and not in the other's scaling.
+        if !a.settings.s.pres.open {
+            a.settings.surf.go_to(&gdi::screen());
+        }
         let size = fit((saved.0 as f32, saved.1 as f32), room(&a.settings));
         let st = &mut a.settings;
         st.s.tray_programs = programs;

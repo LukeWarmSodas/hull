@@ -386,9 +386,8 @@ fn list_h(n: usize) -> f32 {
 }
 
 /// The panel's height (DIPs): the whole list, up to about two thirds of the screen; beyond that it scrolls.
-fn panel_h(n: usize, scale: f32) -> f32 {
-    let work = gdi::work_area();
-    let max_h = ((work.bottom - work.top) as f32 / scale * 0.68).max(260.0);
+fn panel_h(n: usize, s: &windows::Win32::Foundation::RECT, scale: f32) -> f32 {
+    let max_h = ((s.bottom - s.top) as f32 / scale * 0.68).max(260.0);
     (HEAD + list_h(n) + PAD).min(max_h)
 }
 
@@ -405,9 +404,10 @@ fn render(a: &mut App) {
         }
         return;
     }
+    n.surf.go_to(&n.anchor.screen);
     let items = n.items.clone();
     let list_h = list_h(items.len());
-    let h = panel_h(items.len(), n.surf.scale);
+    let h = panel_h(items.len(), &n.anchor.screen, n.surf.scale);
     let view = h - HEAD - PAD;
     n.scroll = n.scroll.clamp(0.0, (list_h - view).max(0.0));
     n.list = (list_h, view);

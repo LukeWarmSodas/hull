@@ -182,6 +182,7 @@ pub fn toggle(sel: Option<usize>) {
     with_app(|a| {
         let p = &mut a.power;
         p.before = before;
+        p.surf.go_to(&at.screen);
         p.row = row_height(at.room(p.surf.px(super::screens::GAP)) as f32 / p.surf.scale);
         let (x, y) = at.place(p.surf.px(W), p.surf.px(height(p.row)), p.surf.px(super::screens::GAP));
         p.origin = (x - p.surf.px(M), y - p.surf.px(M));

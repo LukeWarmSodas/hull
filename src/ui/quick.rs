@@ -2553,6 +2553,7 @@ fn render(a: &mut App) {
     let controls = config::get().controls.clone();
     q.page = q.page.min(view::pages(&controls) - 1);
     // Clear of what is at the screen's other end. Two panels one past the other share the room, three to two.
+    q.surf.go_to(&q.anchor.screen);
     let gap = q.surf.px(super::screens::GAP);
     let anchor = q.anchor.clear(q.surf.scale);
     let whole = anchor.room(gap) as f32 / q.surf.scale;

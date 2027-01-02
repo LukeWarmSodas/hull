@@ -405,6 +405,7 @@ fn render(a: &mut App) {
         p.surf.rest();
         return;
     }
+    p.surf.go_to(&tile.screen);
     let scale = p.surf.scale;
     let px = |v: f32| (v * scale).round() as i32;
     let one = wins.len() == 1;

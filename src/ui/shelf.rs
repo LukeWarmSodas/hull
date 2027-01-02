@@ -699,6 +699,7 @@ pub fn open() {
 
 /// Where the panel goes, for what it holds now.
 fn place(s: &mut Shelf) {
+    s.surf.go_to(&s.anchor.screen);
     let (w, h) = (s.surf.px(W), s.surf.px(s.height()));
     let (x, y) = s.anchor.place(w, h, s.surf.px(super::screens::GAP));
     s.origin = (x - s.surf.px(M), y - s.surf.px(M));

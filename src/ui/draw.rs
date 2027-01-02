@@ -1368,6 +1368,19 @@ impl Surface {
         }
     }
 
+    /// It is about to be seen on screen `s`. Where it goes is worked out before it is drawn, in that screen's scaling, and the
+    /// window has the one of the screen it was on last until it is there: it goes ahead, unseen.
+    pub fn go_to(&mut self, s: &RECT) {
+        let (x, y) = ((s.left + s.right) / 2, (s.top + s.bottom) / 2);
+        if super::gdi::monitor_of(self.hwnd) != super::gdi::monitor_at(x, y) {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, None, x, y, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            self.shown = None;
+        }
+        self.set_zoom(self.zoom);
+    }
+
     /// From the next `present` on, nothing of it is seen outside `screen` (None: it may be anywhere).
     pub fn keep_on(&mut self, screen: Option<RECT>) {
         self.within = screen;

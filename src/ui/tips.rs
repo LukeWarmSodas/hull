@@ -154,6 +154,7 @@ fn render(a: &mut App) {
         return;
     }
     let Some(tip) = p.tip.clone() else { return };
+    p.surf.go_to(&tip.at.screen);
     let all = lines(&tip.text);
     let (name, more, key) = (Text::new(12.5, theme::text()).w(500), Text::new(12.0, theme::muted()), Text::new(11.0, theme::muted()).mono());
     let kw = if keys.is_empty() { 0.0 } else { draw::measure(&keys, &key) + 14.0 };

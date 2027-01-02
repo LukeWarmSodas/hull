@@ -513,6 +513,9 @@ fn open_palette(text: &str) {
         l.pointer = gdi::pointer();
         l.line = Line::new(text);
         l.caret = true;
+        // Its icon's bar can be on another screen than the one asked for.
+        let s = at.map_or(s, |a| a.screen);
+        l.surf.go_to(&s);
         let at = at.map(|a| a.clear(l.surf.scale));
         let (x, y, up) = place(at, s, (l.surf.px(W), l.surf.px(MOST_H)), l.surf.px(INPUT_H), l.surf.px(super::screens::GAP));
         l.up = up;

@@ -2498,6 +2498,7 @@ fn render_flyout(a: &mut App) {
         }
         return;
     }
+    f.surf.go_to(&f.anchor.screen);
     let icons = f.icons.clone();
     let (w, h) = flyout_size(icons.len());
     let k = f.pres.t.value();
