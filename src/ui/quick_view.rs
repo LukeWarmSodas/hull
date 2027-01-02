@@ -640,8 +640,8 @@ fn load_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
     c.parts(&state_of(id, &sub), R::new(after, r.y, g.x - after - 8.0, r.h));
     match id {
         "disk" => meter(c, R::new(g.x, r.cy() - 3.0, g.w, 6.0), t.level.unwrap_or(0.0), col),
-        "network" => c.bars(g, &extras::scaled(&t.graph), col.alpha(0.85)),
-        _ => c.bars(g, &t.graph, col.alpha(0.85)),
+        "network" => c.graph(g, &extras::scaled(&t.graph), col),
+        _ => c.graph(g, &t.graph, col),
     }
     hits.push((r, act));
 }
@@ -1745,7 +1745,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, notice.colour().unwrap_or(theme::text())).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
-                Some(g) => c.bars(m, &g, col.alpha(0.85)),
+                Some(g) => c.graph(m, &g, col),
                 None => meter(c, R::new(m.x, r.cy() - 3.0, m.w, 6.0), part, col),
             }
         }

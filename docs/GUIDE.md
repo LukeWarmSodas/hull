@@ -275,7 +275,7 @@ the theme's corners too.
   or bar that holds its button, also when a shortcut opened it, and the button closes it again.
 
 - **Sizes**: right-click an item, or click it in the picture in Settings. Small is a picture (with a ring for how full
-  something is), medium has the number, large has more: a graph, a name, a slider for the volume and the brightness, the
+  something is), medium has the number, large has more: a graph as a fine line, a name, a slider for the volume and the brightness, the
   buttons of what plays. At the sides of the screen nothing is large, and where a bar is too short for
   everything on it, large items become medium and then small until they fit.
   An item keeps the room its number can need (100%, for one), so nothing beside it moves as the number changes. Where a song

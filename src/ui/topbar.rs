@@ -1102,7 +1102,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     if size != Size::Large {
         return;
     }
-    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, t.notice.level().alpha(0.85));
+    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.graph(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, t.notice.level());
     match id {
         "cpu" | "gpu" | "memory" => graph(c, x - 2.0, &t.graph),
         "network" => {
