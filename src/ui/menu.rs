@@ -125,10 +125,10 @@ fn head(line: &str) -> f32 {
 }
 
 fn name_t() -> Text {
-    Text::new(13.0, theme::text()).w(600)
+    Text::strong()
 }
 fn line_t() -> Text {
-    Text::new(11.5, theme::muted())
+    Text::caption()
 }
 
 /// Where the header's words begin: over the rows', or beside the larger logo two lines have room for.
@@ -141,7 +141,7 @@ fn width((name, line, _): &(String, String, Option<Mark>), entries: &[Entry]) ->
     let rows = entries.iter().map(|e| match e {
         Entry::Sep => 0.0,
         // Measured as it is when chosen, which is a little wider.
-        Entry::Item { label, on, .. } => PAD * 2.0 + WORDS + AFTER + draw::measure(label, &Text::new(13.0, theme::text()).w(500)) + if *on { TICK } else { 0.0 },
+        Entry::Item { label, on, .. } => PAD * 2.0 + WORDS + AFTER + draw::measure(label, &Text::strong()) + if *on { TICK } else { 0.0 },
     });
     let top = head_words(line) + PAD + AFTER + draw::measure(name, &name_t()).max(draw::measure(line, &line_t()));
     rows.fold(top, f32::max).ceil().clamp(W.0, W.1)
@@ -298,7 +298,7 @@ fn render(a: &mut App) {
                         let come = arrive.of(i);
                         c.with_transform(ps, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| c.veiled(come, |c| {
                             c.icon(icon, r.x + 17.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
-                            c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
+                            c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &Text::body().selected(on));
                             if *ticked {
                                 c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
                             }

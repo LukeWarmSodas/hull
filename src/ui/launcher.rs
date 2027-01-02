@@ -1278,7 +1278,7 @@ fn text_key(hwnd: HWND, vk: u32) {
 
 /// How the box's text is written.
 fn box_text() -> Text {
-    Text::new(16.0, theme::text())
+    Text::field()
 }
 
 /// The pointer in the box: a click puts the caret there (`how` 0), a drag chooses up to there (1), a double click the word (2).
@@ -1401,7 +1401,7 @@ fn paint(a: &mut App, part: Option<R>) {
         let t = box_text();
         let tx = panel.x + EDGE + 46.0;
         // What the prefix is called stands at the end of the line.
-        let chip = Text::new(11.5, theme::accent()).w(600).center();
+        let chip = Text::caption().selected(true).color(theme::accent()).center();
         let cw = pre.map_or(0.0, |p| draw::measure(p.2, &chip) + 20.0);
         let room = panel.right() - EDGE - 10.0 - cw - 12.0 - tx;
         field = R::new(tx, top, room, INPUT_H);
@@ -1434,7 +1434,7 @@ fn paint(a: &mut App, part: Option<R>) {
             });
             if query.chars().count() == 1 && mode != Mode::Help {
                 let off = draw::measure(&query, &t) + 8.0;
-                c.text(p.3, tx + off, top, room - off, INPUT_H, &Text::new(14.0, theme::dim()));
+                c.text(p.3, tx + off, top, room - off, INPUT_H, &Text::body().color(theme::dim()));
             }
         }
 
@@ -1453,7 +1453,7 @@ fn paint(a: &mut App, part: Option<R>) {
                 _ if indexing => "Indexing apps and files…",
                 _ => "No results",
             };
-            c.veiled(under, |c| c.text(msg, panel.x, turned(begin, ROW), panel.w, ROW, &Text::new(13.0, theme::muted()).center()));
+            c.veiled(under, |c| c.text(msg, panel.x, turned(begin, ROW), panel.w, ROW, &Text::body().color(theme::muted()).center()));
         }
         // Which row on the screen something is at, as they arrive one after the other.
         let nth = |y: f32| ((y - begin) / ROW).max(0.0) as usize;
@@ -1488,7 +1488,7 @@ fn paint(a: &mut App, part: Option<R>) {
                         Icon::Coming => c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::fill()),
                         Icon::None => c.letter_tile(item.name(), b, round::CHIP),
                     }
-                    c.text(item.name(), r.x + 8.0, b.bottom() + TILE_GAP, r.w - 16.0, TILE_NAME, &Text::new(12.0, theme::text()).w(if i == sel { 500 } else { 400 }).center());
+                    c.text(item.name(), r.x + 8.0, b.bottom() + TILE_GAP, r.w - 16.0, TILE_NAME, &Text::label().selected(i == sel).center());
                 });
             }
             for (i, item) in results.iter().enumerate() {
@@ -1572,7 +1572,7 @@ fn paint(a: &mut App, part: Option<R>) {
                         ("", PREFIXES[*p].3.to_string())
                     }
                 };
-                let nt = Text::new(13.5, theme::text()).w(if on { 500 } else { 400 });
+                let nt = Text::body().selected(on);
                 let nx = ib.right() + 12.0;
                 let name = item.name();
                 let wide = if matches!(item, Item::Clip(..) | Item::Window(..)) { 0.78 } else { 0.55 };
@@ -1586,7 +1586,7 @@ fn paint(a: &mut App, part: Option<R>) {
                     _ => Vec::new(),
                 };
                 if !sub.is_empty() {
-                    c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::new(12.0, theme::muted()));
+                    c.text(&sub, nx + name_w + 10.0, r.y, r.right() - 110.0 - (nx + name_w + 10.0), r.h, &Text::detail());
                 }
                 if !keys.is_empty() {
                     let mut kx = r.right() - 10.0;
@@ -1598,7 +1598,7 @@ fn paint(a: &mut App, part: Option<R>) {
                 } else if on {
                     c.kbd("↵", r.right() - 10.0 - key_width("↵"), r.cy());
                 } else {
-                    c.text(kind, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, theme::muted()).right());
+                    c.text(kind, r.right() - 90.0, r.y, 80.0, r.h, &Text::caption().right());
                 }
                 });
             }
@@ -1644,12 +1644,12 @@ fn paint(a: &mut App, part: Option<R>) {
 }
 
 fn key_width(k: &str) -> f32 {
-    (draw::measure(k, &Text::new(11.0, theme::muted()).mono()) + 10.0).max(20.0)
+    (draw::measure(k, &Text::caption().mono()) + 10.0).max(20.0)
 }
 
 /// What the keys do, in the last line of a panel (here and in the clipboard history), `FOOT` high from `y` on.
 pub(super) fn keys_row(c: &mut draw::Canvas, mut x: f32, y: f32, keys: &[(&str, &str)]) {
-    let t = Text::new(11.5, theme::muted());
+    let t = Text::caption();
     for (k, label) in keys {
         x += c.kbd(k, x, y + FOOT / 2.0) + 7.0;
         let w = draw::measure(label, &t);

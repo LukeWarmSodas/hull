@@ -218,14 +218,14 @@ fn render(a: &mut App) {
             }
             cv.image(img, r, round::CHIP, 1.0);
             let x = well.right() + 14.0;
-            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::new(13.0, theme::text()).w(600));
-            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::new(11.5, theme::muted()).num());
+            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::strong());
+            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::caption().num());
             for (i, (h, ic)) in [(Hit::Draw, icon::PENCIL), (Hit::Save, icon::SAVE)].into_iter().enumerate() {
                 let b = R::new(x + i as f32 * 38.0, M + H - PAD - 32.0, 32.0, 32.0);
                 button(cv, b, ic, hover == Some(h));
                 hits.push((b, h));
             }
-            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::new(11.0, theme::muted()));
+            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::caption());
             let b = R::new(M + W - 38.0, M + 12.0, 26.0, 26.0);
             if hover == Some(Hit::Close) {
                 cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());

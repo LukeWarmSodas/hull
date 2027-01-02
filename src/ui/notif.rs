@@ -435,9 +435,8 @@ fn render(a: &mut App) {
             let x0 = M + PAD;
             let inner = W - PAD * 2.0;
             let by = M + (HEAD - BUTTON) / 2.0;
-            c.text("Notifications", x0 + 4.0, M, 200.0, HEAD, &Text::new(13.5, theme::text()).w(600));
             if !items.is_empty() {
-                let t = Text::new(12.0, if hover { theme::text() } else { theme::muted() }).w(500).center();
+                let t = Text::label().color(if hover { theme::text() } else { theme::muted() }).center();
                 let cw = draw::measure("Clear all", &t) + 20.0;
                 clear = R::new(M + W - PAD - cw, by, cw, BUTTON);
                 c.card(clear, round::ROW, hover, 0.0);
@@ -446,7 +445,7 @@ fn render(a: &mut App) {
             // Do not disturb, beside it: nothing pops up while it is on, and everything still lands here.
             {
                 let col = if quiet { theme::on_accent() } else if dnd_hover { theme::text() } else { theme::muted() };
-                let t = Text::new(12.0, col).w(500);
+                let t = Text::label().color(col);
                 let tw = draw::measure("Do not disturb", &t);
                 let right = if items.is_empty() { M + W - PAD } else { clear.x - 6.0 };
                 dnd = R::new(right - tw - 36.0, by, tw + 36.0, BUTTON);
@@ -458,17 +457,20 @@ fn render(a: &mut App) {
                 c.icon(if quiet { icon::DND_F } else { icon::DND }, dnd.x + 15.0, dnd.cy(), 13.0, col, 1.8);
                 c.text("Do not disturb", dnd.x + 26.0, dnd.y, tw + 4.0, dnd.h, &t);
             }
+            let room = dnd.x - x0 - 12.0;
+            let title = if draw::measure("Notifications", &Text::title()) <= room { Text::title() } else { Text::strong() };
+            c.text("Notifications", x0 + 4.0, M, room, HEAD, &title);
             let top = M + HEAD;
             if items.is_empty() {
                 let cy = top + 30.0;
                 c.knob(M + W / 2.0, cy, 22.0, theme::fill(), None);
                 c.icon(icon::BELL, M + W / 2.0, cy, 20.0, theme::muted(), 1.7);
-                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::new(13.0, theme::text()).w(500).center());
+                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::body().center());
                 let sub = match access {
                     Some(Access::Allowed) | None => "You're all caught up.",
                     _ => "Hull can't read notifications: allow it under Settings › Privacy › Notifications.",
                 };
-                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::new(11.5, theme::muted()).center().wrap());
+                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::caption().center().wrap());
                 return;
             }
             c.scrolled(R::new(M, top, W, view), scroll, list_h - view - scroll, |c| {
@@ -492,14 +494,14 @@ fn render(a: &mut App) {
                             // Its title with the app's name at the end of that line, and under them one line of the rest.
                             let tx = pic.right() + 11.0;
                             let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
-                            let at = Text::new(11.0, theme::muted());
+                            let at = Text::caption();
                             let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
                             let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
-                            c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
+                            c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::strong());
                             if aw > 0.0 {
                                 c.text(&it.app, end - aw, ty, aw, tall, &at.right());
                             }
-                            c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
+                            c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::detail());
                         }));
                         if y >= top - 1.0 {
                             cards.push((r, x, it.id));

@@ -117,10 +117,10 @@ pub fn clock() -> (String, String) {
 }
 
 pub fn date_t() -> Text {
-    Text::new(12.5, theme::muted()).num()
+    Text::detail().num()
 }
 pub fn time_t() -> Text {
-    Text::new(12.5, theme::text()).w(600).num()
+    Text::strong().num()
 }
 
 /// One thing in the idle island: the clock, or what is live beside it.
@@ -188,7 +188,7 @@ pub fn parts(a: &App) -> Vec<Part> {
 }
 
 fn part_t(p: &Part) -> Text {
-    Text::new(12.5, tone(p.colour)).w(600).num()
+    Text::strong().color(tone(p.colour)).num()
 }
 
 fn tone(t: Tone) -> draw::Color {
@@ -403,7 +403,7 @@ pub const KNOB: f32 = 9.0;
 
 /// How much room the number beside a level's line has. Every number has the same, so the line keeps its length while it fills.
 fn number_width(muted: bool) -> f32 {
-    draw::measure(if muted { "Muted" } else { "100" }, &Text::new(12.5, theme::text()).w(500).num().right()).ceil() + 1.0
+    draw::measure(if muted { "Muted" } else { "100" }, &Text::body().num().right()).ceil() + 1.0
 }
 
 /// A level's line in `pill`.
@@ -445,7 +445,7 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f
                 if out > 0.0 {
                     c.knob(to, cy, KNOB * knob, theme::text(), None);
                 }
-                let t = Text::new(12.5, if value.is_some() { theme::text() } else { theme::muted() }).w(500).num().right();
+                let t = Text::body().color(if value.is_some() { theme::text() } else { theme::muted() }).num().right();
                 let nw = number_width(value.is_none());
                 let label = value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_else(|| "Muted".into());
                 c.text(&label, pill.right() - 16.0 - nw, pill.y, nw, pill.h, &t);
@@ -458,12 +458,12 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f
                 let tx = tile.right() + 12.0;
                 let tw = pill.right() - tx - 16.0;
                 let head = if it.title.is_empty() { it.app.as_str() } else { it.title.as_str() };
-                c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::new(13.0, theme::text()).w(600));
+                c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::strong());
                 let body = if it.body.is_empty() { it.app.as_str() } else { it.body.as_str() };
-                c.text(body, tx, pill.y + 30.0, tw, 22.0, &Text::new(12.0, theme::muted()));
+                c.text(body, tx, pill.y + 30.0, tw, 22.0, &Text::detail());
             }
             Show::Hint(ic, text) => {
-                let t = Text::new(12.5, theme::text()).w(500);
+                let t = Text::body();
                 let tw = draw::measure(text, &t);
                 let x = pill.cx() - (16.0 + 10.0 + tw) / 2.0;
                 c.icon(ic, x + 8.0, pill.cy(), 16.0, theme::text(), 1.8);

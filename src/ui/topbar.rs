@@ -825,45 +825,55 @@ fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> 
 }
 
 fn bat_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
+    Text::label().color(theme::text_2()).num()
 }
 
 fn media_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500)
+    Text::label().color(theme::text_2())
 }
 
-/// The time (and the date under it), a line each, for the dock and the side edges: text, size, strong.
-fn clock_lines(cx: &Ctx) -> Vec<(String, f32, bool)> {
+/// The time over the date. A side edge may need a line of its own for AM or PM and the month.
+fn clock_lines(cx: &Ctx) -> Vec<(String, Text)> {
     let (date, _) = super::island::clock();
+    let time = Text::strong().color(theme::text_2()).num();
+    let small = Text::caption();
     if !cx.vertical() {
-        return vec![(cx.clock.clone(), 12.5, true), (date, 10.5, false)];
+        return vec![(cx.clock.clone(), time), (date, small)];
     }
-    // "9:25 PM" is too wide for a side edge: two lines. The weekday goes.
-    let mut v: Vec<(String, f32, bool)> = cx.clock.split(' ').enumerate().map(|(i, p)| (p.to_string(), if i == 0 { 12.5 } else { 10.0 }, i == 0)).collect();
-    v.push((date.split_once(' ').map(|d| d.1.to_string()).unwrap_or(date), 10.0, false));
+    let room = cx.half * 2.0 + 4.0;
+    let mut v = Vec::new();
+    for (i, part) in cx.clock.split(' ').enumerate() {
+        v.push((part.to_string(), if i == 0 { time.fitted(part, room) } else { small }));
+    }
+    let date = date.split_once(' ').map_or(date.as_str(), |d| d.1);
+    if draw::measure(date, &small) > room {
+        v.extend(date.split(' ').map(|part| (part.to_string(), small)));
+    } else {
+        v.push((date.to_string(), small));
+    }
     v
 }
 
 fn lines_width(cx: &Ctx) -> f32 {
-    clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max)
+    clock_lines(cx).iter().map(|(s, t)| draw::measure(s, t)).fold(0.0, f32::max)
+}
+
+fn lines_height(lines: &[(String, Text)]) -> f32 {
+    lines.iter().map(|(_, t)| t.line_height()).sum()
 }
 
 /// Draws those lines in the middle of `r`.
 fn draw_lines(c: &mut draw::Canvas, r: R, cx: &Ctx) {
     let lines = clock_lines(cx);
-    let mut y = r.cy() - lines.iter().map(|l| l.1 + 4.0).sum::<f32>() / 2.0;
-    for (t, size, strong) in &lines {
-        c.text(t, r.x - 2.0, y, r.w + 4.0, size + 4.0, &line_text(*size, *strong).center());
-        y += size + 4.0;
+    let mut y = r.cy() - lines_height(&lines) / 2.0;
+    for (s, t) in lines {
+        c.text(&s, r.x - 2.0, y, r.w + 4.0, t.line_height(), &t.center());
+        y += t.line_height();
     }
 }
 
 /// What goes on, on a bar at a side: the room each takes along it.
 const LIVE: f32 = 24.0;
-
-fn line_text(size: f32, strong: bool) -> Text {
-    if strong { Text::new(size, theme::text_2()).w(600).num() } else { Text::new(size, theme::muted()) }
-}
 
 /// A tray icon's cell along the bar.
 const TRAY: f32 = 28.0;
@@ -913,10 +923,10 @@ impl Grid {
 
 /// The words beside an item's picture.
 fn word_t() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
+    Text::label().color(theme::text_2()).num()
 }
 fn more_t() -> Text {
-    Text::new(12.0, theme::muted()).num()
+    Text::detail().num()
 }
 /// A graph on the bar.
 const GRAPH: f32 = 42.0;
@@ -1029,7 +1039,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         small(c, slot.cx(), if word { slot.y + 15.0 } else { slot.cy() });
         if word {
             let short = t.value.trim_start_matches("↓ ").replace(' ', "");
-            c.text(&short, slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0, &Text::new(10.0, ink).w(500).num().center());
+            c.text(&short, slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0, &Text::caption().color(ink).num().center());
         }
         return;
     }
@@ -1094,7 +1104,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
     match item {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
-        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::new(12.5, theme::text_2()).w(500)).min(280.0) + 16.0,
+        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::label().color(theme::text_2())).min(280.0) + 16.0,
         "island" if cx.island.is_empty() => 0.0,
         // At a side only the pictures of what goes on fit, one above the other.
         "island" if v => {
@@ -1105,7 +1115,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "island" if cx.on_dock => super::island::span(&cx.island, lines_width(cx)) + 20.0,
         "clock" if cx.clock_on_a_line() => super::island::clock_width() + 20.0,
         // In a pill of its own the round ends leave less room for the date.
-        "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
+        "clock" if v => lines_height(&clock_lines(cx)) + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
         "clock" if cx.on_dock => lines_width(cx) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
@@ -1198,12 +1208,12 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let r = cell(i as f32);
                 let on = i == cx.desks.1;
                 let col = if on { theme::text() } else if cx.hover == Some(Hit::Desk(i)) { theme::text_2() } else { theme::muted() };
-                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::new(12.0, col).w(if on { 600 } else { 500 }).num().center());
+                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::label().selected(on).color(col).num().center());
                 hits.push((r, Hit::Desk(i)));
             }
         }
         "app" => {
-            c.text(&cx.title, x + 8.0, slot.y, w - 8.0, slot.h, &Text::new(12.5, theme::text_2()).w(500));
+            c.text(&cx.title, x + 8.0, slot.y, w - 8.0, slot.h, &Text::label().color(theme::text_2()));
             hits.push((slot, Hit::App));
         }
         "clock" if cx.clock_on_a_line() => {
@@ -1350,7 +1360,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 if let Some((p, b)) = bat(cx) {
                     if v {
                         battery(c, cc - 11.0, ix + 9.0, p, b);
-                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::new(10.5, lit(Hit::Battery)).w(500).num().center());
+                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::caption().color(lit(Hit::Battery)).num().center());
                         hits.push((R::new(slot.x, ix, slot.w, slot.bottom() - ix), Hit::Battery));
                     } else {
                         battery(c, ix + 4.0, cc, p, b);
@@ -1372,7 +1382,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 Size::Small => battery(c, slot.cx() - 11.0, slot.cy(), p, b),
                 _ if v => {
                     battery(c, slot.cx() - 11.0, slot.cy() - 8.0, p, b);
-                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::new(10.5, ink).w(500).num().center());
+                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::caption().color(ink).num().center());
                 }
                 _ => {
                     battery(c, slot.x + 7.0, slot.cy(), p, b);
@@ -1404,7 +1414,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 "dnd" if on => c.icon(icon::DND_F, x, slot.cy(), 14.0, col, 1.8),
                 "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::DANGER, 1.7),
                 // The layout's own letters, as Windows' taskbar shows them.
-                "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::new(11.5, theme::text_2()).w(600).center()),
+                "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::caption().selected(true).color(theme::text_2()).center()),
                 _ => c.icon(icon_of(id), x, slot.cy(), 15.0, col, 1.7),
             };
             button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| {
@@ -1577,7 +1587,7 @@ fn columns(items: &[String], cx: &Ctx) -> Vec<((usize, Option<usize>), f32)> {
 
 /// An item that stands above another: a small picture and its number, whatever its size.
 fn line_t() -> Text {
-    Text::new(11.0, theme::text_2()).w(500).num()
+    Text::caption().color(theme::text_2()).num()
 }
 
 fn line_width(item: &str, cx: &Ctx) -> f32 {
@@ -1764,7 +1774,7 @@ fn render_view(a: &mut App, vi: usize) {
                 if vert {
                     c.icon(icon::PLUS, p.cx(), p.cy(), 14.0, theme::accent(), 1.8);
                 } else {
-                    c.text(DROP_WORDS[z], p.x, p.y, p.w, p.h, &Text::new(12.0, col).w(500).center());
+                    c.text(DROP_WORDS[z], p.x, p.y, p.w, p.h, &Text::label().color(col).center());
                 }
             }
         }
@@ -2516,7 +2526,7 @@ fn render_flyout(a: &mut App) {
                 c.rrect_line(FM, FM, w, h, draw::round::SMALL, theme::accent(), 1.2);
             }
             if icons.is_empty() {
-                c.text("Drop here to hide", FM, FM, w, h, &Text::new(12.0, if hot { theme::accent() } else { theme::muted() }).w(500).center());
+                c.text("Drop here to hide", FM, FM, w, h, &Text::label().color(if hot { theme::accent() } else { theme::muted() }).center());
             }
             for (j, &idx) in icons.iter().enumerate() {
                 let r = R::new(FM + FPAD + (j % FCOLS) as f32 * FCELL, FM + FPAD + (j / FCOLS) as f32 * FCELL, FCELL, FCELL);

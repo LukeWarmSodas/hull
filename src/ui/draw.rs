@@ -384,8 +384,7 @@ struct Res {
     d2d: ID2D1Factory,
     dw: IDWriteFactory,
     wic: IWICImagingFactory,
-    ui: RefCell<HSTRING>,
-    mono: RefCell<HSTRING>,
+    fonts: RefCell<Families>,
     own: Option<IDWriteFontCollection>,
     font_gen: std::cell::Cell<u32>,
     formats: RefCell<HashMap<(u8, u32, u16, u8, bool), IDWriteTextFormat>>,
@@ -417,7 +416,7 @@ fn make_res() -> windows::core::Result<Res> {
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let own = own_fonts(&dw).inspect_err(|e| crate::log!("draw: Hull's own font: {e}")).ok();
-        let (ui, mono) = families(&dw, &own);
+        let fonts = families(&dw, &own);
         let tabular = dw.CreateTypography()?;
         tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
         let round = d2d.CreateStrokeStyle(
@@ -432,8 +431,8 @@ fn make_res() -> windows::core::Result<Res> {
             },
             None,
         )?;
-        crate::log!("draw: fonts {} / {}", ui.display(), mono.display());
-        Ok(Res { d2d, dw, wic, ui: RefCell::new(ui), mono: RefCell::new(mono), own, font_gen: std::cell::Cell::new(FONT_GEN.load(std::sync::atomic::Ordering::Relaxed)), formats: RefCell::new(HashMap::new()), named: RefCell::new(HashMap::new()), tabular, icons: RefCell::new(HashMap::new()), round })
+        crate::log!("draw: fonts {} / {}", fonts.ui.display(), fonts.mono.display());
+        Ok(Res { d2d, dw, wic, fonts: RefCell::new(fonts), own, font_gen: std::cell::Cell::new(FONT_GEN.load(std::sync::atomic::Ordering::Relaxed)), formats: RefCell::new(HashMap::new()), named: RefCell::new(HashMap::new()), tabular, icons: RefCell::new(HashMap::new()), round })
     }
 }
 
@@ -470,8 +469,23 @@ fn home(own: &Option<IDWriteFontCollection>, family: &str) -> Option<IDWriteFont
     own.clone().filter(|_| OWN_MONO.eq_ignore_ascii_case(family))
 }
 
+struct Families {
+    ui: HSTRING,
+    display: HSTRING,
+    mono: HSTRING,
+}
+
+const SEGOE_TEXT: &str = "Segoe UI Variable Text";
+const SEGOE_DISPLAY: &str = "Segoe UI Variable Display";
+const DISPLAY_FROM: f32 = 20.0;
+
+/// Some themes name the Display cut explicitly, including in settings already saved.
+fn segoe(name: &str) -> bool {
+    name.is_empty() || ["Segoe UI Variable", SEGOE_TEXT, SEGOE_DISPLAY].iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
 /// The font families to use: the settings' choice when it is installed, else Segoe UI Variable and Hull's own.
-fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> (HSTRING, HSTRING) {
+fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> Families {
     let mut coll = None;
     unsafe {
         let _ = dw.GetSystemFontCollection(&mut coll, false);
@@ -485,36 +499,88 @@ fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> (HSTRIN
     };
     let (ui_want, mono_want) = FONTS.lock().map(|f| f.clone()).unwrap_or_default();
     let pick = |names: &[&str]| HSTRING::from(*names.iter().find(|n| has(n)).unwrap_or(&"Segoe UI"));
-    (pick(&[ui_want.as_str(), "Segoe UI Variable Text", "Segoe UI"]), pick(&[mono_want.as_str(), OWN_MONO, "Consolas"]))
+    let (ui, display) = if segoe(&ui_want) || !has(&ui_want) {
+        (pick(&[SEGOE_TEXT]), pick(&[SEGOE_DISPLAY, SEGOE_TEXT]))
+    } else {
+        let ui = HSTRING::from(ui_want);
+        (ui.clone(), ui)
+    };
+    Families { ui, display, mono: pick(&[mono_want.as_str(), OWN_MONO, "Consolas"]) }
 }
 
 // ------------------------------------------------------------------------------------------------------------------ text
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Face {
+enum Face {
     Ui,
     Mono,
 }
 
 #[derive(Clone, Copy)]
 pub struct Text {
-    pub size: f32,
-    pub weight: u16,
+    size: f32,
+    weight: u16,
     pub color: Color,
     /// 0 leading, 1 centre, 2 trailing.
     pub align: u8,
-    pub face: Face,
+    face: Face,
     /// Tabular figures: numbers that do not shift as they change.
     pub tabular: bool,
     pub wrap: bool,
 }
 
 impl Text {
-    pub const fn new(size: f32, color: Color) -> Text {
-        Text { size, weight: 400, color, align: 0, face: Face::Ui, tabular: false, wrap: false }
+    const fn new(size: f32, weight: u16, color: Color) -> Text {
+        Text { size, weight, color, align: 0, face: Face::Ui, tabular: false, wrap: false }
     }
-    pub const fn w(mut self, weight: u16) -> Text {
-        self.weight = weight;
+
+    // Pick the part a line plays, then use the same style to measure and draw it.
+    pub fn caption() -> Text {
+        Text::new(11.0, 400, theme::muted())
+    }
+    pub fn detail() -> Text {
+        Text::new(12.0, 400, theme::muted())
+    }
+    pub fn label() -> Text {
+        Text::new(12.0, 400, theme::text())
+    }
+    pub fn body() -> Text {
+        Text::new(13.0, 400, theme::text())
+    }
+    pub fn strong() -> Text {
+        Text::body().selected(true)
+    }
+    pub fn title() -> Text {
+        Text::new(16.0, 600, theme::text())
+    }
+    /// What is typed into a search.
+    pub fn field() -> Text {
+        Text::title().selected(false)
+    }
+    pub fn page_title() -> Text {
+        Text::new(20.0, 600, theme::text())
+    }
+    pub fn figure() -> Text {
+        Text::new(22.0, 600, theme::text()).num()
+    }
+    pub fn large_figure() -> Text {
+        Text::new(30.0, 600, theme::text()).num()
+    }
+
+    fn scaled(self) -> f32 {
+        (self.size * TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0).max(11.0)
+    }
+    /// Room for one line on a narrow bar or badge.
+    pub fn line_height(self) -> f32 {
+        (self.scaled() + 4.0).ceil()
+    }
+    /// Use the caption size only if the whole word then fits. Longer names get an ellipsis as usual.
+    pub fn fitted(self, s: &str, room: f32) -> Text {
+        let small = Text { size: Text::caption().size, ..self };
+        if self.size > small.size && measure(s, &self) > room && measure(s, &small) <= room { small } else { self }
+    }
+    pub const fn selected(mut self, on: bool) -> Text {
+        self.weight = if on { 600 } else { 400 };
         self
     }
     pub const fn center(mut self) -> Text {
@@ -547,13 +613,11 @@ fn format(t: &Text) -> Option<IDWriteTextFormat> {
     let r = res();
     let fgen = FONT_GEN.load(std::sync::atomic::Ordering::Relaxed);
     if r.font_gen.get() != fgen {
-        let (ui, mono) = families(&r.dw, &r.own);
-        *r.ui.borrow_mut() = ui;
-        *r.mono.borrow_mut() = mono;
+        *r.fonts.borrow_mut() = families(&r.dw, &r.own);
         r.formats.borrow_mut().clear();
         r.font_gen.set(fgen);
     }
-    let size = t.size * TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let size = t.scaled();
     let face = match t.face {
         Face::Ui => 0u8,
         Face::Mono => 2,
@@ -563,13 +627,15 @@ fn format(t: &Text) -> Option<IDWriteTextFormat> {
         return Some(f.clone());
     }
     unsafe {
+        let fonts = r.fonts.borrow();
         let family = match t.face {
-            Face::Ui => r.ui.borrow().clone(),
-            Face::Mono => r.mono.borrow().clone(),
+            Face::Ui if size >= DISPLAY_FROM => &fonts.display,
+            Face::Ui => &fonts.ui,
+            Face::Mono => &fonts.mono,
         };
         let f = r
             .dw
-            .CreateTextFormat(&family, home(&r.own, &family.to_string_lossy()).as_ref(), DWRITE_FONT_WEIGHT(t.weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))
+            .CreateTextFormat(family, home(&r.own, &family.to_string_lossy()).as_ref(), DWRITE_FONT_WEIGHT(t.weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))
             .ok()?;
         let _ = f.SetTextAlignment(match t.align {
             1 => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -2298,7 +2364,9 @@ impl Canvas<'_> {
     }
 
     /// Text in a font of its own (a theme's, on its card), one line, centred on `cy`.
-    pub fn text_in(&mut self, family: &str, s: &str, x: f32, cy: f32, w: f32, size: f32, weight: i32, col: Color) {
+    pub fn text_in(&mut self, family: &str, s: &str, x: f32, cy: f32, w: f32, t: Text) {
+        let (size, weight, col) = (t.scaled(), t.weight as i32, t.color);
+        let family = if !segoe(family) { family } else if size >= DISPLAY_FROM { SEGOE_DISPLAY } else { SEGOE_TEXT };
         let r = res();
         let wide: Vec<u16> = s.encode_utf16().collect();
         unsafe {
@@ -2327,7 +2395,7 @@ impl Canvas<'_> {
 
     /// A key cap (`Esc`, `↵`) with its left edge at `x`, centred on `cy`. Returns its width.
     pub fn kbd(&mut self, label: &str, x: f32, cy: f32) -> f32 {
-        let t = Text::new(11.0, theme::muted()).mono().center();
+        let t = Text::caption().mono().center();
         let w = (measure(label, &t) + 10.0).max(20.0);
         self.rrect(x, cy - 10.0, w, 20.0, 6.0, theme::fill_hover());
         self.text(label, x, cy - 10.0, w, 20.0, &t);
@@ -2386,7 +2454,7 @@ impl Canvas<'_> {
     pub fn letter_tile(&mut self, name: &str, r: R, radius: f32) {
         let c = self.tinted_tile(r, radius);
         let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-        self.text(&letter, r.x, r.y, r.w, r.h, &Text::new(r.h * 0.42, c).w(600).center());
+        self.text(&letter, r.x, r.y, r.w, r.h, &Text::new(r.h * 0.42, 600, c).center());
     }
 
     /// Clips what follows to a rectangle until `pop_clip`.
@@ -2821,11 +2889,52 @@ pub mod tests {
     /// The look is one for all tests: held by the one that changes it, and by those it would disturb.
     pub static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    #[test]
+    fn named_text_follows_the_look_and_never_shrinks_below_a_caption() {
+        use crate::ui::{config::Config, looks};
+        let _held = LOOK.lock();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let family = |t: Text| {
+            let f = format(&t).unwrap();
+            let mut name = vec![0; unsafe { f.GetFontFamilyNameLength() } as usize + 1];
+            unsafe { f.GetFontFamilyName(&mut name).unwrap() };
+            String::from_utf16_lossy(&name[..name.len() - 1])
+        };
+        let mut cfg = Config::default();
+        let mut width = 0.0;
+        for (id, scale) in [("studio", 90), ("nocturne", 100), ("sorbet", 110), ("studio", 120)] {
+            looks::apply(&mut cfg, looks::find(id).unwrap());
+            cfg.text_size = scale;
+            set_look(&cfg);
+            assert_eq!(family(Text::body()), SEGOE_TEXT);
+            assert_eq!(family(Text::large_figure()), SEGOE_DISPLAY);
+            for t in [Text::caption(), Text::detail(), Text::label(), Text::body(), Text::strong(), Text::title(), Text::field(), Text::page_title(), Text::figure(), Text::large_figure()] {
+                let f = format(&t).unwrap();
+                assert_eq!(unsafe { f.GetFontSize() }, (t.size * scale as f32 / 100.0).max(11.0));
+                assert!(matches!(unsafe { f.GetFontWeight() }.0, 400 | 600));
+            }
+            let t = Text::body();
+            assert_eq!(t.weight, 400);
+            assert_eq!(t.selected(true).weight, 600);
+            assert_eq!(t.fitted("Wi-Fi", 1.0).size, t.size);
+            let w = measure("Wi-Fi", &t);
+            assert!(w > width);
+            width = w;
+        }
+        cfg.font = "Segoe UI".into();
+        set_look(&cfg);
+        assert_eq!(family(Text::large_figure()), "Segoe UI");
+        assert_eq!(family(Text::figure().mono()), OWN_MONO);
+        set_look(&Config::default());
+    }
+
     /// Every kind of text, on a panel with its shadow.
     fn some_of_all(c: &mut Canvas) {
         c.panel(30.0, 26.0, 300.0, 190.0, round::PANEL);
-        let t = Text::new(13.5, theme::text());
-        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &t.w(600));
+        let t = Text::body();
+        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &Text::strong());
         c.text("cut off, as it is too long for its place", 46.0, 62.0, 120.0, 20.0, &t);
         c.text("in the middle", 46.0, 84.0, 260.0, 20.0, &t.center());
         c.text("19:42", 46.0, 106.0, 260.0, 20.0, &t.num().right());
@@ -2906,7 +3015,7 @@ pub mod tests {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
-        let t = Text::new(13.0, theme::text());
+        let t = Text::body();
         let all = || LAID.with(|l| [&l.borrow().now, &l.borrow().before].iter().flat_map(|m| m.values()).map(|m| m.len()).sum::<usize>());
         let line = |s: &str, w: f32| laid(s, &t, w, 20.0).unwrap().as_raw();
         let first = line("drawn each time", 100.0);

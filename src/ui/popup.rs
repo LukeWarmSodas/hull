@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
-use super::draw::{self, R, Surface, Text, theme};
+use super::draw::{self, R, Surface, Text};
 use super::island::{self, Level, Show};
 use super::notif::Item;
 use super::quick::{self, Act};
@@ -99,7 +99,7 @@ fn size_of(s: &Show) -> (f32, f32) {
     match s {
         Show::Level(..) => (300.0, 36.0),
         Show::Note(_) => (380.0, 64.0),
-        Show::Hint(_, text) => (draw::measure(text, &Text::new(12.5, theme::text()).w(500)) + 16.0 + 10.0 + 36.0, 34.0),
+        Show::Hint(_, text) => (draw::measure(text, &Text::body()) + 16.0 + 10.0 + 36.0, 34.0),
     }
 }
 

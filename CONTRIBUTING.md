@@ -50,6 +50,18 @@ end and restart `explorer.exe` from Task Manager (<kbd>Ctrl</kbd> <kbd>Shift</kb
 [docs/GUIDE.md](docs/GUIDE.md) describes each part as a user sees it, and [docs/RESEARCH.md](docs/RESEARCH.md) how Windows
 does it underneath. Read the part you are about to change: much of this is undocumented, and the notes say what was tried.
 
+### Text in a panel
+
+Pick a style from `Text` in `src/ui/draw.rs`. Use `Text::page_title()` for a page in Settings, `title()` for a panel,
+`strong()` for the name that leads a group and `body()` for its rows. For a compact control use `label()`, with
+`detail()` for the quieter line below it. Keep `caption()` for short things like times and key caps. A number that
+stands on its own can use `figure()` or `large_figure()`, and what is typed into a search `field()`.
+
+Measure and draw with the same style. For instance, `let t = Text::label().selected(on).num();` gives a number
+that stays put as it changes. Pass `&t` to both `draw::measure` and `c.text`. Use `.color(...)` for a state colour,
+`.mono()` for keys and `.fitted(words, room)` to try the caption size in a tight spot. Hull applies the text size
+setting and picks the font when it lays the words out.
+
 ### Good first changes
 
 - **A theme**: one line in `src/ui/looks.rs`. Check it with `cargo test`, which measures that its text can be read.

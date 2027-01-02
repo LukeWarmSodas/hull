@@ -9,6 +9,11 @@ Near-black zinc, hairline borders, one accent (#7c8cff by default, six to choose
 fixed-width numbers, [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) for keys (it is in the program, so nothing needs installing). Every window is drawn with Direct2D and DirectWrite into a per-pixel-alpha
 layered window, so corners are rounded, shadows are soft and clicks pass through the transparent parts.
 
+In **Settings > Look > Text size** choose 90%, 100%, 110% or 120%. Headings and the selected row stand out in
+semibold. Even at the smallest setting, captions and counts stay at least 11 device-independent pixels high in
+type size. Segoe UI Variable uses its Text cut for small words and Display for large headings and numbers, including
+in Nocturne and Sorbet.
+
 | Part | What it is |
 |---|---|
 | Top bar | Items in three parts you arrange in Settings (desktops, app in front, the island, a clock, a search button, now playing, tray icons, the keep-awake cup, Wi-Fi/sound/battery as one button, the bell). By default: virtual-desktop switcher (click a number to move there; it lights up at once), the app in front, tray icons (the ones Windows would show on its taskbar; the rest behind an arrow, or all of them), a cup while Keep awake is on, network, volume and battery buttons (each with its own hover and press) that open the control centre, and a bell |
