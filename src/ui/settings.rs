@@ -9,6 +9,7 @@
 pub mod colour;
 mod board;
 mod copies;
+mod lines;
 mod model;
 mod picture;
 mod place;
@@ -86,7 +87,7 @@ enum Ctl {
     Update,
     /// A heading among the results: its page, and the dock's part of Layout or the top bar's.
     Go(usize, Option<bool>),
-    /// The "i" that explains a row while the pointer is on it; putting the row back as it came.
+    /// The "i" that explains a row while the pointer or the keyboard is on it; putting the row back as it came.
     Info(What),
     Reset(What),
     Toggle(&'static str),
@@ -1393,7 +1394,7 @@ fn focus(c: Ctl) {
 fn first_stop() {
     // Drawn with what was found, so its controls are known.
     with_app(view::render);
-    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x).map(|x| x.1)).flatten() {
+    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x && !matches!(x.1, Ctl::Info(_))).map(|x| x.1)).flatten() {
         focus(c);
     }
 }
@@ -1431,10 +1432,11 @@ fn key(vk: u32) -> bool {
         }
         0x26 | 0x28 => match i {
             Some(i) => {
-                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them.
+                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them, and to
+                // each "i".
                 let from = stops[i].0;
                 let edge = with(|s| s.view.x).unwrap_or(0.0);
-                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge)).copied().collect();
+                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge) && !matches!(s.1, Ctl::Info(_))).copied().collect();
                 if let Some(c) = nearest_row(&side, from, if vk == 0x26 { -1.0 } else { 1.0 }) {
                     focus(c);
                 }

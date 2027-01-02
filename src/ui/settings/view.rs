@@ -4,11 +4,11 @@
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_HIDE, ShowWindow};
 
 use super::board::{self, Board, Drop, On};
-use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LIMITS, P_LOOK, Row, Set, TRAY_OPTS, What};
+use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LIMITS, P_LOOK, P_PRIVACY, Row, Set, TRAY_OPTS, What};
 use crate::sys::limits::{Link, Place, Tool};
 use crate::util;
 use super::picture::{self, Part, Picture, Strip};
-use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, place, what_of};
+use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, lines, place, what_of};
 use crate::ui::anim::{self, Curve, Tween};
 use crate::ui::commands::{self, COMMANDS};
 use crate::ui::config::{self, BAR_ITEMS, BarForm, CONTROLS, Config, Edge, GESTURES};
@@ -31,6 +31,8 @@ const FOOT: f32 = 58.0;
 /// How high an account's row is, how much higher a row whose control lies under its name, and one whose picker is open.
 const ACCOUNT: f32 = 46.0;
 const UNDER: f32 = 34.0;
+/// Where the second line of a row begins (see `lines`), and what is left free under it.
+const SECOND: (f32, f32) = (29.0, 8.0);
 const PICKER: f32 = 178.0;
 
 pub fn render(a: &mut App) {
@@ -228,6 +230,11 @@ fn button_width(label: &str) -> f32 {
 
 fn name_text() -> Text {
     Text::new(13.5, theme::text()).w(500)
+}
+
+/// The second line of a row.
+fn line_text() -> Text {
+    Text::new(12.0, theme::muted()).wrap()
 }
 
 /// What a group of rows is called, above its card.
@@ -596,7 +603,7 @@ impl Page<'_> {
         match row {
             Row::Set(s) => {
                 let picker = if matches!(s.kind, Kind::Colour) && self.s.picking == Some(s.key) { PICKER } else { 0.0 };
-                ROW + picker + if self.fit(s).1 { UNDER } else { 0.0 }
+                self.named(s).1 + picker + if self.fit(s).1 { UNDER } else { 0.0 }
             }
             Row::Key(_) => ROW,
             Row::Account(i) if *i >= self.s.accounts.len() => 0.0,
@@ -732,6 +739,16 @@ impl Page<'_> {
         (control, draw::measure(&s.title, &name_text()) + 58.0 + control > self.cw)
     }
 
+    /// The line under a setting's name, how high the name and the line are together, and how wide the line can be.
+    fn named(&self, s: &Set) -> (Option<&'static str>, f32, f32) {
+        // Privacy says it in its notes.
+        let noted = self.s.page == P_PRIVACY && self.s.query.trim().is_empty();
+        let Some(l) = lines::of(s.key, self.cfg).filter(|_| !noted) else { return (None, ROW, 0.0) };
+        let (control, under) = self.fit(s);
+        let w = self.cw - if under { 0.0 } else { control + 20.0 };
+        (Some(l), SECOND.0 + height(l, &line_text(), w) + SECOND.1, w)
+    }
+
     /// One setting: its name, its mark and explanation, and its control.
     fn set(&mut self, c: &mut Canvas, s: &Set, y: f32) -> f32 {
         let (control, under) = self.fit(s);
@@ -740,11 +757,16 @@ impl Page<'_> {
         let cy = y + ROW / 2.0;
         c.text(&s.title, self.cx, y, (self.cw - if under { 60.0 } else { control + 60.0 }).max(tw.min(self.cw - 60.0)) + 2.0, ROW, &tt);
         let mut x = self.cx + tw + 8.0;
-        let mut bottom = y + ROW;
+        let (line, high, w) = self.named(s);
+        if let Some(l) = line {
+            c.text(l, self.cx, y + SECOND.0, w, high - SECOND.0, &line_text());
+        }
+        let mut bottom = y + high;
+        let mut explains = None;
         if let Some(what) = s.what() {
             if !s.info.is_empty() {
                 let r = R::new(x, cy - 11.0, 22.0, 22.0);
-                let lit = self.hot(Ctl::Info(what)) || (self.s.help && self.s.focus.and_then(what_of) == Some(what));
+                let lit = self.hot(Ctl::Info(what)) || self.s.focus == Some(Ctl::Info(what)) || (self.s.help && self.s.focus.and_then(what_of) == Some(what));
                 let col = if lit { theme::text() } else { theme::muted() };
                 c.knob(r.cx(), r.cy(), 7.5, if lit { theme::fill_sel().alpha(1.5) } else { theme::fill() }, None);
                 c.text("i", r.x, r.y, r.w, r.h, &Text::new(10.5, col).w(600).center());
@@ -752,6 +774,7 @@ impl Page<'_> {
                     self.tip = Some((r, s.info.clone()));
                 }
                 self.hits.push((r, Ctl::Info(what)));
+                explains = Some((r, Ctl::Info(what)));
                 x += 24.0;
             }
             if !matches!(s.kind, Kind::Button(_) | Kind::Said(_)) && model::changed(self.cfg, what) {
@@ -760,11 +783,13 @@ impl Page<'_> {
         }
         let (x, cy) = if under {
             bottom += UNDER;
-            (self.cx, y + ROW + 12.0)
+            (self.cx, y + high + 12.0)
         } else {
-            (self.cx + self.cw - control, cy)
+            (self.cx + self.cw - control, y + high / 2.0)
         };
         self.control(c, s, R::new(x, cy - 16.0, control, 32.0));
+        // Tab comes to what it does first, then to what explains it.
+        self.stops.extend(explains);
         match &s.kind {
             Kind::Colour if self.s.picking == Some(s.key) => self.picker(c, s.key, bottom),
             _ => bottom,
@@ -1037,7 +1062,7 @@ impl Page<'_> {
         self.hits.splice(0..0, over);
     }
 
-    /// What the "i" under the pointer says, beside it.
+    /// What the "i" under the pointer or the keyboard says, beside it.
     fn tooltip(&self, c: &mut Canvas, window: R) {
         let Some((i, say)) = self.tip.as_ref().filter(|_| self.s.list.is_none()) else { return };
         let t = Text::new(12.5, theme::text()).wrap();
@@ -1370,5 +1395,31 @@ impl Page<'_> {
         c.shadow(r.x, r.y, r.w, r.h, round::ROW, 0.6);
         c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::accent());
         c.icon(topbar::icon_of(d.item), r.cx(), r.cy(), 18.0, theme::on_accent(), 1.7);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_comes_to_every_explanation() {
+        let _held = draw::tests::LOOK.lock();
+        let (cfg, mut st) = (Config::default(), super::super::on_test());
+        for page in [P_LOOK, model::P_TOOLS, model::P_SYSTEM] {
+            st.s.page = page;
+            let list = model::rows(page, true, &cfg, &st.s, &[]);
+            let explained: Vec<Ctl> = list.iter().filter_map(|r| if let Row::Set(s) = r { s.what().filter(|_| !s.info.is_empty()).map(Ctl::Info) } else { None }).collect();
+            st.s.focus = explained.last().copied();
+            let (mut stops, mut tip) = (Vec::new(), None);
+            draw::tests::pixels(1.0, |c| {
+                let mut p = Page { cfg: &cfg, s: &st.s, cx: 0.0, cw: 560.0, hits: Vec::new(), stops: Vec::new(), pic: None, boards: Vec::new(), centre: None, jump: None, tip: None, list: None };
+                p.rows(c, &list, 0.0);
+                (stops, tip) = (p.stops, p.tip);
+            });
+            let found: Vec<Ctl> = stops.iter().map(|s| s.1).filter(|c| matches!(c, Ctl::Info(_))).collect();
+            assert!(found.len() > 5 && found == explained, "{page}: {found:?}");
+            assert!(tip.is_some(), "the one that has the keyboard says it");
+        }
     }
 }

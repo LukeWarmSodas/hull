@@ -959,7 +959,7 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                 Row::Looks => has(&format!("theme themes look {}", LOOKS.iter().map(|l| l.name).collect::<Vec<_>>().join(" ")), q),
                 Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex antigravity openai anthropic google gemini usage add remove", q),
                 Row::Controls => has("controls control centre quick settings add remove", q),
-                Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { s.info.as_str() } else { "" }), q),
+                Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { format!("{} {}", s.info, super::lines::of(s.key, c).unwrap_or("")) } else { String::new() }), q),
                 Row::Key(i) => {
                     let cmd = &COMMANDS[*i];
                     let keys = commands::keys_of(c, cmd).into_iter().map(commands::chord_name).collect::<Vec<_>>().join(" ");

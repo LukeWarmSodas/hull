@@ -190,14 +190,16 @@ The Settings window has twelve pages:
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
   right there.
-- The **"i"** beside a name explains it while the pointer is on it (F1 does the same for the control the keyboard is on). A row that does nothing with the current choices is hidden.
+- A **second line** under some names says what the setting costs or sends, what follows from it, or why it does nothing now
+  (only one monitor, say). The search finds its words too.
+- The **"i"** beside a name explains it while the pointer is on it, or the keyboard: Tab comes to it after the control (F1 shows it from the control). A row that does nothing with the current choices is hidden.
 - A **small mark** says a setting was changed; click it to put that one back. **Reset page** puts the page back (pinned
   apps stay). **Undo** (Ctrl+Z) takes back the last change made in the window, and nothing that changed elsewhere since.
 - What needs a new start says so once, in a **bar along the bottom** with "Restart now".
 - **The window** snaps as any other: dragged to a side it takes that half, to the top it is maximized or goes to one of the
   snap layouts, and Win+arrows and Win+Z move it too. It fills its place to the corners; where that is small, everything in
   it is drawn smaller. Dragged away by its header it has its earlier size again. It always opens with its own size.
-- **Keys**: Tab and the arrows go through everything, Space or Enter presses, left and right change a choice or a slider,
+- **Keys**: Tab and the arrows go through everything (up and down leave out the "i"s), Space or Enter presses, left and right change a choice or a slider,
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
 
