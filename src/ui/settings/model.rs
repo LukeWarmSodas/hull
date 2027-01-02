@@ -266,6 +266,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "cli_path" => crate::cli::on_path(),
         "dnd" => c.dnd,
         "clipboard_history" => c.clipboard_history,
+        "clipboard_skip_keys" => c.clipboard_skip_keys,
         "take_alt_tab" => c.take_alt_tab,
         "take_win_keys" => c.take_win_keys,
         "take_banners" => c.take_banners,
@@ -302,6 +303,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "takeover" => &mut c.takeover,
         "dnd" => &mut c.dnd,
         "clipboard_history" => &mut c.clipboard_history,
+        "clipboard_skip_keys" => &mut c.clipboard_skip_keys,
         "take_alt_tab" => &mut c.take_alt_tab,
         "take_win_keys" => &mut c.take_win_keys,
         "take_banners" => &mut c.take_banners,
@@ -814,6 +816,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             if c.clipboard_history {
                 v.push(seg("clipboard_items", "Keep at most", "How many copies are kept; the oldest go first. Pinned ones stay and do not count.", "clipboard history entries limit number copies"));
                 v.push(seg("clipboard_days", "Keep for", "Copies you have not used for this long are deleted. Pinned ones stay.", "clipboard history time days limit delete expire"));
+                v.push(toggle("clipboard_skip_keys", "Leave out keys and tokens", "A private key, or a single word that is clearly a key of GitHub, AWS, Stripe, OpenAI and other well-known services, is not kept, and a short message says so. You can paste it as always until you copy something else.", "clipboard history secret api key token password private skip"));
             }
             let (kept, pinned) = st.copies;
             if kept > 0 {
@@ -967,11 +970,11 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
+    const SETTINGS: [&str; 86] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
-        "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
+        "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "clipboard_skip_keys", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 
     /// Every setting as it is not when it comes.

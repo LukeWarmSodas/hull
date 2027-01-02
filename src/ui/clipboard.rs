@@ -20,6 +20,7 @@ use super::{App, config, gdi, with_app};
 use crate::sys::clip;
 use crate::sys::clip_store::{self as store, Body, Entry, Rich};
 use crate::sys::image::{self, Image};
+use crate::sys::secrets::is_secret;
 use crate::util;
 use look::Kind;
 
@@ -292,8 +293,13 @@ pub fn on_update() {
 }
 
 fn add(b: Body) {
-    if !config::get().clipboard_history {
+    let cfg = config::get();
+    if !cfg.clipboard_history {
         return;
+    }
+    // It stays on the clipboard. Said, so that nobody looks for it here in vain.
+    if cfg.clipboard_skip_keys && b.text().is_some_and(|t| is_secret(t)) {
+        return super::island::hint(icon::KEY, "A key. It is not kept in the history");
     }
     with_app(|a| {
         let c = &mut a.clip;
