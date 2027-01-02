@@ -110,6 +110,7 @@ everywhere = true        # files on every disk Windows keeps an index of
 web = "google"           # google | duckduckgo | bing | brave | off
 pinned = []              # apps before all others while nothing is typed: right-click one in the search
 pinned_size = "medium"   # small | medium | large
+remember = true          # what you choose for what you type goes up
 
 [weather]
 place = ""               # empty: nobody is asked
@@ -407,6 +408,19 @@ the bottom and the results go up from it, the best one next to the box.
 Files anywhere else come from Windows' own index, a moment after you stop typing, below the rest. Which places it has is set in
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before
 you choose it. An address such as `github.com/vyeos` opens as one.
+
+**One slip of the fingers** is forgiven in the names of apps, commands and settings pages: `exel` and `spotfy` find Excel and
+Spotify. It may be a wrong letter, one too many, one missing, or two swapped, from four letters on and not in the first one.
+This is only tried when no app, command or page has it as you typed it, and what it finds is below the files that do.
+
+**What you choose goes up.** Type `co`, go down to Code and press Enter, and after two or three times Code is the first result
+for `co`, and for `c`. Choosing something else once does not change that, and an exact name still comes first. Hull keeps the
+letters and the choice for apps, commands and settings pages, and for nothing else: 300 at most, for half a year after you
+last used them, in `%LOCALAPPDATA%\Hull\chosen`, encrypted for your Windows account. Settings > Search and tools > Put what I
+choose first turns it off, and *Forget all* under it deletes what is there, at once.
+
+**The line at the foot** says what the keys do with the result that is chosen: Enter opens an app, goes to a window, pastes what
+was copied. Ctrl+Enter starts a program as administrator (Windows asks first), and shows a file in its folder.
 
 The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
 a click, a drag, a double click on a word.

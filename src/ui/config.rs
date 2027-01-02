@@ -45,6 +45,8 @@ pub struct Config {
     pub search_position: String,
     /// Search finds files on every disk Windows keeps an index of, not only in the user's own folders.
     pub search_everywhere: bool,
+    /// What is chosen for what is typed goes up in the search (`sys::chosen`).
+    pub search_remember: bool,
     /// What the web is searched with (see `ENGINES`), or "off".
     pub search_web: String,
     /// The apps pinned to the empty search, in order: each as "All apps" names it (a Store app's ID, a path, or the shell's own
@@ -577,6 +579,7 @@ impl Default for Config {
             item_sizes: Vec::new(),
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
             search_position: "center".into(),
+            search_remember: true,
             search_everywhere: true,
             search_web: "google".into(),
             search_pinned: Vec::new(),
@@ -752,6 +755,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
             c.search_position = d.search_position;
+            c.search_remember = d.search_remember;
             c.search_pinned_size = d.search_pinned_size;
             c.clipboard_history = d.clipboard_history;
             c.clipboard_items = d.clipboard_items;
@@ -960,6 +964,7 @@ impl Config {
         o += "\n[search]\n";
         o += &format!("position = {}   # where it opens: center (the middle of the screen), icon (at the icon that opens it)\n", q(&self.search_position));
         o += &format!("everywhere = {}   # files on every disk Windows keeps an index of\nweb = {}   # {}, off\n", b(self.search_everywhere), q(&self.search_web), ENGINES.map(|e| e.0).join(", "));
+        o += &format!("remember = {}   # what you choose for what you type goes up\n", b(self.search_remember));
         o += &format!("pinned = {}   # apps before all others while nothing is typed: right-click one in the search\npinned_size = {}   # small, medium, large\n", l(&self.search_pinned), q(&self.search_pinned_size));
         o += "\n[weather]\n";
         o += &format!("place = {}   # a town; \"\" = no weather, and nobody is asked\nat = {}   # where that is, found by Hull\nfahrenheit = {}\n", q(&self.weather_place), q(&self.weather_at), b(self.fahrenheit));
@@ -1166,6 +1171,7 @@ impl Config {
                 ("island", "shows") => c.island = arr().into_iter().filter(|x| ISLAND_SHOWS.iter().any(|i| i.0 == x)).collect(),
                 ("search", "position") if ["center", "icon"].contains(&s.as_str()) => c.search_position = s,
                 ("search", "everywhere") => c.search_everywhere = flag(),
+                ("search", "remember") => c.search_remember = flag(),
                 ("search", "web") if s == "off" || ENGINES.iter().any(|e| e.0 == s) => c.search_web = s,
                 ("search", "pinned") => c.search_pinned = arr(),
                 ("search", "pinned_size") if ["small", "medium", "large"].contains(&s.as_str()) => c.search_pinned_size = s,
@@ -1574,6 +1580,7 @@ mod tests {
         c.set_item_size("clock", Size::Medium);
         c.island = vec!["media".into()];
         c.search_position = "icon".into();
+        c.search_remember = false;
         (c.search_everywhere, c.search_web) = (false, "off".into());
         c.search_pinned = vec!["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(), r"{6D809377-6AF0-444B-8957-A3773F02200E}\Notes\notes.exe".into()];
         c.search_pinned_size = "large".into();

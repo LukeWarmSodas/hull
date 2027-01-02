@@ -159,6 +159,58 @@ pub fn score(name: &str, query: &str) -> Option<u32> {
     None
 }
 
+/// What parts the words of a name.
+const PARTS: [char; 4] = [' ', '-', '_', '.'];
+
+/// Fewer letters than this are never taken for a slip: nearly every word is one slip from three others.
+const SLIP_FROM: usize = 4;
+
+/// Whether `query` is worth a second look with `slip`. Pure.
+pub fn may_slip(query: &str) -> bool {
+    query.chars().filter(|c| c.is_alphabetic()).count() >= SLIP_FROM
+}
+
+/// How well `name` matches `query` (lower-case, `may_slip`) with one slip of the fingers in it: a wrong letter, one too many, one
+/// missing, or two swapped. The first letter has to be right. Higher is better, at most 4; `None`: not with one slip. Only for
+/// what `score` finds nothing in, and always below what it does find. Pure.
+pub fn slip(name: &str, query: &str) -> Option<u32> {
+    let first = query.chars().next()?;
+    let starts = name.char_indices().filter(|(i, c)| c.to_lowercase().next() == Some(first) && name[..*i].chars().next_back().is_none_or(|b| PARTS.contains(&b)));
+    starts
+        .filter_map(|(i, _)| {
+            let text = name[i..].to_lowercase();
+            let rest = one_slip(&text, query)?;
+            // The name's first word is better than a later one, and a whole word better than its beginning.
+            Some(1 + 2 * (i == 0) as u32 + (rest.is_empty() || rest.starts_with(PARTS)) as u32)
+        })
+        .max()
+}
+
+/// What is left of `text` behind `query`, when it begins with that but for one slip after the first letter. Until the word is
+/// whole, a letter that is right has to come after the slip, or "spo" and any letter would be Spotify. Pure.
+fn one_slip<'a>(text: &'a str, query: &str) -> Option<&'a str> {
+    fn after(s: &str) -> Option<(char, &str)> {
+        let mut c = s.chars();
+        c.next().map(|f| (f, c.as_str()))
+    }
+    // As far as they are the same. A slip before that is the same as one here ("exxcel": either x is the one too many).
+    let same: usize = text.chars().zip(query.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let (t, q) = (&text[same..], &query[same..]);
+    let (typed, q_rest) = after(q).filter(|_| same > 0)?;
+    let ends = |s: &str| s.is_empty() || s.starts_with(PARTS);
+    let sure = |rest: &'a str| (!q_rest.is_empty() || ends(rest)).then_some(rest);
+    // One too many.
+    if let Some(rest) = t.strip_prefix(q_rest).and_then(sure) {
+        return Some(rest);
+    }
+    let (meant, t_rest) = after(t)?;
+    // A wrong one, one missing, two swapped.
+    t_rest.strip_prefix(q_rest).and_then(sure).or_else(|| t_rest.strip_prefix(q)).or_else(|| {
+        let ((t2, t_rest), (q2, q_rest)) = (after(t_rest)?, after(q_rest)?);
+        (t2 == typed && q2 == meant).then(|| t_rest.strip_prefix(q_rest)).flatten()
+    })
+}
+
 /// The best `max` entries for `query`: apps rank above files at the same quality. (`find::search` goes through many.)
 pub fn search<'a>(entries: &'a [Entry], query: &str, max: usize) -> Vec<&'a Entry> {
     let q = query.trim().to_lowercase();
@@ -288,6 +340,23 @@ mod tests {
         assert!(score("Visual Studio Code", "code") > score("Barcode Reader", "code"));
         assert!(score("Visual Studio Code", "vsc").is_some());
         assert!(score("Paint", "xyz").is_none());
+    }
+
+    #[test]
+    fn one_slip_is_forgiven() {
+        // One missing, one too many, a wrong one, two swapped; and while it is still being typed.
+        for (q, name) in [("exel", "Excel"), ("spotfy", "Spotify"), ("exxcel", "Excel"), ("spotofy", "Spotify"), ("chorme", "Google Chrome"), ("chorm", "Chrome"), ("chor", "Chrome"), ("paintt", "Paint"), ("excek", "Excel"), ("visual stduio", "Visual Studio Code"), ("note pad", "Notepad"), ("übresicht", "Übersicht")] {
+            assert!(score(name, q).is_none() && may_slip(q), "{q}");
+            assert!(slip(name, q).is_some(), "{q} is {name}");
+        }
+        // Another first letter, two slips, a beginning whose last letter is the slip, and a part within a word.
+        for (q, name) in [("rxcel", "Excel"), ("hcrome", "Chrome"), ("chomre", "Chromium"), ("spox", "Spotify"), ("exlec", "Excel"), ("studioxy", "Studio"), ("hrone", "Chrome")] {
+            assert!(slip(name, q).is_none(), "{q} is not {name}");
+        }
+        // Nothing for few letters, and no other number than the one that was typed.
+        assert!(!may_slip("exl") && !may_slip("2021") && !may_slip("vs 2021"));
+        // The whole word before a beginning, the first word before a later one.
+        assert!(slip("Excel", "exel") > slip("Excelsior", "exel") && slip("Excelsior", "exel") > slip("Microsoft Excel", "exel"));
     }
 
     #[test]

@@ -200,14 +200,14 @@ fn crypt(data: &[u8], lock: bool) -> Option<Vec<u8>> {
 }
 
 /// Writes a file whole or not at all: one that Hull ends in the middle of is not half there.
-fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(super) fn write_file(path: &Path, data: &[u8]) -> Result<(), String> {
     let locked = crypt(data, true).ok_or("could not be encrypted")?;
     let new = path.with_extension("new");
     std::fs::write(&new, locked).map_err(|e| e.to_string())?;
     std::fs::rename(&new, path).map_err(|e| e.to_string())
 }
 
-fn read_file(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn read_file(path: &Path) -> Option<Vec<u8>> {
     crypt(&std::fs::read(path).ok()?, false)
 }
 
