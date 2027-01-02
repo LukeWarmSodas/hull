@@ -165,6 +165,11 @@ pub fn monitor_at(x: i32, y: i32) -> RECT {
     }
 }
 
+/// The work area of screen `s`, in pixels.
+pub fn work_area_of(s: &RECT) -> RECT {
+    areas_at((s.left + s.right) / 2, (s.top + s.bottom) / 2).0
+}
+
 /// The work area and the whole of the screen a point is on, in pixels.
 pub fn areas_at(x: i32, y: i32) -> (RECT, RECT) {
     use windows::Win32::Foundation::POINT;

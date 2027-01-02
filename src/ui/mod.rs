@@ -950,16 +950,30 @@ fn hears_copies(c: &config::Config) -> bool {
 
 /// The main screen less the strips the dock and the bar keep for themselves.
 fn free_area() -> RECT {
+    free_area_of(&gdi::screen())
+}
+
+/// The same for any screen: one without a dock or a bar keeps nothing for it.
+fn free_area_of(s: &RECT) -> RECT {
     let c = config::get();
     let mut strips = Vec::new();
-    let (dock, bar) = with_app(|a| (taskbar::rest(a), topbar::rest(a))).unwrap_or_default();
+    let (dock, bar) = with_app(|a| {
+        // The main screen's are the first ones, also while it has just changed its size.
+        if taskbar::same(s, &gdi::screen()) {
+            return (a.taskbar.views[0].rest, a.topbar.views[0].rest);
+        }
+        let dock = a.taskbar.views.iter().skip(1).find(|v| taskbar::same(&v.monitor, s)).map(|v| v.rest);
+        let bar = a.topbar.views.iter().skip(1).find(|v| taskbar::same(&v.monitor, s)).map(|v| v.rest);
+        (dock.unwrap_or_default(), bar.unwrap_or_default())
+    })
+    .unwrap_or_default();
     if c.dock_reserves() && dock.right > dock.left {
         strips.push((c.dock_edge, dock));
     }
     if c.bar_reserves() && bar.right > bar.left {
         strips.push((c.bar_edge, bar));
     }
-    sys::appbar::left_over(gdi::screen(), &strips)
+    sys::appbar::left_over(*s, &strips)
 }
 
 /// Shell mode: the work area is the screen less the top bar and the dock (nobody answers appbar messages).
@@ -981,71 +995,81 @@ fn still_wrong(seen: Option<Wrong>, work: RECT, want: RECT, now: std::time::Inst
     }
 }
 
-/// With Explorer's taskbar hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
-/// or the screen's edge when it hides. Explorer works it out from the strips it gave (`appbar`); while it is behind (its
-/// taskbar still held the bottom edge, or it did not answer), maximized windows would stop at an empty strip: put it right.
+/// With Explorer's taskbars hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
+/// or the screen's edge when it hides or there is none. Explorer works it out from the strips it gave (`appbar`); while it is
+/// behind (its taskbar still held the bottom edge, as the one it makes for a screen that has just come does, or it did not
+/// answer), maximized windows would stop at an empty strip: put it right, on every screen.
 pub fn beside_work_area() {
     if !sys::appbar::is_hidden() {
         return;
     }
     let c = config::get();
-    // The edges Hull has been on since it started (the other ones may hold another program's bar). The bottom always: it
-    // was Explorer's.
+    // The edges Hull has been on since it started, on the main screen and on the others (the other ones may hold another
+    // program's bar). The bottom always: it was Explorer's.
     thread_local! {
-        static USED: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false, true, false, false]) };
+        static USED: std::cell::Cell<[[bool; 4]; 2]> = const { std::cell::Cell::new([[false, true, false, false]; 2]) };
     }
     let idx = |e: config::Edge| config::EDGES.iter().position(|x| x.0 == e).unwrap_or(0);
     let used = USED.with(|u| {
         let mut v = u.get();
-        v[idx(c.dock_edge)] = true;
-        v[idx(c.bar_edge)] = true;
+        v[0][idx(c.dock_edge)] = true;
+        v[0][idx(c.bar_edge)] = true;
+        v[1][idx(c.dock_edge)] |= c.dock_all_monitors;
+        v[1][idx(c.bar_edge)] |= c.bar_all_monitors;
         u.set(v);
         v
     });
     thread_local! {
-        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
-        static SEEN: std::cell::Cell<Option<Wrong>> = const { std::cell::Cell::new(None) };
+        /// What was wrong when it was last looked, for each screen, and when it was put right.
+        static SEEN: RefCell<Vec<(RECT, Wrong)>> = const { RefCell::new(Vec::new()) };
+        static MADE: RefCell<Vec<(RECT, std::time::Instant)>> = const { RefCell::new(Vec::new()) };
     }
-    // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
-    if !with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) {
-        SEEN.with(|s| s.set(None));
-        return;
-    }
-    let free = free_area();
-    let work = gdi::work_area();
-    let want = RECT {
-        top: if used[0] { free.top } else { work.top },
-        bottom: if used[1] { free.bottom } else { work.bottom },
-        left: if used[2] { free.left } else { work.left },
-        right: if used[3] { free.right } else { work.right },
-    };
-    // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
-    // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
-    // is put right, and no more than ten times a minute, so the two never chase each other.
     let now = std::time::Instant::now();
-    let (seen, stayed) = still_wrong(SEEN.with(|s| s.get()), work, want, now);
-    SEEN.with(|s| s.set(seen));
-    if stayed {
-        let go = MADE.with(|m| {
+    let screens = gdi::monitors();
+    let mut seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    seen.retain(|(s, _)| screens.iter().any(|m| taskbar::same(m, s)));
+    for (i, screen) in screens.iter().enumerate() {
+        let was = seen.iter().position(|(s, _)| taskbar::same(s, screen)).map(|k| seen.swap_remove(k).1);
+        // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
+        let there = if i == 0 { with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) } else { !covered().is_some_and(|m| taskbar::same(&m, screen)) };
+        if !there {
+            continue;
+        }
+        let used = used[i.min(1)];
+        let free = free_area_of(screen);
+        let work = gdi::work_area_of(screen);
+        let want = RECT {
+            top: if used[0] { free.top } else { work.top },
+            bottom: if used[1] { free.bottom } else { work.bottom },
+            left: if used[2] { free.left } else { work.left },
+            right: if used[3] { free.right } else { work.right },
+        };
+        // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
+        // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
+        // is put right, and no more than ten times a minute, so the two never chase each other.
+        let (wrong, stayed) = still_wrong(was, work, want, now);
+        let go = stayed && MADE.with(|m| {
             let mut m = m.borrow_mut();
-            m.retain(|t| now.duration_since(*t).as_secs() < 60);
-            let go = m.len() < 10;
+            m.retain(|(_, t)| now.duration_since(*t).as_secs() < 60);
+            let go = m.iter().filter(|(s, _)| taskbar::same(s, screen)).count() < 10;
             if go {
-                m.push(now);
-                SEEN.with(|s| s.set(None));
+                m.push((*screen, now));
             }
             go
         });
         if !go {
-            return;
+            seen.extend(wrong.map(|w| (*screen, w)));
+            continue;
         }
         crate::log!("work area: {},{} {},{} put right to {},{} {},{}", work.left, work.top, work.right, work.bottom, want.left, want.top, want.right, want.bottom);
         let mut rc = want;
         unsafe {
+            // Of the screen the rectangle is on.
             let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut rc as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
         }
         tell_work_area_changed();
     }
+    SEEN.with(|s| *s.borrow_mut() = seen);
 }
 
 /// Tells every window but Explorer's that the work area changed (maximized windows fit it again). Not Explorer: told,
