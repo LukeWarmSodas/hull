@@ -525,7 +525,7 @@ fn render_lens(p: &mut Picker, at: (i32, i32)) {
     let cells = across(side_px, cell);
     let way = preferred();
     let name = &values(here)[way].1;
-    let look = Text::new(12.5, theme::text()).w(600).mono();
+    let look = Text::strong().mono();
     // As wide as the longest usual one, so it does not jump about from pixel to pixel.
     let usual = draw::measure(["#dddddd", "rgba(255, 255, 255, 1)", "oklch(55.55% 0.1555 255.55)", "hsl(255.5, 55.5%, 55.5%)"][way], &look);
     let name_w = usual.max(draw::measure(name, &look)) + 48.0;
@@ -533,7 +533,7 @@ fn render_lens(p: &mut Picker, at: (i32, i32)) {
     let kept = &p.kept;
     let shown = &kept[kept.len().saturating_sub(KEPT)..];
     let count = format!("{} kept", kept.len());
-    let small = Text::new(11.5, theme::text_2()).w(500).num();
+    let small = Text::caption().color(theme::text_2()).num();
     let kept_w = if kept.is_empty() { 0.0 } else { shown.len() as f32 * 18.0 + draw::measure(&count, &small) + 28.0 };
     let (w, h) = (side.max(name_w).max(kept_w), side + NAME_GAP + NAME_H + if kept.is_empty() { 0.0 } else { 6.0 + KEPT_H });
     let (x, y) = beside(at, mon, s.px(w), s.px(h), (s.px(AWAY.0), s.px(AWAY.1)));
@@ -685,6 +685,7 @@ unsafe extern "system" fn stage_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
 fn show(at: (i32, i32)) {
     let Some(hwnd) = with_app(|a| {
         let p = &mut a.picker;
+        p.surf.go_to(&gdi::monitor_at(at.0, at.1));
         let gap = p.surf.px(super::screens::GAP);
         let (w, h) = (p.surf.px(W), p.surf.px(H));
         let (x, y) = menu::at_point((at.0 + gap, at.1 + gap), gdi::areas_at(at.0, at.1).0, w, h, gap);
@@ -799,7 +800,7 @@ fn render(a: &mut App) {
 fn button(c: &mut Canvas, r: R, ic: &'static str, label: &str, hot: bool, down: bool) {
     c.with_transform(if down { 0.98 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
         c.card(r, round::ROW, hot, 0.0);
-        let look = Text::new(12.5, theme::text()).w(500).num();
+        let look = Text::body().num();
         // The icon and the words, in the middle together.
         let w = draw::measure(label, &look);
         let x = r.cx() - (w + 23.0) / 2.0;
@@ -813,8 +814,8 @@ fn row(c: &mut Canvas, r: R, name: &str, v: &str, hot: bool, down: bool, copied:
     if hot {
         c.rrect(r.x, r.y, r.w, r.h, round::ROW, if down { theme::fill_hover().alpha(1.5) } else { theme::fill_hover() });
     }
-    c.text(name, r.x + 10.0, r.y, 48.0, r.h, &Text::new(11.0, theme::muted()).w(500));
-    c.text(v, r.x + 58.0, r.y, r.w - 90.0, r.h, &Text::new(12.5, theme::text()).mono());
+    c.text(name, r.x + 10.0, r.y, 48.0, r.h, &Text::caption());
+    c.text(v, r.x + 58.0, r.y, r.w - 90.0, r.h, &Text::body().mono());
     let (ic, col) = match (copied, hot) {
         (true, _) => (icon::CHECK, theme::accent()),
         (_, true) => (icon::CLIPBOARD, theme::text()),

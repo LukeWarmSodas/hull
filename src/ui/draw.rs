@@ -60,14 +60,83 @@ impl Color {
 /// Every grey, border and fill is a mix of the two, so a light background gives a light theme that still reads.
 pub mod theme {
     use super::{Color, hex};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use crate::sys::contrast::Colours;
+    use crate::sys::wallpaper::contrast as reads;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     static BG: AtomicU32 = AtomicU32::new(0x141417);
     static FG: AtomicU32 = AtomicU32::new(0xfafafa);
 
-    pub fn set(bg: u32, fg: u32) {
+    /// The greys, from the strongest to the palest (see [`greys`]): these are Studio's.
+    static GREYS: [AtomicU32; 4] = [AtomicU32::new(0xb0b0b1), AtomicU32::new(0x9e9e9f), AtomicU32::new(0x8e8e8f), AtomicU32::new(0x707072)];
+
+    /// A contrast theme of Windows' is on; its accent, and what it puts on that.
+    static CONTRAST: AtomicBool = AtomicBool::new(false);
+    static ACCENT: AtomicU32 = AtomicU32::new(0);
+    static ON_ACCENT: AtomicU32 = AtomicU32::new(0);
+
+    /// The background and the text, and Windows' contrast theme where they are from one.
+    pub fn set(bg: u32, fg: u32, theme: Option<Colours>) {
         BG.store(bg, Ordering::Relaxed);
         FG.store(fg, Ordering::Relaxed);
+        // Who has one on cannot tell one grey from another: words are the text's colour, or what it has for what is off.
+        for (now, g) in GREYS.iter().zip(theme.map_or_else(|| greys(bg, fg), |t| [fg, fg, t.grey, t.grey])) {
+            now.store(g, Ordering::Relaxed);
+        }
+        ACCENT.store(theme.map_or(0, |t| t.accent), Ordering::Relaxed);
+        ON_ACCENT.store(theme.map_or(0, |t| t.on_accent), Ordering::Relaxed);
+        CONTRAST.store(theme.is_some(), Ordering::Relaxed);
+    }
+    /// Whether one of Windows' contrast themes is on. Everything is solid then, and what a wash of colour shows otherwise has
+    /// an outline (see [`edge`]).
+    pub fn contrast() -> bool {
+        CONTRAST.load(Ordering::Relaxed)
+    }
+    /// In a contrast theme: how wide the outline is that stands for a wash of colour, by how strong the wash is. A card has a
+    /// thin one, what is under the pointer one twice and what is chosen or on one three times as wide, so that they can be told
+    /// apart without their colours. `side`: the shorter side of the thing. None: it is a colour of its own, and is filled. Pure.
+    pub fn edge(alpha: f32, side: f32) -> Option<f32> {
+        if alpha >= 0.8 {
+            return None;
+        }
+        // The first bit of something that fades in is thinner.
+        let wide = if alpha < 0.05 { alpha * 20.0 } else { (alpha * 10.0).clamp(1.0, 3.0) };
+        Some(wide.min((side / 10.0).max(1.0)))
+    }
+    fn grey(i: usize) -> Color {
+        hex(GREYS[i].load(Ordering::Relaxed), 1.0)
+    }
+
+    /// What words have to reach against what they stand on (WCAG), and what only decorates; with a hair to spare.
+    const WORDS: f32 = 4.55;
+    const MARKS: f32 = 3.05;
+    /// What `muted` and `faint` reach, where the text itself is far enough from the background.
+    const MUTED: f32 = 7.0;
+    const FAINT: f32 = 5.6;
+
+    /// `muted`, `faint`, `dim` and `pale` for these two colours: each the mix of them that just reaches its contrast, on the
+    /// background and on a card. Where the text has little contrast itself, they share out what there is. Pure.
+    pub fn greys(bg: u32, fg: u32) -> [u32; 4] {
+        let card = card(bg, fg);
+        let reach = |c: u32| reads(c, bg).min(reads(c, card));
+        let most = reach(fg);
+        let dim = WORDS.min(most);
+        // Part of the way from `dim` to the text, as the eye sees it.
+        let part = |t: f32| dim * (most / dim).powf(t);
+        [MUTED.min(part(0.6)), FAINT.min(part(0.3)), dim, MARKS.min(most)].map(|want| (0..=100).rev().map(|i| mix(fg, bg, i as f32 / 100.0)).find(|c| reach(*c) >= want).unwrap_or(fg))
+    }
+    /// What a card looks like on the background. Pure.
+    pub fn card(bg: u32, fg: u32) -> u32 {
+        mix(bg, fg, fill_part(hex(bg, 1.0)))
+    }
+    /// How much of the text's colour a card has. Pure.
+    fn fill_part(bg: Color) -> f32 {
+        if luminance(bg) > 0.5 { 0.06 } else { 0.075 }
+    }
+    fn mix(a: u32, b: u32, t: f32) -> u32 {
+        let c = hex(a, 1.0).lerp(hex(b, 1.0), t);
+        let v = |x: f32| (x * 255.0).round() as u32;
+        v(c.0) << 16 | v(c.1) << 8 | v(c.2)
     }
     fn bg() -> Color {
         hex(BG.load(Ordering::Relaxed), 1.0)
@@ -84,6 +153,9 @@ pub mod theme {
     }
     /// Bars: a step darker than the panels.
     pub fn stage() -> Color {
+        if contrast() {
+            return bg();
+        }
         bg().lerp(hex(0, 1.0), if light() { 0.06 } else { 0.45 })
     }
     pub fn solid() -> Color {
@@ -94,11 +166,17 @@ pub mod theme {
         solid().lerp(Color(fg().0, fg().1, fg().2, solid().3), if light() { 0.14 } else { 0.18 })
     }
     pub fn border() -> Color {
+        if contrast() {
+            return fg();
+        }
         fg().alpha(if light() { 0.12 } else { 0.08 })
     }
     /// A panel's edge from its top to its bottom, as light from above falls on it: brighter at the top on a dark
     /// background, darker towards the bottom on a light one.
     pub fn rim() -> [Color; 3] {
+        if contrast() {
+            return [fg(); 3];
+        }
         if light() { [0.07, 0.11, 0.17].map(|a| fg().alpha(a)) } else { [0.2, 0.09, 0.06].map(|a| fg().alpha(a)) }
     }
     /// The ground of glass, at the top and at the bottom: with a breath of the accent, so it belongs to the rest.
@@ -110,56 +188,72 @@ pub mod theme {
         fg()
     }
     pub fn text_2() -> Color {
-        fg().lerp(bg(), 0.1)
+        if contrast() { fg() } else { fg().lerp(bg(), 0.1) }
     }
+    /// What says more about the text beside it.
     pub fn muted() -> Color {
-        fg().lerp(bg(), 0.38)
+        grey(0)
     }
+    /// Captions, and what is done or quiet.
     pub fn faint() -> Color {
-        fg().lerp(bg(), 0.55)
+        grey(1)
     }
+    /// The palest that words may be: what to type in an empty field, the days of another month.
     pub fn dim() -> Color {
-        fg().lerp(bg(), 0.68)
+        grey(2)
+    }
+    /// What only decorates or is switched off: a dot, a thin bar, a picture with words beside it. Never for words.
+    pub fn pale() -> Color {
+        grey(3)
     }
     /// What stands on a panel: a card, a tile, a field, a button. It has no outline, so the fill alone has to show it.
     pub fn fill() -> Color {
-        fg().alpha(if light() { 0.06 } else { 0.075 })
+        fg().alpha(if contrast() { 0.1 } else { fill_part(bg()) })
     }
     pub fn fill_hover() -> Color {
-        fg().alpha(if light() { 0.10 } else { 0.12 })
+        fg().alpha(if contrast() { 0.2 } else if light() { 0.10 } else { 0.12 })
     }
     pub fn fill_sel() -> Color {
-        fg().alpha(if light() { 0.11 } else { 0.13 })
+        fg().alpha(if contrast() { 0.3 } else if light() { 0.11 } else { 0.13 })
     }
     /// A card whose control is on, where the accent itself would be too much (it holds a name, a state and a button).
     pub fn tint() -> Color {
-        accent().alpha(if light() { 0.15 } else { 0.18 })
+        accent().alpha(if contrast() { 0.3 } else if light() { 0.15 } else { 0.18 })
     }
     /// The accent, from the settings (default #7c8cff).
     pub fn accent() -> Color {
-        hex(crate::ui::config::accent(), 1.0)
+        hex(if contrast() { ACCENT.load(Ordering::Relaxed) } else { crate::ui::config::accent() }, 1.0)
     }
     /// Hull's logo colour: the settings' icon colour, else the accent.
     pub fn icon() -> Color {
         match crate::ui::config::icon_color() {
-            Some(c) => hex(c, 1.0),
-            None => accent(),
+            Some(c) if !contrast() => hex(c, 1.0),
+            _ => accent(),
         }
     }
     /// Text and icons on the accent: dark on a light accent, white on a dark one.
     pub fn on_accent() -> Color {
+        if contrast() {
+            return hex(ON_ACCENT.load(Ordering::Relaxed), 1.0);
+        }
         if luminance(accent()) > 0.55 { hex(0x09090b, 1.0) } else { hex(0xffffff, 1.0) }
     }
-    pub const DANGER: Color = hex(0xf87171, 1.0);
+    /// What deletes or went wrong, and what lies on it. In a contrast theme, here and below, words and pictures say it alone.
+    pub fn danger() -> Color {
+        if contrast() { fg() } else { hex(0xf87171, 1.0) }
+    }
+    pub fn on_danger() -> Color {
+        if contrast() { bg() } else { hex(0x1a0606, 1.0) }
+    }
     /// A battery that is plugged in, and one that is getting low; darker on a light background, to be seen there.
     pub fn good() -> Color {
-        hex(if light() { 0x16a34a } else { 0x34d15c }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0x16a34a } else { 0x34d15c }, 1.0) }
     }
     pub fn low() -> Color {
-        hex(if light() { 0xd39e00 } else { 0xfacc15 }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0xd39e00 } else { 0xfacc15 }, 1.0) }
     }
     pub fn empty() -> Color {
-        hex(if light() { 0xdc2626 } else { 0xff453a }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0xdc2626 } else { 0xff453a }, 1.0) }
     }
     pub const BLACK: Color = hex(0x000000, 1.0);
     pub const CLEAR: Color = hex(0x000000, 0.0);
@@ -183,7 +277,10 @@ pub mod round {
 /// Applies the look from the settings: colours, fonts and text size (fonts are picked again on the next draw).
 pub fn set_look(c: &crate::ui::config::Config) {
     let (bg, fg, _) = crate::ui::config::colours(c);
-    theme::set(bg, fg);
+    match crate::ui::config::contrast() {
+        Some(t) => theme::set(t.background, t.text, Some(t)),
+        None => theme::set(bg, fg, None),
+    }
     GLASS.store(c.glass.min(100), std::sync::atomic::Ordering::Relaxed);
     CORNERS.store(Shape::of(&c.corners) as u8, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut f) = FONTS.lock() {
@@ -202,6 +299,11 @@ static GLASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0
 /// disturbs less. Pure.
 fn solidity(glass: u32, blurred: bool) -> f32 {
     1.0 - glass.min(100) as f32 / 100.0 * if blurred { 0.65 } else { 0.42 }
+}
+
+/// How solid the ground is now. A contrast theme has no glass.
+fn solid_now() -> f32 {
+    if theme::contrast() { 1.0 } else { solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()) }
 }
 
 /// The four shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
@@ -384,8 +486,7 @@ struct Res {
     d2d: ID2D1Factory,
     dw: IDWriteFactory,
     wic: IWICImagingFactory,
-    ui: RefCell<HSTRING>,
-    mono: RefCell<HSTRING>,
+    fonts: RefCell<Families>,
     own: Option<IDWriteFontCollection>,
     font_gen: std::cell::Cell<u32>,
     formats: RefCell<HashMap<(u8, u32, u16, u8, bool), IDWriteTextFormat>>,
@@ -417,7 +518,7 @@ fn make_res() -> windows::core::Result<Res> {
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let own = own_fonts(&dw).inspect_err(|e| crate::log!("draw: Hull's own font: {e}")).ok();
-        let (ui, mono) = families(&dw, &own);
+        let fonts = families(&dw, &own);
         let tabular = dw.CreateTypography()?;
         tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
         let round = d2d.CreateStrokeStyle(
@@ -432,8 +533,8 @@ fn make_res() -> windows::core::Result<Res> {
             },
             None,
         )?;
-        crate::log!("draw: fonts {} / {}", ui.display(), mono.display());
-        Ok(Res { d2d, dw, wic, ui: RefCell::new(ui), mono: RefCell::new(mono), own, font_gen: std::cell::Cell::new(FONT_GEN.load(std::sync::atomic::Ordering::Relaxed)), formats: RefCell::new(HashMap::new()), named: RefCell::new(HashMap::new()), tabular, icons: RefCell::new(HashMap::new()), round })
+        crate::log!("draw: fonts {} / {}", fonts.ui.display(), fonts.mono.display());
+        Ok(Res { d2d, dw, wic, fonts: RefCell::new(fonts), own, font_gen: std::cell::Cell::new(FONT_GEN.load(std::sync::atomic::Ordering::Relaxed)), formats: RefCell::new(HashMap::new()), named: RefCell::new(HashMap::new()), tabular, icons: RefCell::new(HashMap::new()), round })
     }
 }
 
@@ -470,8 +571,23 @@ fn home(own: &Option<IDWriteFontCollection>, family: &str) -> Option<IDWriteFont
     own.clone().filter(|_| OWN_MONO.eq_ignore_ascii_case(family))
 }
 
+struct Families {
+    ui: HSTRING,
+    display: HSTRING,
+    mono: HSTRING,
+}
+
+const SEGOE_TEXT: &str = "Segoe UI Variable Text";
+const SEGOE_DISPLAY: &str = "Segoe UI Variable Display";
+const DISPLAY_FROM: f32 = 20.0;
+
+/// Some themes name the Display cut explicitly, including in settings already saved.
+fn segoe(name: &str) -> bool {
+    name.is_empty() || ["Segoe UI Variable", SEGOE_TEXT, SEGOE_DISPLAY].iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
 /// The font families to use: the settings' choice when it is installed, else Segoe UI Variable and Hull's own.
-fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> (HSTRING, HSTRING) {
+fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> Families {
     let mut coll = None;
     unsafe {
         let _ = dw.GetSystemFontCollection(&mut coll, false);
@@ -485,36 +601,88 @@ fn families(dw: &IDWriteFactory, own: &Option<IDWriteFontCollection>) -> (HSTRIN
     };
     let (ui_want, mono_want) = FONTS.lock().map(|f| f.clone()).unwrap_or_default();
     let pick = |names: &[&str]| HSTRING::from(*names.iter().find(|n| has(n)).unwrap_or(&"Segoe UI"));
-    (pick(&[ui_want.as_str(), "Segoe UI Variable Text", "Segoe UI"]), pick(&[mono_want.as_str(), OWN_MONO, "Consolas"]))
+    let (ui, display) = if segoe(&ui_want) || !has(&ui_want) {
+        (pick(&[SEGOE_TEXT]), pick(&[SEGOE_DISPLAY, SEGOE_TEXT]))
+    } else {
+        let ui = HSTRING::from(ui_want);
+        (ui.clone(), ui)
+    };
+    Families { ui, display, mono: pick(&[mono_want.as_str(), OWN_MONO, "Consolas"]) }
 }
 
 // ------------------------------------------------------------------------------------------------------------------ text
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Face {
+enum Face {
     Ui,
     Mono,
 }
 
 #[derive(Clone, Copy)]
 pub struct Text {
-    pub size: f32,
-    pub weight: u16,
+    size: f32,
+    weight: u16,
     pub color: Color,
     /// 0 leading, 1 centre, 2 trailing.
     pub align: u8,
-    pub face: Face,
+    face: Face,
     /// Tabular figures: numbers that do not shift as they change.
     pub tabular: bool,
     pub wrap: bool,
 }
 
 impl Text {
-    pub const fn new(size: f32, color: Color) -> Text {
-        Text { size, weight: 400, color, align: 0, face: Face::Ui, tabular: false, wrap: false }
+    const fn new(size: f32, weight: u16, color: Color) -> Text {
+        Text { size, weight, color, align: 0, face: Face::Ui, tabular: false, wrap: false }
     }
-    pub const fn w(mut self, weight: u16) -> Text {
-        self.weight = weight;
+
+    // Pick the part a line plays, then use the same style to measure and draw it.
+    pub fn caption() -> Text {
+        Text::new(11.0, 400, theme::muted())
+    }
+    pub fn detail() -> Text {
+        Text::new(12.0, 400, theme::muted())
+    }
+    pub fn label() -> Text {
+        Text::new(12.0, 400, theme::text())
+    }
+    pub fn body() -> Text {
+        Text::new(13.0, 400, theme::text())
+    }
+    pub fn strong() -> Text {
+        Text::body().selected(true)
+    }
+    pub fn title() -> Text {
+        Text::new(16.0, 600, theme::text())
+    }
+    /// What is typed into a search.
+    pub fn field() -> Text {
+        Text::title().selected(false)
+    }
+    pub fn page_title() -> Text {
+        Text::new(20.0, 600, theme::text())
+    }
+    pub fn figure() -> Text {
+        Text::new(22.0, 600, theme::text()).num()
+    }
+    pub fn large_figure() -> Text {
+        Text::new(30.0, 600, theme::text()).num()
+    }
+
+    fn scaled(self) -> f32 {
+        (self.size * TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0).max(11.0)
+    }
+    /// Room for one line on a narrow bar or badge.
+    pub fn line_height(self) -> f32 {
+        (self.scaled() + 4.0).ceil()
+    }
+    /// Use the caption size only if the whole word then fits. Longer names get an ellipsis as usual.
+    pub fn fitted(self, s: &str, room: f32) -> Text {
+        let small = Text { size: Text::caption().size, ..self };
+        if self.size > small.size && measure(s, &self) > room && measure(s, &small) <= room { small } else { self }
+    }
+    pub const fn selected(mut self, on: bool) -> Text {
+        self.weight = if on { 600 } else { 400 };
         self
     }
     pub const fn center(mut self) -> Text {
@@ -547,13 +715,11 @@ fn format(t: &Text) -> Option<IDWriteTextFormat> {
     let r = res();
     let fgen = FONT_GEN.load(std::sync::atomic::Ordering::Relaxed);
     if r.font_gen.get() != fgen {
-        let (ui, mono) = families(&r.dw, &r.own);
-        *r.ui.borrow_mut() = ui;
-        *r.mono.borrow_mut() = mono;
+        *r.fonts.borrow_mut() = families(&r.dw, &r.own);
         r.formats.borrow_mut().clear();
         r.font_gen.set(fgen);
     }
-    let size = t.size * TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let size = t.scaled();
     let face = match t.face {
         Face::Ui => 0u8,
         Face::Mono => 2,
@@ -563,13 +729,15 @@ fn format(t: &Text) -> Option<IDWriteTextFormat> {
         return Some(f.clone());
     }
     unsafe {
+        let fonts = r.fonts.borrow();
         let family = match t.face {
-            Face::Ui => r.ui.borrow().clone(),
-            Face::Mono => r.mono.borrow().clone(),
+            Face::Ui if size >= DISPLAY_FROM => &fonts.display,
+            Face::Ui => &fonts.ui,
+            Face::Mono => &fonts.mono,
         };
         let f = r
             .dw
-            .CreateTextFormat(&family, home(&r.own, &family.to_string_lossy()).as_ref(), DWRITE_FONT_WEIGHT(t.weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))
+            .CreateTextFormat(family, home(&r.own, &family.to_string_lossy()).as_ref(), DWRITE_FONT_WEIGHT(t.weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from("en-us"))
             .ok()?;
         let _ = f.SetTextAlignment(match t.align {
             1 => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -668,6 +836,20 @@ thread_local! {
 /// Words kept of one style, and styles: all go when there are more (numbers that change each second).
 const WORDS: usize = 512;
 const STYLES: usize = 64;
+
+/// Texts one after the other on a line, each in its own look: a number, and quieter what belongs to it.
+pub type Parts<'a> = Vec<(&'a str, Text)>;
+
+/// The width they take.
+pub fn measure_parts(parts: &[(&str, Text)]) -> f32 {
+    parts.iter().filter(|p| !p.0.is_empty()).map(|(s, t)| measure(s, t)).sum()
+}
+
+/// Parts that go on one line of `room`: in the caption size where that is what makes them fit, or comes nearest.
+pub fn fitted_parts<'a>(parts: &[(&'a str, Text)], room: f32) -> Parts<'a> {
+    let all = measure_parts(parts) > room;
+    parts.iter().map(|(s, t)| (*s, if all { Text { size: t.size.min(Text::caption().size), ..*t } } else { *t })).collect()
+}
 
 /// The width `s` takes on one line.
 pub fn measure(s: &str, t: &Text) -> f32 {
@@ -831,6 +1013,8 @@ pub mod icon {
     pub const MINIMIZE: &str = "M6.5 12h11";
     pub const RESTORE: &str = "M8 9.5h4.5a2.5 2.5 0 0 1 2.5 2.5v4.5a2.5 2.5 0 0 1-2.5 2.5H8a2.5 2.5 0 0 1-2.5-2.5V12a2.5 2.5 0 0 1 2.5-2.5zM9.5 5.5H16a3 3 0 0 1 3 3V15";
     pub const CLIPBOARD: &str = "M9 4.5h6v2.5H9z M9 5.5H7a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7A1.5 1.5 0 0 0 17 5.5h-2 M9 12h6M9 15.5h4";
+    /// A copied file whose own icon is not known.
+    pub const FILE: &str = "M7.5 3.5h6L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z M13.5 3.5V8H18";
     /// Copied text, a link, code.
     pub const TEXT: &str = "M5 7h14M5 12h14M5 17h8";
     pub const LINK: &str = "M10 14a4 4 0 0 0 5.700 0l3.100-3.100a4 4 0 0 0-5.700-5.700L12 6.300 M14 10a4 4 0 0 0-5.700 0l-3.100 3.100a4 4 0 0 0 5.700 5.700L12 17.700";
@@ -838,11 +1022,16 @@ pub mod icon {
     pub const UNDO: &str = "M9 14L4 9L9 4 M4 9H14.5A5.5 5.5 0 0 1 14.5 20H11";
     pub const RESET: &str = "M5 12a7 7 0 1 0 2.1-5 M5 4.5V8h3.5";
     pub const TRASH: &str = "M5 7h14 M10 4.5h4 M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h5.4a1.5 1.5 0 0 0 1.5-1.5L17 7 M10.5 11v5.5M13.5 11v5.5";
-    /// A tray, and something coming down into it.
+    /// The Recycle Bin, closed, and with paper over its rim.
+    pub const BIN: &str = "M4.500 7h15 M10 4h4 M6.500 7l.9 11.900a1.700 1.700 0 0 0 1.700 1.600h5.800a1.700 1.700 0 0 0 1.700-1.600L17.500 7";
+    pub const BIN_FULL: &str = "M4.500 10.500h15 M6.500 10.500l.8 8.400a1.700 1.700 0 0 0 1.700 1.600h6a1.700 1.700 0 0 0 1.700-1.600l.8-8.400 M8.300 10.500L7 6.300l4.200-1.800 1.900 6 M12.300 7.300l3.900-2.800 2 6";
     /// The colour picker.
     pub const DROPPER: &str = "M12.9 7.7l3.4-3.4a2.4 2.4 0 0 1 3.4 3.4l-3.4 3.4 M11.3 6.1l6.6 6.6 M13.2 8L5.8 15.4a2.6 2.6 0 0 0-.8 1.9V19h1.700a2.6 2.6 0 0 0 1.9-.8L16 10.800 M5 19l-1.400 1.400";
+    /// A tray, and something coming down into it.
     pub const SHELF: &str = "M4 13.5h4l1.5 2.500h5L16 13.500h4V17a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17z M12 3.500v7.500 M8.800 8l3.200 3.200L15.200 8";
     pub const CPU: &str = "M8 6.500h8a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 16V8A1.500 1.500 0 0 1 8 6.500z M10 10h4v4h-4z M9.500 3.500v3M14.500 3.500v3M9.500 17.500v3M14.500 17.500v3M3.500 9.500h3M3.500 14.500h3M17.500 9.500h3M17.500 14.500h3";
+    /// A graphics card: its bracket, its fan, and what goes into the board.
+    pub const GPU: &str = "M3.500 5v14.500 M3.500 7h15.500a1.500 1.500 0 0 1 1.500 1.500v6.500a1.500 1.500 0 0 1-1.500 1.500H3.500 M10.500 11.750a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0 M7 16.500v2.500h6.500v-2.500";
     pub const MEMORY: &str = "M4 7.500h16v7.500H4z M7.500 10v2.500M10.500 10v2.500M13.500 10v2.500M16.500 10v2.500 M6 15v2.500M10 15v2.500M14 15v2.500M18 15v2.500";
     pub const DISK: &str = "M6.800 5.500h10.400L20 13v4a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17v-4z M4 13h16 M16.500 15.800v.01 M7.500 15.800h4";
     pub const TRAFFIC: &str = "M8.500 5v14M8.500 19l-3.500-3.500M8.500 19l3.500-3.500 M15.500 19V5M15.500 5L12 8.500M15.500 5L19 8.500";
@@ -1339,6 +1528,9 @@ pub struct Surface {
     grounds: Vec<Ground>,
     /// Where on the screen it was handed over last, and how much of it is seen.
     shown: Option<(i32, i32, f32)>,
+    /// The screen it is cut off at (see `screens::keep_on`), and the corner of the picture that is seen then.
+    within: Option<RECT>,
+    from: (i32, i32),
 }
 
 impl Surface {
@@ -1358,7 +1550,27 @@ impl Surface {
             drew: std::time::Instant::now(),
             grounds: Vec::new(),
             shown: None,
+            within: None,
+            from: (0, 0),
         }
+    }
+
+    /// It is about to be seen on screen `s`. Where it goes is worked out before it is drawn, in that screen's scaling, and the
+    /// window has the one of the screen it was on last until it is there: it goes ahead, unseen.
+    pub fn go_to(&mut self, s: &RECT) {
+        let (x, y) = ((s.left + s.right) / 2, (s.top + s.bottom) / 2);
+        if super::gdi::monitor_of(self.hwnd) != super::gdi::monitor_at(x, y) {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, None, x, y, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            self.shown = None;
+        }
+        self.set_zoom(self.zoom);
+    }
+
+    /// From the next `present` on, nothing of it is seen outside `screen` (None: it may be anywhere).
+    pub fn keep_on(&mut self, screen: Option<RECT>) {
+        self.within = screen;
     }
 
     pub fn set_zoom(&mut self, zoom: f32) {
@@ -1411,6 +1623,7 @@ impl Surface {
         Brushes::with(|b| b.bitmaps.closed(self.hwnd.0 as isize));
         LAID.with(|l| l.borrow_mut().clear());
         self.let_go();
+        super::gdi::forget_soon(self.hwnd);
     }
 
     /// Lets go of the picture alone. What Windows was handed stays on the screen.
@@ -1516,14 +1729,22 @@ impl Surface {
             return;
         }
         self.shown = Some((x, y, alpha));
+        super::gdi::needed(self.hwnd);
         self.hand(None);
     }
 
     /// Hands the picture over where it is, or only the pixels in `part`: Windows has the rest.
     fn hand(&mut self, part: Option<RECT>) {
         let Some((x, y, alpha)) = self.shown else { return };
+        let kept = self.within.map(|s| super::screens::keep_on(RECT { left: x, top: y, right: x + self.w, bottom: y + self.h }, s));
+        let (at, size, from, alpha) = match kept {
+            Some(k) => (POINT { x: k.window.left, y: k.window.top }, SIZE { cx: k.window.right - k.window.left, cy: k.window.bottom - k.window.top }, POINT { x: k.from.0, y: k.from.1 }, if k.seen { alpha } else { 0.0 }),
+            None => (POINT { x, y }, SIZE { cx: self.w, cy: self.h }, POINT::default(), alpha),
+        };
+        self.from = (from.x, from.y);
+        // All of it is new where another part of it is seen.
+        let part = part.filter(|_| kept.is_none());
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: (alpha.clamp(0.0, 1.0) * 255.0).round() as u8, AlphaFormat: AC_SRC_ALPHA as u8 };
-        let (at, size, from) = (POINT { x, y }, SIZE { cx: self.w, cy: self.h }, POINT::default());
         let how = UPDATELAYEREDWINDOWINFO {
             cbSize: std::mem::size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             pptDst: &at,
@@ -1538,7 +1759,12 @@ impl Surface {
         unsafe {
             let _ = UpdateLayeredWindowIndirect(self.hwnd, &how);
         }
-        super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
+        if from == POINT::default() {
+            super::glass::follow(self.hwnd, &self.grounds, alpha.clamp(0.0, 1.0));
+        } else {
+            let there: Vec<Ground> = self.grounds.iter().map(|g| Ground { x: g.x - from.x as f32, y: g.y - from.y as f32, ..*g }).collect();
+            super::glass::follow(self.hwnd, &there, alpha.clamp(0.0, 1.0));
+        }
         if super::film::on() {
             super::film::drew(self.hwnd, x, y, alpha);
         }
@@ -1561,6 +1787,11 @@ impl Surface {
         if super::film::on() {
             super::film::drew(self.hwnd, x, y, alpha);
         }
+    }
+
+    /// Mouse pixels to DIPs of the picture, also while only a part of it is seen (see `keep_on`).
+    pub fn spot(&self, x: i32, y: i32) -> (f32, f32) {
+        self.dip(x + self.from.0, y + self.from.1)
     }
 
     /// Mouse pixels to DIPs.
@@ -1810,6 +2041,24 @@ fn rf(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }
 }
 
+/// How wide a graph's line is, and how far apart its readings are.
+const GRAPH_LINE: f32 = 1.5;
+const GRAPH_STEP: f32 = 3.0;
+
+/// The places of the last readings in `r`, as many as it has room for, and where the first of them is. Pure.
+fn graph_line(r: R, values: &[f32]) -> (Vec<(f32, f32)>, f32) {
+    // The expanded graph has room for the whole two minutes. Keep the time scale fixed as it fills.
+    let room = ((r.w / GRAPH_STEP) as usize + 1).min(super::extras::READINGS);
+    let step = if room == super::extras::READINGS { r.w / (room - 1) as f32 } else { GRAPH_STEP };
+    let last = &values[values.len().saturating_sub(room)..];
+    // The whole width of the line stays inside.
+    let (top, low) = (r.y + GRAPH_LINE / 2.0, r.bottom() - GRAPH_LINE / 2.0);
+    let x = |i: usize| (r.right() - (last.len() - 1 - i) as f32 * step).max(r.x);
+    let p: Vec<(f32, f32)> = last.iter().enumerate().map(|(i, v)| (x(i), low + (top - low) * v.clamp(0.0, 1.0))).collect();
+    let from = p.first().map_or(r.right(), |p| p.0);
+    (p, if last.len() >= room { r.x } else { from })
+}
+
 impl Canvas<'_> {
     fn paint(&self, c: Color) -> &ID2D1SolidColorBrush {
         unsafe {
@@ -1841,8 +2090,32 @@ impl Canvas<'_> {
         if c.3 <= 0.0 || w <= 0.0 || h <= 0.0 {
             return;
         }
+        let c = match self.edged(c, w.min(h)) {
+            Some((c, Some(wide))) => return self.round_line(x, y, w, h, r, c, wide),
+            Some((c, None)) => c,
+            None => c,
+        };
         let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, w, h), radiusX: r.min(w / 2.0).min(h / 2.0), radiusY: r.min(w / 2.0).min(h / 2.0) };
         unsafe { self.rt.FillRoundedRectangle(&rr, self.paint(c)) }
+    }
+
+    /// In a contrast theme, what becomes of something filled with `c`, `side` across at its shorter one: a wash of colour would
+    /// not be seen there, so it is the outline of it, or filled whole where it is too thin to have one. None: as it is.
+    fn edged(&self, c: Color, side: f32) -> Option<(Color, Option<f32>)> {
+        const THIN: f32 = 3.6;
+        if !theme::contrast() {
+            return None;
+        }
+        let wide = theme::edge(c.3, side)?;
+        // A scroll bar, a line: it comes and goes as the wash would.
+        if side < THIN { Some((Color(c.0, c.1, c.2, (c.3 * 3.0).min(1.0)), None)) } else { Some((Color(c.0, c.1, c.2, 1.0), Some(wide))) }
+    }
+
+    /// In a contrast theme: the outline of something solid that has none, as it lies on what is as dark or light as it is.
+    pub fn outline(&mut self, r: R, radius: f32) {
+        if theme::contrast() {
+            self.rrect_line(r.x, r.y, r.w, r.h, radius, theme::border(), 1.0);
+        }
     }
 
     pub fn rrect_line(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color, width: f32) {
@@ -1850,12 +2123,22 @@ impl Canvas<'_> {
         if c.3 <= 0.0 {
             return;
         }
+        let c = if theme::contrast() && c.3 >= 0.1 { Color(c.0, c.1, c.2, 1.0) } else { c };
+        self.round_line(x, y, w, h, r, c, width);
+    }
+
+    /// The same with the corner as it is drawn.
+    fn round_line(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color, width: f32) {
         let i = width / 2.0;
         let rr = D2D1_ROUNDED_RECT { rect: rf(x + i, y + i, w - width, h - width), radiusX: (r - i).max(0.0), radiusY: (r - i).max(0.0) };
         unsafe { self.rt.DrawRoundedRectangle(&rr, self.paint(c), width, None::<&ID2D1StrokeStyle>) }
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Color) {
+        // A dot too small to have an outline fades as it does (`spinner`).
+        if r >= 2.5 && let Some((c, Some(wide))) = self.edged(c, r * 2.0) {
+            return self.circle_line(cx, cy, r - wide / 2.0, c, wide);
+        }
         let e = D2D1_ELLIPSE { point: Vector2 { x: cx, y: cy }, radiusX: r, radiusY: r };
         unsafe { self.rt.FillEllipse(&e, self.paint(c)) }
     }
@@ -1872,10 +2155,22 @@ impl Canvas<'_> {
         OTHER.set(before);
     }
 
-    /// The part of a switch that moves, or a round button: a circle, a rounded square or a square, as the settings ask
-    /// (`circle` is always one). `line`: only its edge, this wide.
+    /// The part of a switch or a slider that moves, or a round button: a circle, a rounded square or a square, as the settings
+    /// ask (`circle` is always one). `line`: only its edge, this wide.
     pub fn knob(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        self.knob_box(cx, cy, r, r, c, line);
+        let (c, line) = match line.is_none().then(|| self.edged(c, r * 2.0)).flatten() {
+            Some((c, wide)) => (c, wide),
+            None => (c, line),
+        };
+        let i = line.unwrap_or(0.0) / 2.0;
+        let (half, k) = (r - i, (shape().knob(r) - i).max(0.0));
+        let rr = D2D1_ROUNDED_RECT { rect: rf(cx - half, cy - half, half * 2.0, half * 2.0), radiusX: k, radiusY: k };
+        unsafe {
+            match line {
+                Some(w) => self.rt.DrawRoundedRectangle(&rr, self.paint(c), w, None::<&ID2D1StrokeStyle>),
+                None => self.rt.FillRoundedRectangle(&rr, self.paint(c)),
+            }
+        }
     }
 
     /// Draws `f` inside a knob only.
@@ -1886,16 +2181,6 @@ impl Canvas<'_> {
             Some(g) => self.with_mask(g, Some(R::new(cx - r * 3.0, cy - r * 3.0, r * 6.0, r * 6.0)), 1.0, f),
             None => f(self),
         }
-    }
-
-    /// A slider's handle: a circle, or an upright bar, with round ends or square ones.
-    pub fn handle(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
-        let w = match shape() {
-            Shape::Round => r,
-            Shape::Windows if r <= WIN_ROUND => r,
-            _ => r * 0.6,
-        };
-        self.knob_box(cx, cy, w, r, c, line);
     }
 
     /// Part of a knob's edge, from the top on and with the clock, as far inside it as `r` is short of `out`: how full
@@ -1911,21 +2196,13 @@ impl Canvas<'_> {
         }
     }
 
-    fn knob_box(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Color, line: Option<f32>) {
-        let k = shape().knob(ry).min(rx);
-        let i = line.unwrap_or(0.0) / 2.0;
-        let rr = D2D1_ROUNDED_RECT { rect: rf(cx - rx + i, cy - ry + i, (rx - i) * 2.0, (ry - i) * 2.0), radiusX: (k - i).max(0.0), radiusY: (k - i).max(0.0) };
-        unsafe {
-            match line {
-                Some(w) => self.rt.DrawRoundedRectangle(&rr, self.paint(c), w, None::<&ID2D1StrokeStyle>),
-                None => self.rt.FillRoundedRectangle(&rr, self.paint(c)),
-            }
-        }
-    }
-
     /// A soft shadow under a rounded rectangle: dark close to it and fading out with no edge to be seen. A small picture of it is
     /// made once for each corner and stretched between them ([`Shadows`]).
     pub fn shadow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, strength: f32) {
+        // Its outline sets a panel off.
+        if theme::contrast() {
+            return;
+        }
         let r = corner(w, h, r);
         // Under something light it is seen much more.
         let strength = strength * if theme::light() { 0.6 } else { 1.0 };
@@ -1986,9 +2263,9 @@ impl Canvas<'_> {
     }
 
     /// The same where only a few DIPs around it are the window's own: a shadow that ends within them, the same on every side
-    /// (the dock along the top or a side).
+    /// (the colour picker's labels).
     pub fn panel_close(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        for i in 1..=3 {
+        for i in (1..=3).filter(|_| !theme::contrast()) {
             let g = i as f32;
             self.rrect(x - g, y - g, w + g * 2.0, h + g * 2.0, r + g, theme::BLACK.alpha(0.07));
         }
@@ -1998,7 +2275,7 @@ impl Canvas<'_> {
     /// What a panel is drawn on: the background, in a rounded rectangle. As glass it takes the place of what was drawn there (the
     /// panel's own shadow), so only the windows behind it are seen through it.
     pub fn ground(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        let k = solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on());
+        let k = solid_now();
         let over = if k < 1.0 { self.rt.cast::<ID2D1DeviceContext>().ok() } else { None };
         unsafe {
             if let Some(d) = &over {
@@ -2057,7 +2334,7 @@ impl Canvas<'_> {
                 })
                 .collect()
         };
-        let col = theme::solid().alpha(solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()));
+        let col = theme::solid().alpha(solid_now());
         for far in [false, true] {
             let mut p = arc(r, far);
             p.push(at(if far { len } else { 0.0 }, thick));
@@ -2085,7 +2362,8 @@ impl Canvas<'_> {
         }();
     }
 
-    fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+    /// A panel without a shadow (the dock, the top bar).
+    pub fn panel_bare(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
         self.ground(x, y, w, h, r);
         self.rim(x, y, w, h, r);
     }
@@ -2114,7 +2392,7 @@ impl Canvas<'_> {
         self.push_clip(r);
         if a + b <= 0.01 {
             f(self);
-        } else if solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()) >= 1.0 {
+        } else if solid_now() >= 1.0 {
             // On a solid ground its own colour over both ends does it; not over the panel's edge, for a list as wide as it.
             f(self);
             let g = theme::solid();
@@ -2150,6 +2428,27 @@ impl Canvas<'_> {
             }
         }
         self.pop_clip();
+    }
+
+    /// Texts one after the other from the left of `r`; what has no room there is cut off.
+    pub fn parts(&mut self, parts: &[(&str, Text)], r: R) {
+        let mut x = r.x;
+        for (s, t) in parts.iter().filter(|p| !p.0.is_empty()) {
+            let w = measure(s, t);
+            if x >= r.right() {
+                return;
+            }
+            // A hair more than it takes: nothing is cut off for a rounding.
+            self.text(s, x, r.y, (w + 1.0).min(r.right() - x), r.h, t);
+            x += w;
+        }
+    }
+
+    /// The same in the middle of `r`, a little smaller where that makes them fit.
+    pub fn parts_centred(&mut self, parts: &[(&str, Text)], r: R) {
+        let parts = fitted_parts(parts, r.w);
+        let w = measure_parts(&parts).min(r.w);
+        self.parts(&parts, R::new(r.cx() - w / 2.0, r.y, w + 1.0, r.h));
     }
 
     pub fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, t: &Text) {
@@ -2267,7 +2566,9 @@ impl Canvas<'_> {
     }
 
     /// Text in a font of its own (a theme's, on its card), one line, centred on `cy`.
-    pub fn text_in(&mut self, family: &str, s: &str, x: f32, cy: f32, w: f32, size: f32, weight: i32, col: Color) {
+    pub fn text_in(&mut self, family: &str, s: &str, x: f32, cy: f32, w: f32, t: Text) {
+        let (size, weight, col) = (t.scaled(), t.weight as i32, t.color);
+        let family = if !segoe(family) { family } else if size >= DISPLAY_FROM { SEGOE_DISPLAY } else { SEGOE_TEXT };
         let r = res();
         let wide: Vec<u16> = s.encode_utf16().collect();
         unsafe {
@@ -2296,7 +2597,7 @@ impl Canvas<'_> {
 
     /// A key cap (`Esc`, `↵`) with its left edge at `x`, centred on `cy`. Returns its width.
     pub fn kbd(&mut self, label: &str, x: f32, cy: f32) -> f32 {
-        let t = Text::new(11.0, theme::muted()).mono().center();
+        let t = Text::caption().mono().center();
         let w = (measure(label, &t) + 10.0).max(20.0);
         self.rrect(x, cy - 10.0, w, 20.0, 6.0, theme::fill_hover());
         self.text(label, x, cy - 10.0, w, 20.0, &t);
@@ -2355,7 +2656,7 @@ impl Canvas<'_> {
     pub fn letter_tile(&mut self, name: &str, r: R, radius: f32) {
         let c = self.tinted_tile(r, radius);
         let letter: String = name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-        self.text(&letter, r.x, r.y, r.w, r.h, &Text::new(r.h * 0.42, c).w(600).center());
+        self.text(&letter, r.x, r.y, r.w, r.h, &Text::new(r.h * 0.42, 600, c).center());
     }
 
     /// Clips what follows to a rectangle until `pop_clip`.
@@ -2434,21 +2735,45 @@ impl Canvas<'_> {
     /// How full something is, as a ring.
     pub fn gauge(&mut self, cx: f32, cy: f32, r: f32, part: f32, c: Color, width: f32) {
         let out = r + width / 2.0;
-        self.knob(cx, cy, out, theme::fill_sel().alpha(1.8), Some(width));
+        // How full: a thick part of a thin ring, where its colour does not say it.
+        self.knob(cx, cy, out, theme::fill_sel().alpha(1.8), Some(if theme::contrast() { 1.0 } else { width }));
         self.knob_arc(cx, cy, out, r, part, c, width);
     }
 
-    /// The last readings of something, 0 to 1 each, as a row of thin bars; the newest at the right.
-    pub fn bars(&mut self, r: R, values: &[f32], c: Color) {
-        const STEP: f32 = 3.0;
-        let n = (r.w / STEP) as usize;
-        let from = values.len().saturating_sub(n);
-        for i in 0..n {
-            // Where there is no reading yet, the ground line alone.
-            let v = (i + values.len()).checked_sub(n).and_then(|k| values.get(k.max(from))).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-            let h = (v * r.h).max(1.5);
-            self.rrect(r.right() - (n - i) as f32 * STEP, r.bottom() - h, 2.0, h, 1.0, if v > 0.0 { c } else { c.alpha(0.35) });
+    /// The last readings of something, 0 to 1 each, as a fine line with a faint fill below it; the newest at the right. Before
+    /// the first one there is the ground line alone.
+    pub fn graph(&mut self, r: R, values: &[f32], c: Color) {
+        // Its lowest part lies on whole pixels: a reading of nothing is a clear line.
+        let ground = (r.bottom() * self.px).round() / self.px;
+        let (p, from) = graph_line(R { h: ground - r.y, ..r }, values);
+        let rest = ground - GRAPH_LINE / 2.0;
+        if from > r.x {
+            self.rect(r.x, ground - GRAPH_LINE, from - r.x, GRAPH_LINE, c.alpha(0.35));
         }
+        let Some((&(x0, _), &(x1, _))) = p.first().zip(p.last()).filter(|_| p.len() > 1) else { return };
+        let v = |x: f32, y: f32| Vector2 { x, y };
+        let along = p[1..].iter().map(|p| v(p.0, p.1)).collect::<Vec<_>>();
+        let draw = || -> windows::core::Result<()> {
+            unsafe {
+                let below = res().d2d.CreatePathGeometry()?;
+                let s = below.Open()?;
+                s.BeginFigure(v(x0, p[0].1), D2D1_FIGURE_BEGIN_FILLED);
+                s.AddLines(&along);
+                s.AddLines(&[v(x1, rest), v(x0, rest)]);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                s.Close()?;
+                self.rt.FillGeometry(&below, self.paint(c.alpha(0.16)), None);
+                let line = res().d2d.CreatePathGeometry()?;
+                let s = line.Open()?;
+                s.BeginFigure(v(x0, p[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+                s.AddLines(&along);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.Close()?;
+                self.rt.DrawGeometry(&line, self.paint(c), GRAPH_LINE, &res().round);
+            }
+            Ok(())
+        };
+        let _ = draw();
     }
 
     /// A rounded rectangle filled with a top-to-bottom gradient.
@@ -2661,8 +2986,58 @@ pub fn show(hwnd: HWND, topmost: bool, activate: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    #[test]
+    fn a_graph_keeps_its_last_readings_inside() {
+        let r = R::new(10.0, 20.0, 42.0, 14.0);
+        let (p, from) = graph_line(r, &[0.0, 1.0, 7.0, 0.5]);
+        assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), [43.0, 46.0, 49.0, 52.0], "the newest at the right");
+        assert_eq!(from, 43.0, "nothing is known of before");
+        assert!(p.iter().all(|p| p.1 - GRAPH_LINE / 2.0 >= r.y && p.1 + GRAPH_LINE / 2.0 <= r.bottom()) && p[1].1 == p[2].1);
+        let (p, from) = graph_line(r, &[0.3; 60]);
+        assert_eq!((p.len(), p[0].0, from), (15, 10.0, 10.0));
+        assert_eq!(graph_line(r, &[]), (Vec::new(), 52.0));
+    }
+
+    #[test]
+    fn the_expanded_graph_keeps_the_same_two_minutes_as_it_fills() {
+        let r = R::new(8.0, 4.0, 298.0, 64.0);
+        let (full, _) = graph_line(r, &[0.5; super::super::extras::READINGS]);
+        let (new, _) = graph_line(r, &[0.5; 3]);
+        assert!((full[0].0 - r.x).abs() < 0.001);
+        assert_eq!(full.last().unwrap().0, r.right());
+        assert_eq!(new, &full[full.len() - 3..]);
+    }
+
+    #[test]
+    fn a_graph_of_nothing_is_still_a_line() {
+        let _held = LOOK.lock();
+        use crate::ui::{config, config::Config, looks};
+        for l in &looks::LOOKS {
+            let mut c = Config::default();
+            looks::apply(&mut c, l);
+            config::publish(&c);
+            // At 100%, where a line is thinnest, and between the pixels.
+            for (scale, y) in [(1.0f32, 20.0), (1.0, 20.5), (1.25, 20.3), (2.0, 20.0)] {
+                let w = (360.0 * scale) as usize;
+                let px = pixels(scale, |c| {
+                    c.rect(0.0, 0.0, 360.0, 250.0, theme::solid());
+                    c.graph(R::new(10.0, y, 42.0, 14.0), &[0.0; 60], theme::accent());
+                });
+                let at = |x: usize, row: usize| [0, 1, 2].map(|k| px[(row * w + x) * 4 + k] as f32 / 255.0);
+                let (Color(r, g, b, _), ground) = (theme::accent(), at(0, 0));
+                let apart = |c: [f32; 3]| c.iter().zip(ground).map(|(a, b)| (a - b).abs()).sum::<f32>();
+                // All along it there is a pixel in the full colour.
+                for x in [12.0, 30.0, 50.0].map(|x| (x * scale) as usize) {
+                    let most = (0..(60.0 * scale) as usize).map(|row| apart(at(x, row))).fold(0.0, f32::max);
+                    assert!(most > apart([b, g, r]) * 0.97, "{} at {scale}, {y}: {most}", l.name);
+                }
+            }
+        }
+        config::publish(&Config::default());
+    }
 
     #[test]
     fn hull_carries_its_font() {
@@ -2787,14 +3162,83 @@ mod tests {
         assert_eq!(c.all.len(), 1);
     }
 
+    #[test]
+    fn a_contrast_theme_tells_things_apart_without_colour() {
+        let _held = LOOK.lock();
+        for (name, t) in crate::sys::contrast::FOUR {
+            theme::set(t.background, t.text, Some(t));
+            // A card, one under the pointer, one that is chosen and a switched on one; text alone is as strong as it is.
+            let [card, hot, chosen] = [theme::fill(), theme::fill_hover(), theme::fill_sel()].map(|c| theme::edge(c.3, 40.0).unwrap());
+            assert!(card >= 1.0 && hot >= card + 1.0 && chosen >= hot + 1.0, "{name}: {card} {hot} {chosen}");
+            assert_eq!(theme::edge(theme::tint().3, 40.0), Some(chosen));
+            assert_eq!([theme::muted(), theme::faint(), theme::text_2(), theme::danger(), theme::low()], [theme::text(); 5], "{name}");
+            assert_eq!((theme::on_accent(), theme::border(), solid_now()), (hex(t.on_accent, 1.0), theme::text(), 1.0), "{name}");
+            // Drawn: the ground is the theme's own, all of it, and a card on it is an outline with nothing in it.
+            let at = |px: &[u8], x: usize, y: usize| px[(y * 360 + x) * 4..][..3].iter().rev().fold(0u32, |v, c| v << 8 | *c as u32);
+            let px = pixels(1.0, |c| {
+                c.panel(10.0, 10.0, 340.0, 230.0, 0.0);
+                c.card(R::new(40.0, 40.0, 100.0, 60.0), 0.0, false, 0.0);
+                c.card(R::new(200.0, 40.0, 100.0, 60.0), 0.0, false, 1.0);
+            });
+            assert_eq!((at(&px, 20, 200), at(&px, 5, 200), at(&px, 10, 200)), (t.background, 0, t.text), "{name}: ground, no shadow, edge");
+            assert_eq!([40, 41, 90].map(|x| at(&px, x, 70)), [t.text, t.background, t.background], "{name}: off");
+            assert_eq!([200, 201, 202, 203, 250].map(|x| at(&px, x, 70)), [t.accent, t.accent, t.accent, t.background, t.background], "{name}: on");
+        }
+        // A button in a colour of its own is filled, and the first bit of what fades in is thin.
+        assert_eq!((theme::edge(0.88, 30.0), theme::edge(0.01, 30.0).map(|w| w < 0.5)), (None, Some(true)));
+        set_look(&crate::ui::config::Config::default());
+        assert!(!theme::contrast());
+    }
+
     /// The look is one for all tests: held by the one that changes it, and by those it would disturb.
-    static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn named_text_follows_the_look_and_never_shrinks_below_a_caption() {
+        use crate::ui::{config::Config, looks};
+        let _held = LOOK.lock();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let family = |t: Text| {
+            let f = format(&t).unwrap();
+            let mut name = vec![0; unsafe { f.GetFontFamilyNameLength() } as usize + 1];
+            unsafe { f.GetFontFamilyName(&mut name).unwrap() };
+            String::from_utf16_lossy(&name[..name.len() - 1])
+        };
+        let mut cfg = Config::default();
+        let mut width = 0.0;
+        for (id, scale) in [("studio", 90), ("nocturne", 100), ("sorbet", 110), ("studio", 120)] {
+            looks::apply(&mut cfg, looks::find(id).unwrap());
+            cfg.text_size = scale;
+            set_look(&cfg);
+            assert_eq!(family(Text::body()), SEGOE_TEXT);
+            assert_eq!(family(Text::large_figure()), SEGOE_DISPLAY);
+            for t in [Text::caption(), Text::detail(), Text::label(), Text::body(), Text::strong(), Text::title(), Text::field(), Text::page_title(), Text::figure(), Text::large_figure()] {
+                let f = format(&t).unwrap();
+                assert_eq!(unsafe { f.GetFontSize() }, (t.size * scale as f32 / 100.0).max(11.0));
+                assert!(matches!(unsafe { f.GetFontWeight() }.0, 400 | 600));
+            }
+            let t = Text::body();
+            assert_eq!(t.weight, 400);
+            assert_eq!(t.selected(true).weight, 600);
+            assert_eq!(t.fitted("Wi-Fi", 1.0).size, t.size);
+            let w = measure("Wi-Fi", &t);
+            assert!(w > width);
+            width = w;
+        }
+        cfg.font = "Segoe UI".into();
+        set_look(&cfg);
+        assert_eq!(family(Text::large_figure()), "Segoe UI");
+        assert_eq!(family(Text::figure().mono()), OWN_MONO);
+        set_look(&Config::default());
+    }
 
     /// Every kind of text, on a panel with its shadow.
     fn some_of_all(c: &mut Canvas) {
         c.panel(30.0, 26.0, 300.0, 190.0, round::PANEL);
-        let t = Text::new(13.5, theme::text());
-        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &t.w(600));
+        let t = Text::body();
+        c.text("Now playing 0123", 46.0, 40.0, 200.0, 20.0, &Text::strong());
         c.text("cut off, as it is too long for its place", 46.0, 62.0, 120.0, 20.0, &t);
         c.text("in the middle", 46.0, 84.0, 260.0, 20.0, &t.center());
         c.text("19:42", 46.0, 106.0, 260.0, 20.0, &t.num().right());
@@ -2805,7 +3249,12 @@ mod tests {
         c.shadow(200.0, 110.0, 60.0, 30.0, round::ROW, 0.8);
     }
 
-    /// The pixels `f` draws at `scale`, on a target of its own. What was kept from before is used where `kept` has it.
+    /// The same with nothing kept, for the tests of what is drawn elsewhere.
+    pub fn pixels(scale: f32, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
+        drawn(scale, &mut None, f)
+    }
+
+    /// The pixels `f` draws at `scale` (360 by 250 DIPs), on a target of its own. What was kept from before is used where `kept` has it.
     fn drawn(scale: f32, kept: &mut Option<Brushes>, f: impl FnOnce(&mut Canvas)) -> Vec<u8> {
         unsafe {
             // The factory for pictures needs it, and each test has a thread of its own.
@@ -2870,7 +3319,7 @@ mod tests {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
-        let t = Text::new(13.0, theme::text());
+        let t = Text::body();
         let all = || LAID.with(|l| [&l.borrow().now, &l.borrow().before].iter().flat_map(|m| m.values()).map(|m| m.len()).sum::<usize>());
         let line = |s: &str, w: f32| laid(s, &t, w, 20.0).unwrap().as_raw();
         let first = line("drawn each time", 100.0);

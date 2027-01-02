@@ -76,6 +76,19 @@ impl Island {
 }
 
 impl Island {
+    /// It grows or shrinks to this size; at once where nobody sees it do so: while another bar has what it shows, and for less
+    /// than a pixel (one minute's digits are a hair wider than another's).
+    fn resize(&mut self, w: f32, h: f32, ms: u32) {
+        let seen = self.idle_shown && ((w - self.w.target()).abs() >= 1.0 || (h - self.h.target()).abs() >= 1.0);
+        for (t, to) in [(&mut self.w, w), (&mut self.h, h)] {
+            if seen || !t.done() {
+                t.to(to, ms, Curve::Settle);
+            } else {
+                t.set(to);
+            }
+        }
+    }
+
     /// See `Surface::rest_when_still`.
     pub fn rest_when_still(&mut self) {
         self.surf.rest_when_still();
@@ -104,10 +117,10 @@ pub fn clock() -> (String, String) {
 }
 
 pub fn date_t() -> Text {
-    Text::new(12.5, theme::muted()).num()
+    Text::detail().num()
 }
 pub fn time_t() -> Text {
-    Text::new(12.5, theme::text()).w(600).num()
+    Text::strong().num()
 }
 
 /// One thing in the idle island: the clock, or what is live beside it.
@@ -175,7 +188,19 @@ pub fn parts(a: &App) -> Vec<Part> {
 }
 
 fn part_t(p: &Part) -> Text {
-    Text::new(12.5, tone(p.colour)).w(600).num()
+    Text::strong().color(tone(p.colour)).num()
+}
+
+/// What one says: of an event, when it is leads, and its name steps back.
+fn part_says(p: &Part) -> draw::Parts<'_> {
+    match p.text.split_once("  ").filter(|_| p.id == "event") {
+        Some((when, title)) => {
+            let mut v = super::extras::told(when, part_t(p), date_t());
+            v.extend([("  ", date_t()), (title, date_t())]);
+            v
+        }
+        None => vec![(p.text.as_str(), part_t(p))],
+    }
 }
 
 fn tone(t: Tone) -> draw::Color {
@@ -191,7 +216,9 @@ fn part_width(p: &Part) -> f32 {
     match p.id {
         "clock" => clock_width(),
         _ if p.text.is_empty() => 14.0,
-        _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
+        // Its last ten minutes are as long as those before.
+        "timer" => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).max(draw::measure("88:88", &part_t(p))),
+        _ => 14.0 + 6.0 + draw::measure_parts(&part_says(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
     }
 }
 
@@ -237,7 +264,7 @@ pub fn draw_parts(c: &mut draw::Canvas, r: R, v: &[Part], cw: f32, clock: impl F
             clock(c, x);
         } else {
             c.icon(p.icon, x + 7.0, r.cy(), 14.0, tone(p.colour), 1.9);
-            c.text(&p.text, x + 20.0, r.y, w - 18.0, r.h, &part_t(p));
+            c.parts(&part_says(p), R::new(x + 20.0, r.y, w - 18.0, r.h));
         }
         hits.push((R::new(x - PART_GAP / 2.0, r.y, w + PART_GAP, r.h), p.id));
         x += w + PART_GAP;
@@ -311,8 +338,7 @@ pub fn tick() {
                 a.island.row = row;
             }
             let (w, h) = idle_size(a);
-            a.island.w.to(w, 420, Curve::Settle);
-            a.island.h.to(h, 420, Curve::Settle);
+            a.island.resize(w, h, 420);
             gdi::invalidate(a.island.hwnd);
         }
     });
@@ -328,8 +354,7 @@ fn drawn_elsewhere() -> bool {
 pub fn refit() {
     with_app(|a| {
         let (w, h) = idle_size(a);
-        a.island.w.to(w, 300, Curve::Settle);
-        a.island.h.to(h, 300, Curve::Settle);
+        a.island.resize(w, h, 300);
         gdi::invalidate(a.island.hwnd);
         // The bar keeps its place free.
         gdi::invalidate(a.topbar.hwnd);
@@ -348,10 +373,10 @@ pub fn hidden(on: bool) {
 fn render(a: &mut App) {
     let hwnd = a.island.hwnd;
     let row = parts(a);
-    let reveal = if a.island.idle_shown { a.bar_reveal.value() } else { 0.0 };
+    let reveal = if a.island.idle_shown { a.topbar.views[0].reveal.value() } else { 0.0 };
     let is = &mut a.island;
     let (w, h) = (is.w.value(), is.h.value());
-    let moving = !is.w.done() || !is.h.done() || a.bar_reveal.moving();
+    let moving = !is.w.done() || !is.h.done() || a.topbar.views[0].reveal.moving();
     is.surf.set_zoom(super::config::get().bar_zoom());
     let geo = Geo::now().sharp(is.surf.scale);
     let pill = R::new((WIN_W - w) / 2.0, geo.gap, w, if is.h.done() { h.min(geo.tall) } else { h });
@@ -378,14 +403,47 @@ fn render(a: &mut App) {
     (is.row, is.hits) = (row, hits);
     let (sx, sy) = origin(&is.surf);
     let s = is.surf.scale;
-    is.surf.present(sx + (is.dx * s) as i32, sy - ((1.0 - reveal) * (geo.strip + 10.0) * s) as i32, 1.0);
+    let off = ((1.0 - reveal) * (geo.strip + 10.0) * s) as i32;
+    // Off its own screen it could be seen on one above it.
+    is.surf.keep_on(super::screens::bounds(gdi::screen(), off));
+    is.surf.present(sx + (is.dx * s) as i32, sy - off, 1.0);
     if moving {
         anim::frame(hwnd);
     }
 }
 
-/// What a pop-up shows, drawn inside `pill`.
-pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
+/// From the middle of a level's knob to its side.
+pub const KNOB: f32 = 9.0;
+
+/// How much room the number beside a level's line has. Every number has the same, so the line keeps its length while it fills.
+fn number_width(muted: bool) -> f32 {
+    draw::measure(if muted { "Muted" } else { "100" }, &Text::body().num().right()).ceil() + 1.0
+}
+
+/// A level's line in `pill`.
+pub fn level_line(pill: R, muted: bool) -> R {
+    let x = pill.x + 42.0;
+    R::new(x, pill.cy() - 3.0, pill.right() - 16.0 - number_width(muted) - 12.0 - x, 6.0)
+}
+
+/// Where the middle of the knob is on `line` at the level `v`: it never hangs over an end. Pure.
+pub fn knob_at(line: R, v: f32) -> f32 {
+    line.x + KNOB + (line.w - KNOB * 2.0) * v
+}
+
+/// The level with the knob's middle at `x`, in whole hundredths. Pure.
+pub fn level_at(line: R, x: f32) -> f32 {
+    (((x - line.x - KNOB) / (line.w - KNOB * 2.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0
+}
+
+/// Where the button of a notification is on its pop-up.
+pub fn note_step(s: &super::steps::Step, pill: R) -> R {
+    super::steps::place(s, pill, 30.0)
+}
+
+/// What a pop-up shows, drawn inside `pill`. `knob`: how far a level's knob is out (0: there is just the line; 1: it is out;
+/// a little more while it is held). `hot`: the pointer is on a notification's button.
+pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f32, hot: bool) {
     match show {
             Show::Level(kind, value) => {
                 let cy = pill.cy();
@@ -394,17 +452,22 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                     Level::Volume => speaker(c, ix, cy, 16.0, *value, theme::text()),
                     Level::Brightness => c.icon(icon::SUN, ix, cy, 16.0, theme::text(), 1.8),
                 }
-                // Every number has the same room, so the line keeps its length while it fills.
-                let t = Text::new(12.5, if value.is_some() { theme::text() } else { theme::muted() }).w(500).num().right();
-                let nw = draw::measure(if value.is_some() { "100" } else { "Muted" }, &t).ceil() + 1.0;
-                let (tx, nx) = (pill.x + 42.0, pill.right() - 16.0 - nw);
-                let tw = nx - 12.0 - tx;
-                c.rrect(tx, cy - 3.0, tw, 6.0, 3.0, theme::fill_sel().alpha(1.4));
+                let s = level_line(pill, value.is_none());
+                // Under the pointer the line is thicker and ends under the knob.
+                let out = knob.clamp(0.0, 1.0);
+                let h = s.h + 4.0 * out;
+                let to = s.x + s.w * lv + (knob_at(s, lv) - s.x - s.w * lv) * out;
+                c.rrect(s.x, cy - h / 2.0, s.w, h, h / 2.0, theme::fill_sel().alpha(1.4));
                 if value.is_some() {
-                    c.rrect(tx, cy - 3.0, (tw * lv).max(6.0), 6.0, 3.0, theme::accent());
+                    c.rrect(s.x, cy - h / 2.0, (to - s.x).max(h), h, h / 2.0, theme::accent());
                 }
+                if out > 0.0 {
+                    c.knob(to, cy, KNOB * knob, theme::text(), None);
+                }
+                let t = Text::body().color(if value.is_some() { theme::text() } else { theme::muted() }).num().right();
+                let nw = number_width(value.is_none());
                 let label = value.map(|v| format!("{:.0}", v * 100.0)).unwrap_or_else(|| "Muted".into());
-                c.text(&label, nx, pill.y, nw, pill.h, &t);
+                c.text(&label, pill.right() - 16.0 - nw, pill.y, nw, pill.h, &t);
             }
             Show::Note(it) => {
                 // In the middle of the pill's full height (it grows from the top).
@@ -412,14 +475,18 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32) {
                 let tile = R::new(pill.x + 12.0, pill.y + (64.0 - side) / 2.0, side, side);
                 super::notif::tile(c, it, tile);
                 let tx = tile.right() + 12.0;
-                let tw = pill.right() - tx - 16.0;
+                let step = it.step.as_ref().map(|s| (s, note_step(s, pill)));
+                let tw = step.as_ref().map_or(pill.right() - 16.0, |s| s.1.x - 12.0) - tx;
+                if let Some((s, r)) = step {
+                    super::steps::draw(c, s, r, hot);
+                }
                 let head = if it.title.is_empty() { it.app.as_str() } else { it.title.as_str() };
-                c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::new(13.0, theme::text()).w(600));
+                c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::strong());
                 let body = if it.body.is_empty() { it.app.as_str() } else { it.body.as_str() };
-                c.text(body, tx, pill.y + 30.0, tw, 22.0, &Text::new(12.0, theme::muted()));
+                c.text(body, tx, pill.y + 30.0, tw, 22.0, &Text::detail());
             }
             Show::Hint(ic, text) => {
-                let t = Text::new(12.5, theme::text()).w(500);
+                let t = Text::body();
                 let tw = draw::measure(text, &t);
                 let x = pill.cx() - (16.0 + 10.0 + tw) / 2.0;
                 c.icon(ic, x + 8.0, pill.cy(), 16.0, theme::text(), 1.8);
@@ -463,7 +530,7 @@ pub fn spots(a: &App) -> Vec<super::pad::Spot> {
 fn on_click(x: i32, y: i32, right: bool) {
     // None: beside it. What is live beside the clock, when that was clicked.
     let what = with_app(|a| {
-        let (dx, dy) = a.island.surf.dip(x, y);
+        let (dx, dy) = a.island.surf.spot(x, y);
         a.island.pill.contains(dx, dy).then(|| a.island.hits.iter().find(|h| h.0.contains(dx, dy)).map(|h| h.1).filter(|id| *id != "clock"))
     })
     .flatten();
@@ -535,5 +602,22 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_level_is_where_its_knob_is() {
+        let line = R::new(70.0, 20.0, 190.0, 6.0);
+        for v in 0..=100 {
+            let v = v as f32 / 100.0;
+            assert!((level_at(line, knob_at(line, v)) - v).abs() < 0.0001, "{v}");
+        }
+        // The knob stays on the line, and past its ends there is nothing more.
+        assert_eq!((knob_at(line, 0.0) - KNOB, knob_at(line, 1.0) + KNOB), (line.x, line.right()));
+        assert_eq!((level_at(line, -500.0), level_at(line, 5000.0)), (0.0, 1.0));
     }
 }

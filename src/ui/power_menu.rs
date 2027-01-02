@@ -182,6 +182,7 @@ pub fn toggle(sel: Option<usize>) {
     with_app(|a| {
         let p = &mut a.power;
         p.before = before;
+        p.surf.go_to(&at.screen);
         p.row = row_height(at.room(p.surf.px(super::screens::GAP)) as f32 / p.surf.scale);
         let (x, y) = at.place(p.surf.px(W), p.surf.px(height(p.row)), p.surf.px(super::screens::GAP));
         p.origin = (x - p.surf.px(M), y - p.surf.px(M));
@@ -290,13 +291,13 @@ fn render(a: &mut App) {
             c.with_transform(if down { 0.98 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel().alpha(k)));
         };
         let row = |c: &mut draw::Canvas, r: R, item: Item, label: &str, key: char, on: bool| {
-            c.text(label, r.x + 10.0, r.y, r.w - 36.0, r.h, &Text::new(12.5, theme::text()).w(if on { 500 } else { 400 }));
+            c.text(label, r.x + 10.0, r.y, r.w - 36.0, r.h, &Text::body().selected(on));
             let mut x = r.right() - 10.0;
             if item == Item::Session {
                 c.icon(draw::icon::CHEVRON, x - 4.0, r.cy(), 10.0, theme::muted(), 1.8);
                 x -= 13.0;
             }
-            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::new(10.5, if on { theme::text() } else { theme::muted() }).mono().right());
+            c.text(&key.to_string(), x - 20.0, r.y + 1.5, 20.0, r.h, &Text::caption().color(if on { theme::text() } else { theme::muted() }).mono().right());
         };
         // Grows out of the button, from the edge nearest it.
         let s = if reduced { 1.0 } else { anim::grow(t) };

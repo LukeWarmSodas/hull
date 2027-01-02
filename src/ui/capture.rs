@@ -3,6 +3,9 @@
 //!
 //! Hull hears of one when Windows' Snipping Tool (or the Print Screen key) puts a picture on the clipboard. It is only in
 //! memory until it is dragged somewhere or saved; the file a drag makes is Hull's own and goes at the next start.
+//!
+//! Files that have just arrived in the Downloads folder (see `downloads`) wait on the same card: to drag, open, or show in
+//! their folder. A screenshot comes first, and they wait until its card is gone.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -14,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Presence};
 use super::draw::{self, Canvas, R, Surface, Text, icon, round, theme};
+use super::downloads::File;
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::clip::{self, Copied};
 use crate::sys::image::{self, Image};
@@ -25,6 +29,9 @@ const PAD: f32 = 14.0;
 const W: f32 = 340.0;
 const H: f32 = 100.0;
 const PIC: f32 = 120.0;
+/// The place of a file's picture, and how large its icon is in it.
+const FILE_PIC: f32 = H - PAD * 2.0;
+const FILE_ICON: f32 = 48.0;
 /// How long it waits, and how often that is looked at.
 const STAYS: Duration = Duration::from_secs(7);
 const TIMER_GO: usize = 1;
@@ -41,6 +48,7 @@ enum Hit {
     Picture,
     Draw,
     Save,
+    Folder,
     Close,
     Tool(usize),
     Ink(usize),
@@ -53,6 +61,44 @@ struct Shot {
     png: Arc<Vec<u8>>,
     size: (u32, u32),
     small: Arc<Image>,
+}
+
+/// Files that arrived, and the picture of the one that came last: its own (true) or its program's icon.
+struct Files {
+    all: Vec<File>,
+    pic: Option<(Arc<Image>, bool)>,
+}
+
+impl Files {
+    /// More of them came: one that came again is there once. Pure.
+    fn add(&mut self, more: Files) {
+        self.all.retain(|f| more.all.iter().all(|m| m.path != f.path));
+        self.all.extend(more.all);
+        self.pic = more.pic.or(self.pic.take());
+    }
+
+    /// What the card says: the name or how many, and how big. Pure.
+    fn said(&self) -> (String, String) {
+        let size = crate::sys::load::size(self.all.iter().map(|f| f.size).sum());
+        match self.all.as_slice() {
+            [one] => (one.name().to_string(), size),
+            all => (format!("{} files", all.len()), format!("{size} together")),
+        }
+    }
+}
+
+/// A file's name in no more than `w`: what is too much goes from its middle, so that how it ends is still there. Pure but for
+/// the `measure` it is given.
+fn shortened(name: &str, w: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(name) <= w {
+        return name.to_string();
+    }
+    let all: Vec<char> = name.chars().collect();
+    let end = name.rfind('.').map_or(0, |i| name[i..].chars().count()).clamp(4, 8) + 3;
+    let tail: String = all[all.len().saturating_sub(end)..].iter().collect();
+    let of = |n: usize| format!("{}…{tail}", all[..n].iter().collect::<String>().trim_end());
+    let most = (0..=all.len().saturating_sub(end)).rev().find(|n| measure(&of(*n)) <= w);
+    of(most.unwrap_or(0))
 }
 
 /// The window to draw in.
@@ -74,6 +120,9 @@ pub struct Capture {
     surf: Surface,
     pres: Presence,
     shot: Option<Shot>,
+    /// Files instead of a screenshot, and those that wait for a screenshot's card to go.
+    files: Option<Files>,
+    later: Option<Files>,
     until: Option<Instant>,
     hover: Option<Hit>,
     pressed: Option<(Hit, (i32, i32))>,
@@ -94,6 +143,8 @@ impl Capture {
             surf: Surface::new(hwnd),
             pres: Presence::new(),
             shot: None,
+            files: None,
+            later: None,
             until: None,
             hover: None,
             pressed: None,
@@ -149,13 +200,47 @@ pub fn on_update() {
 fn show(s: Shot) {
     let hwnd = with_app(|a| {
         let c = &mut a.capture;
+        if let Some(f) = c.files.take() {
+            c.later = Some(f);
+        }
         c.shot = Some(s);
-        c.until = Some(Instant::now() + STAYS);
         (c.hover, c.pressed) = (None, None);
-        c.pres.show(!anim::reduced());
-        render(a);
-        a.capture.hwnd
+        begin(a)
     });
+    watch(hwnd);
+}
+
+/// Files arrived: on a card of their own, on the one that shows some already, or after the screenshot that is there.
+pub fn show_files(all: Vec<File>, pic: Option<(Arc<Image>, bool)>) {
+    let hwnd = with_app(|a| {
+        let c = &mut a.capture;
+        let waits = c.pres.open && c.shot.is_some();
+        // What is on its way out is not added to.
+        let to = if waits { &mut c.later } else { if !c.pres.open { c.files = None }; &mut c.files };
+        let new = Files { all, pic };
+        match to {
+            Some(f) => f.add(new),
+            None => *to = Some(new),
+        }
+        if waits {
+            return None;
+        }
+        c.shot = None;
+        Some(begin(a))
+    })
+    .flatten();
+    watch(hwnd);
+}
+
+/// The card comes, or has its time anew.
+fn begin(a: &mut App) -> HWND {
+    a.capture.until = Some(Instant::now() + STAYS);
+    a.capture.pres.show(!anim::reduced());
+    render(a);
+    a.capture.hwnd
+}
+
+fn watch(hwnd: Option<HWND>) {
     if let Some(h) = hwnd {
         draw::show(h, true, false);
         unsafe {
@@ -174,8 +259,12 @@ pub fn close() {
             c.pres.hide(true);
             gdi::invalidate(c.hwnd);
         }
-        c.shot = None;
+        (c.shot, c.files) = (None, None);
     });
+    // Those that waited for it.
+    if let Some(f) = with_app(|a| a.capture.later.take()).flatten() {
+        show_files(f.all, f.pic);
+    }
 }
 
 fn button(c: &mut Canvas, r: R, ic: &'static str, hot: bool) {
@@ -195,7 +284,7 @@ fn render(a: &mut App) {
     let area = super::free_area();
     let c = &mut a.capture;
     let hwnd = c.hwnd;
-    if c.pres.gone() || c.shot.is_none() && !c.pres.moving() {
+    if c.pres.gone() || c.shot.is_none() && c.files.is_none() && !c.pres.moving() {
         gdi::hide(hwnd);
         c.surf.rest();
         return;
@@ -204,9 +293,13 @@ fn render(a: &mut App) {
     let mut hits = Vec::new();
     let hover = c.hover;
     let shot = c.shot.as_ref().map(|s| (s.small.clone(), s.size));
+    let files = c.files.as_ref().map(|f| (f.pic.clone(), f.said().0, f.said().1, f.all.len() > 1));
     c.surf.draw(W + M * 2.0, H + M * 2.0, |cv| {
         cv.with_transform(1.0, 0.0, 0.0, 0.0, -8.0 * (1.0 - k), |cv| {
             cv.panel(M, M, W, H, draw::round::PANEL);
+            if let Some((pic, name, size, several)) = &files {
+                draw_files(cv, pic.as_ref(), name, size, *several, hover, &mut hits);
+            }
             let Some((img, size)) = &shot else { return };
             let well = R::new(M + PAD, M + PAD, PIC, H - PAD * 2.0);
             let f = (well.w / img.w as f32).min(well.h / img.h as f32);
@@ -218,21 +311,15 @@ fn render(a: &mut App) {
             }
             cv.image(img, r, round::CHIP, 1.0);
             let x = well.right() + 14.0;
-            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::new(13.0, theme::text()).w(600));
-            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::new(11.5, theme::muted()).num());
+            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::strong());
+            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::caption().num());
             for (i, (h, ic)) in [(Hit::Draw, icon::PENCIL), (Hit::Save, icon::SAVE)].into_iter().enumerate() {
                 let b = R::new(x + i as f32 * 38.0, M + H - PAD - 32.0, 32.0, 32.0);
                 button(cv, b, ic, hover == Some(h));
                 hits.push((b, h));
             }
-            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::new(11.0, theme::muted()));
-            let b = R::new(M + W - 38.0, M + 12.0, 26.0, 26.0);
-            if hover == Some(Hit::Close) {
-                cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());
-            }
-            cv.icon(icon::CLOSE, b.cx(), b.cy(), 11.0, theme::muted(), 1.8);
-            hits.push((b, Hit::Close));
-            hits.push((R::new(M, M, W, H), Hit::Picture));
+            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::caption());
+            draw_close(cv, hover, &mut hits);
         });
     });
     c.hits = hits;
@@ -242,6 +329,48 @@ fn render(a: &mut App) {
     if c.pres.moving() {
         anim::frame(hwnd);
     }
+}
+
+/// The card's cross, and what the rest of it is for.
+fn draw_close(cv: &mut Canvas, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
+    let b = R::new(M + W - 38.0, M + 12.0, 26.0, 26.0);
+    if hover == Some(Hit::Close) {
+        cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());
+    }
+    cv.icon(icon::CLOSE, b.cx(), b.cy(), 11.0, theme::muted(), 1.8);
+    hits.push((b, Hit::Close));
+    hits.push((R::new(M, M, W, H), Hit::Picture));
+}
+
+/// The card of files that arrived.
+fn draw_files(cv: &mut Canvas, pic: Option<&(Arc<Image>, bool)>, name: &str, size: &str, several: bool, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
+    let well = R::new(M + PAD, M + PAD, FILE_PIC, FILE_PIC);
+    let room = if pic.is_some_and(|p| p.1) { FILE_PIC } else { FILE_ICON };
+    match pic {
+        Some((img, own)) => {
+            let f = (room / img.w as f32).min(room / img.h as f32);
+            let (w, h) = (img.w as f32 * f, img.h as f32 * f);
+            if w < well.w * 0.88 || h < well.h * 0.88 {
+                cv.card(well, round::ROW, false, 0.0);
+            }
+            cv.image(img, R::new(well.cx() - w / 2.0, well.cy() - h / 2.0, w, h), if *own { round::CHIP } else { 0.0 }, 1.0);
+        }
+        None => {
+            cv.card(well, round::ROW, false, 0.0);
+            cv.icon(icon::FOLDER, well.cx(), well.cy(), 26.0, theme::muted(), 1.7);
+        }
+    }
+    let x = well.right() + 14.0;
+    let t = Text::strong();
+    let w = M + W - 44.0 - x;
+    cv.text(&shortened(name, w, |s| draw::measure(s, &t)), x, M + 11.0, w + 2.0, 20.0, &t);
+    cv.text(size, x, M + 27.0, w, 22.0, &Text::caption().num());
+    let b = R::new(x, M + H - PAD - 32.0, 32.0, 32.0);
+    button(cv, b, icon::FOLDER, hover == Some(Hit::Folder));
+    hits.push((b, Hit::Folder));
+    let say = if several { "Drag them anywhere" } else { "Click to open, or drag it" };
+    cv.text(say, x + 42.0, b.y, M + W - 8.0 - (x + 42.0), 32.0, &Text::caption());
+    draw_close(cv, hover, hits);
 }
 
 fn hit_at(x: i32, y: i32) -> Option<Hit> {
@@ -268,11 +397,33 @@ fn file_name() -> String {
 
 /// It is dragged: into whatever takes a file. Over by the time this returns.
 fn drag(hwnd: HWND) {
-    let Some(png) = with_app(|a| a.capture.shot.as_ref().map(|s| s.png.clone())).flatten() else { return };
-    let Some(path) = crate::sys::files::hold(&file_name(), &png) else { return };
-    let ended = crate::sys::files::drag(hwnd, &[path]);
+    let paths = match files() {
+        Some(all) => all,
+        None => {
+            let Some(png) = with_app(|a| a.capture.shot.as_ref().map(|s| s.png.clone())).flatten() else { return };
+            let Some(path) = crate::sys::files::hold(&file_name(), &png) else { return };
+            vec![path]
+        }
+    };
+    let ended = crate::sys::files::drag(hwnd, &paths);
     if ended == crate::sys::files::Ended::Dropped {
         close();
+    }
+}
+
+/// The files on the card, if it has any.
+fn files() -> Option<Vec<String>> {
+    with_app(|a| a.capture.files.as_ref().map(|f| f.all.iter().map(|f| f.path.clone()).collect())).flatten()
+}
+
+/// A click on files: the one opens, several show in their folder.
+fn open_files(paths: Vec<String>, in_folder: bool) {
+    close();
+    let Some(path) = paths.last().cloned() else { return };
+    if in_folder || paths.len() > 1 {
+        super::opening::start("the folder", Default::default(), move || crate::sys::apps::show_file(&path));
+    } else {
+        super::opening::start("the file", Default::default(), move || crate::sys::apps::open_file(&path));
     }
 }
 
@@ -290,6 +441,9 @@ fn save(png: Arc<Vec<u8>>) {
 }
 
 fn act(h: Hit) {
+    if let Some(paths) = files().filter(|_| matches!(h, Hit::Picture | Hit::Folder)) {
+        return open_files(paths, h == Hit::Folder);
+    }
     match h {
         Hit::Draw | Hit::Picture => edit(),
         Hit::Save => {
@@ -657,6 +811,11 @@ pub fn shot(editing: bool) {
     });
 }
 
+/// Screenshot mode: a file that arrived.
+pub fn shot_file() {
+    show_files(vec![File { path: r"C:\Downloads\Studio handbook for the whole year.pdf".into(), size: 4_404_019 }], None);
+}
+
 pub fn shot_window(editing: bool) -> HWND {
     with_app(|a| if editing { a.capture.edit_hwnd } else { a.capture.hwnd }).unwrap_or_default()
 }
@@ -664,6 +823,24 @@ pub fn shot_window(editing: bool) -> HWND {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_keeps_its_ending() {
+        let w = |s: &str| s.chars().count() as f32;
+        assert_eq!(shortened("a.pdf", 10.0, w), "a.pdf");
+        assert_eq!(shortened("Annual report of the studio.pdf", 20.0, w), "Annual repor…dio.pdf");
+        assert!(shortened("no ending at all, and it is long", 12.0, w).ends_with("long"));
+        assert!(w(&shortened(&"ü".repeat(300), 20.0, w)) <= 20.0);
+    }
+
+    #[test]
+    fn several_files_are_one_card() {
+        let file = |n: &str, size| File { path: format!(r"C:\D\{n}"), size };
+        let mut f = Files { all: vec![file("a.zip", 2048)], pic: None };
+        assert_eq!(f.said(), ("a.zip".to_string(), "2.0 KB".to_string()));
+        f.add(Files { all: vec![file("b.zip", 1024), file("a.zip", 1024)], pic: None });
+        assert_eq!(f.said(), ("2 files".to_string(), "2.0 KB together".to_string()));
+    }
 
     #[test]
     fn a_picture_fits_the_room_and_never_grows() {

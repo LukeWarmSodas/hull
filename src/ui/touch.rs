@@ -396,8 +396,9 @@ fn feel(h: HWND, who: Who, x: i32, y: i32) -> Option<Feel> {
         Who::Clip => Some(super::clipboard::feel(x)),
         Who::Settings => Some(super::settings::feel(x, y)),
         Who::Toast => Some(Feel { across: Does::Banner, along: Does::Banner, ..Feel::taps() }.held(Hold::Menu)),
-        Who::Peek | Who::Grab => Some(Feel::drags()),
-        Who::Menu | Who::Power | Who::Overview | Who::Switcher | Who::Snap | Who::Welcome | Who::Update | Who::Osd | Who::Edge => Some(Feel::taps()),
+        // (The volume and the brightness: along their slider.)
+        Who::Peek | Who::Grab | Who::Osd => Some(Feel::drags()),
+        Who::Menu | Who::Power | Who::Overview | Who::Switcher | Who::Snap | Who::Welcome | Who::Update | Who::Edge => Some(Feel::taps()),
     }
 }
 
@@ -995,12 +996,10 @@ pub fn follow(c: &config::Config, hwnd: HWND) {
 /// A swipe in from an edge: the bars that hide there come out, and the dock also over a full-screen app. Whether one did.
 pub fn swiped(side: Side, screen: RECT) -> bool {
     let c = config::get();
-    let (dock_empty, bar_empty) = config::empty();
-    let main = super::taskbar::same(&screen, &gdi::screen());
+    let on = super::screens::layout::on(&screen);
     let covered = super::covered_lately().is_some_and(|m| super::taskbar::same(&m, &screen));
-    let here = |e: Edge, empty: bool, all: bool| side_of(e) == side && !empty && (main || all);
-    let dock = here(c.dock_edge, dock_empty, c.dock_all_monitors) && (covered || c.dock_auto_hide);
-    let bar = here(c.bar_edge, bar_empty, c.bar_all_monitors) && c.bar_auto_hide && !covered;
+    let dock = side_of(c.dock_edge) == side && on.dock.shows() && (covered || !on.dock.fixed());
+    let bar = side_of(c.bar_edge) == side && on.bar.shows() && !on.bar.fixed() && !covered;
     crate::log!("touch: a swipe from the {side:?}: {}", if dock { "the dock" } else if bar { "the top bar" } else { "nothing hides there" });
     if !dock && !bar {
         if side == Side::Bottom {

@@ -94,21 +94,26 @@ fn read(r: RECT) {
             }
         }
         let t = sys::ocr::read(r);
-        ui_call(move || match t {
-            Ok(t) if t.is_empty() => island::hint(icon::TEXT, "No text there"),
-            Ok(t) => {
-                let h = super::with_app(|a| a.launcher.hwnd).unwrap_or_default();
-                let kept = TRYING.lock().is_ok_and(|mut k| k.as_mut().map(|k| k.clone_from(&t)).is_some());
-                if kept || sys::clip::write(h, &t) {
-                    let n = t.split_whitespace().count();
-                    island::hint(icon::TEXT, if n == 1 { "1 word copied".to_string() } else { format!("{n} words copied") });
-                } else {
-                    island::hint(icon::WARN, "The clipboard is in use");
-                }
-            }
-            Err(e) => island::hint(icon::WARN, e),
-        });
+        ui_call(move || take(t));
     });
+}
+
+/// What was read goes on the clipboard (and so into its history), and how much it was is said.
+pub(super) fn take(read: Result<String, String>) {
+    match read {
+        Ok(t) if t.is_empty() => island::hint(icon::TEXT, "No text there"),
+        Ok(t) => {
+            let h = super::with_app(|a| a.launcher.hwnd).unwrap_or_default();
+            let kept = TRYING.lock().is_ok_and(|mut k| k.as_mut().map(|k| k.clone_from(&t)).is_some());
+            if kept || sys::clip::write(h, &t) {
+                let n = t.split_whitespace().count();
+                island::hint(icon::TEXT, if n == 1 { "1 word copied".to_string() } else { format!("{n} words copied") });
+            } else {
+                island::hint(icon::WARN, "The clipboard is in use");
+            }
+        }
+        Err(e) => island::hint(icon::WARN, e),
+    }
 }
 
 /// The hole follows the pointer.

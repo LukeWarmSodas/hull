@@ -269,7 +269,7 @@ fn edit_with(f: impl FnOnce(HWND, &mut Line)) -> bool {
 }
 
 fn title_t() -> Text {
-    Text::new(12.5, theme::text())
+    Text::body()
 }
 /// Where the words are in the field one is changed in.
 fn words(f: R) -> R {
@@ -335,6 +335,7 @@ fn render(a: &mut App) {
         }
         return;
     }
+    c.surf.go_to(&c.anchor.screen);
     let h = height(listed.len(), trouble.is_some());
     // It keeps its distance from the bar it opened from, however long the day's list is.
     let (x, y) = c.anchor.place(c.surf.px(W), c.surf.px(h), c.surf.px(super::screens::GAP));
@@ -356,8 +357,8 @@ fn render(a: &mut App) {
             let x0 = M + PAD;
             // Today.
             let (tx, tr) = (x0 + IN, M + W - PAD - IN);
-            let (date, date_t) = (format!("{} {} {}", td, MONTHS[(tm - 1) as usize], ty), Text::new(16.0, theme::text()).w(600));
-            let (name, name_t) = (DAYS[weekday(ty, tm, td) as usize], Text::new(12.5, theme::muted()));
+            let (date, date_t) = (format!("{} {} {}", td, MONTHS[(tm - 1) as usize], ty), Text::title());
+            let (name, name_t) = (DAYS[weekday(ty, tm, td) as usize], Text::detail());
             // With large text there is not always room for the whole name.
             let room = draw::measure(&date, &date_t) + draw::measure(name, &name_t) + 8.0 <= tr - tx;
             cv.text(&date, tx, M + 12.0, tr - tx, 28.0, &date_t);
@@ -366,7 +367,7 @@ fn render(a: &mut App) {
             let last = x0 + CELL * 6.5;
             let ny = M + HEAD;
             let title = format!("{} {}", MONTHS[(sm - 1) as usize], sy);
-            let tt = Text::new(13.0, theme::text()).w(600);
+            let tt = Text::strong();
             let tw = draw::measure(&title, &tt) + 16.0;
             let title_r = R::new(tx - 8.0, ny + 3.0, tw, 28.0);
             if hover == Some(Hit::Today) && (sy, sm) != (ty, tm) {
@@ -389,7 +390,7 @@ fn render(a: &mut App) {
             let gy = ny + NAV;
             for i in 0..7u32 {
                 let name = &DAYS[((first + i) % 7) as usize][..2];
-                cv.text(name, x0 + i as f32 * CELL, gy, CELL, DOW, &Text::new(11.0, theme::muted()).center());
+                cv.text(name, x0 + i as f32 * CELL, gy, CELL, DOW, &Text::caption().center());
             }
             // The grid, sliding in from the side it came from.
             let dy0 = gy + DOW;
@@ -411,7 +412,7 @@ fn render(a: &mut App) {
                         cv.knob(cx, cy, 15.0, theme::fill_hover(), None);
                     }
                     if on(n).next().is_some() {
-                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::muted() } else { theme::dim() });
+                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::muted() } else { theme::pale() });
                     }
                     let col = if is_today {
                         theme::on_accent()
@@ -422,13 +423,13 @@ fn render(a: &mut App) {
                     } else {
                         theme::text()
                     };
-                    cv.text(&d.to_string(), r.x, r.y, r.w, r.h, &Text::new(12.5, col).w(if is_today { 700 } else { 500 }).num().center());
+                    cv.text(&d.to_string(), r.x, r.y, r.w, r.h, &Text::label().selected(is_today).color(col).num().center());
                     hits.push((r, key));
                 }
             });
             // The day that is chosen, and what is on.
             let ay = dy0 + WEEK * 6.0 + APART;
-            cv.text(&day_title(day, today_n), tx, ay, W - PAD * 2.0 - 34.0, 28.0, &Text::new(13.0, theme::text()).w(600));
+            cv.text(&day_title(day, today_n), tx, ay, W - PAD * 2.0 - 34.0, 28.0, &Text::strong());
             let b = R::new(last - 15.0, ay, 30.0, 28.0);
             if hover == Some(Hit::Add) {
                 cv.rrect(b.x, b.y, b.w, b.h, round::ROW, theme::fill_hover());
@@ -437,7 +438,7 @@ fn render(a: &mut App) {
             hits.push((b, Hit::Add));
             let mut y = ay + 30.0;
             if listed.is_empty() {
-                cv.text("Nothing on", tx, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::muted()));
+                cv.text("Nothing on", tx, y, W - PAD * 2.0, LINE, &Text::detail());
                 y += LINE;
             }
             let more = listed.len().saturating_sub(MOST);
@@ -468,10 +469,10 @@ fn render(a: &mut App) {
                 if hot {
                     cv.rrect(ground.x, ground.y, ground.w, ground.h, round::ROW, theme::fill_hover());
                 }
-                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::dim() });
+                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::pale() });
                 let time = if e.all_day { "All day".to_string() } else { time_said(e.start, h24) };
                 let wt = if h24 { 48.0 } else { 62.0 };
-                cv.text(&time, r.x + 12.0, y, wt, LINE, &Text::new(11.5, theme::muted()).num());
+                cv.text(&time, r.x + 12.0, y, wt, LINE, &Text::caption().num());
                 cv.text(&e.title, r.x + 12.0 + wt, y, last - if hot { 40.0 } else { 16.0 } - r.x - wt - 12.0, LINE, &title_t());
                 if e.from == 0 {
                     small(cv, last - 12.0, icon::CLOSE, 9.0, Hit::Drop(i));
@@ -483,11 +484,11 @@ fn render(a: &mut App) {
                 y += LINE;
             }
             if more > 0 {
-                cv.text(&format!("{} more", more + 1), tx + 12.0, y, W - PAD * 2.0, LINE, &Text::new(12.0, theme::muted()));
+                cv.text(&format!("{} more", more + 1), tx + 12.0, y, W - PAD * 2.0, LINE, &Text::detail());
                 y += LINE;
             }
             if let Some(t) = &trouble {
-                cv.text(t, tx, y, tr - tx, 32.0, &Text::new(11.0, theme::low()).wrap());
+                cv.text(t, tx, y, tr - tx, 32.0, &Text::caption().color(theme::low()).wrap());
             }
         });
     });

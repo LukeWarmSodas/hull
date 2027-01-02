@@ -1,6 +1,6 @@
 [package]
 name = "hull"
-version = "3.3.1"
+version = "3.4.0"
 edition = "2024"
 default-run = "hull"
 description = "A Windows shell in Rust: dock, top bar, search, control centre, notifications"
@@ -23,6 +23,8 @@ windows = { version = "0.101", features = [
     "Win32_NetworkManagement_Ndis",
     # How much goes over the network.
     "Win32_NetworkManagement_IpHelper",
+    # How fast the processor runs.
+    "Win32_System_Performance",
     # Updates: asking GitHub, and the checksum of what comes.
     "Win32_Networking_WinHttp",
     "Win32_Security_Cryptography",
@@ -132,6 +134,10 @@ windows = { version = "0.101", features = [
     "System",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
+    # Glass from the wallpaper: its blurred picture, handed to the compositor.
+    "Graphics_DirectX",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
 ] }
 
 windows-numerics = "0.101"
