@@ -91,8 +91,9 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   - A program keeps the window it found for as long as that exists, also when the property names another. When it is gone
     the program looks again by itself. So a program that ran before Hull goes on telling Explorer, and nothing is lost when Hull stops.
   - Without the property `HrInit` fails (`E_NOTIMPL`), and programs such as SourceTree do not start.
-  - **Not tried yet**: the real Explorer behind it, a copy in Explorer, a download in Edge, and SourceTree. Until then it is off
-    unless turned on, and with it off Hull names Explorer's list as before.
+  - Tried with the real Explorer behind it: a copy of 14,000 files in Explorer (also paused and resumed), a download in Brave, and a
+    WPF program with every state and a badge. The line follows, and once Hull stops Windows' taskbar has the program's progress and
+    badge. **Not tried**: Edge, and SourceTree itself. It is off unless turned on, and with it off Hull names Explorer's list as before.
 - Reserving the screen edge: `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS)` beside Explorer. In Shell mode nobody answers
   those, so Hull sets the work area itself, and has to answer other programs' appbar messages (they arrive at our `Shell_TrayWnd` as
   `WM_COPYDATA` with `dwData = 0`).

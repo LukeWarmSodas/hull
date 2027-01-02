@@ -1538,8 +1538,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
                 (_, true) => Some((if several { -3.0 } else { 0.0 }, 12.0, theme::accent())),
                 _ => None,
             };
-            if let Some(p) = works[i].filter(|_| !asks) {
-                // How far its copy or download is, in place of the bar.
+            if let Some(p) = works[i] {
+                // How far its copy or download is, in place of the bar. That it asks for attention is seen behind it.
                 let (way, done) = worked(&p, tile, steady);
                 line(c, way);
                 line(c, done);
