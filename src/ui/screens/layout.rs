@@ -75,7 +75,7 @@ impl Layout {
         let filtered = (!s.omit.is_empty()).then(|| c.without(&s.omit));
         let items = filtered.as_ref().unwrap_or(c);
         let shelf = shelf && !s.omit.contains("shelf");
-        let empty = !shelf && items.dock_is_apps() && (!items.dock_apps || items.dock_pinned.is_empty() && !windows());
+        let empty = !shelf && (items.dock_is_empty() || items.dock_is_apps() && items.dock_pinned.is_empty() && !windows());
         Layout {
             dock: Strip { present: s.dock.unwrap_or_else(|| d.defaults(c, true)), empty, hide: s.dock_hide.unwrap_or_else(|| c.hiding(true)) },
             bar: Strip { present: s.bar.unwrap_or_else(|| d.defaults(c, false)), empty: items.bar_is_empty(), hide: s.bar_hide.unwrap_or_else(|| c.hiding(false)) },
