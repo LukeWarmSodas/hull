@@ -723,6 +723,10 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    pub(super) fn title_moves(&self, hwnd: HWND) -> bool {
+        self.media.as_ref().is_some_and(|song| super::playing::runs_on(song, hwnd))
+    }
+
     /// An item's size. A side edge has no room for words: what an item says there stands under its picture.
     fn size(&self, item: &str) -> Size {
         let s = self.cfg.item_size(item);
@@ -2015,7 +2019,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         v.surf.present(x - v.surf.px(edges.0), y - v.surf.px(edges.1), 1.0);
     }
     // A long title that runs to its end: only where somebody sees it.
-    if moving || !v.hidden_for_fullscreen && super::playing::runs_on(hwnd) {
+    if moving || !v.hidden_for_fullscreen && ctx.title_moves(hwnd) {
         anim::frame(hwnd);
     } else if v.lights.moving() {
         anim::frame_light(hwnd);

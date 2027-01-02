@@ -20,13 +20,16 @@ pub struct Song {
     cover: Option<Arc<Image>>,
     /// For how long it has been the one that plays, in seconds.
     since: f64,
+    /// Each view draws its own item. A view that draws only the cover has no title to move.
+    next: Cell<anim::Run>,
 }
 
 pub fn song(a: &App) -> Option<Song> {
     let now = a.quick.media.clone().filter(|m| !m.title.is_empty())?;
     // Nothing runs for somebody who wants nothing to move, nor while pictures are taken.
     let still = super::shots::active() || anim::reduced();
-    Some(Song { now, cover: a.quick.cover(), since: if still { f64::MAX } else { anim::clock() - a.quick.media_since } })
+    let since = if still { f64::MAX } else { anim::clock() - a.quick.media_since };
+    Some(Song { now, cover: a.quick.cover(), since, next: Cell::new(anim::Run::Over) })
 }
 
 /// From this height on the artist stands under the title; on a thinner bar beside it.
@@ -144,20 +147,15 @@ fn draw_title(c: &mut Canvas, s: &Song, r: R) {
         anim::Run::Over => c.text(&s.now.title, r.x, r.y, r.w, r.h, &t),
         _ => c.text_run(&s.now.title, r.x, r.y, r.w, r.h, &t, by),
     }
-    RUN.with(|x| x.set(next));
-}
-
-thread_local! {
-    /// What the title drawn last does next.
-    static RUN: Cell<anim::Run> = const { Cell::new(anim::Run::Over) };
+    s.next.set(next);
 }
 
 const TIMER_RUN: usize = 0x504C;
 
 /// After the items in `hwnd` were drawn: whether a title among them is running, and the window is to be drawn again at the next
 /// frame. One that stands before it runs on gets a timer.
-pub fn runs_on(hwnd: HWND) -> bool {
-    match RUN.with(|r| r.replace(anim::Run::Over)) {
+pub fn runs_on(song: &Song, hwnd: HWND) -> bool {
+    match song.next.replace(anim::Run::Over) {
         anim::Run::Moves => true,
         anim::Run::Waits(s) => {
             unsafe { SetTimer(Some(hwnd), TIMER_RUN, (s * 1000.0) as u32 + 1, Some(run_on)) };
@@ -265,7 +263,22 @@ pub(super) mod tests {
     }
 
     pub(in crate::ui) fn playing(title: &str, artist: &str) -> Song {
-        Song { now: media::Now { title: title.into(), artist: artist.into(), playing: true, at: None }, cover: None, since: f64::MAX }
+        let now = media::Now { title: title.into(), artist: artist.into(), playing: true, at: None };
+        Song { now, cover: None, since: f64::MAX, next: Cell::new(anim::Run::Over) }
+    }
+
+    #[test]
+    fn a_title_moves_only_on_the_screen_that_drew_it() {
+        let _held = draw::tests::LOOK.lock();
+        let mut wide = playing("A long title that needs more room than it has", "");
+        wide.since = 1.5;
+        let narrow = wide.clone();
+        draw::tests::pixels(1.0, |c| {
+            draw_title(c, &wide, R::new(0.0, 0.0, 60.0, 20.0));
+            draw_small(c, &narrow, R::new(0.0, 24.0, 32.0, 32.0), 4.0, false);
+        });
+        assert_eq!(narrow.next.get(), anim::Run::Over);
+        assert_eq!(wide.next.get(), anim::Run::Moves);
     }
 
     #[test]
