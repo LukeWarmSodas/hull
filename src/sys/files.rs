@@ -363,6 +363,11 @@ pub fn sweep(held: &[String]) {
     }
 }
 
+/// The folders of what Hull keeps itself: a picture from a web page, a file out of a mail.
+pub fn kept() -> Vec<PathBuf> {
+    std::fs::read_dir(folder()).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect()
+}
+
 // ---------------------------------------------------------------------------------------------------------- handing them on
 
 /// A data object with these files, as Explorer makes one: every program that takes files takes it.

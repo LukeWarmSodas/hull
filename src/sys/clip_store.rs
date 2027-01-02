@@ -346,6 +346,14 @@ fn delete(dir: &Path, id: u64) {
     let _ = std::fs::remove_file(file(dir, id, "rich"));
 }
 
+fn wipe(dir: &Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if let Err(e) = std::fs::remove_file(f.path()) {
+            crate::log!("clipboard: a saved entry was not deleted: {e}");
+        }
+    }
+}
+
 /// Every entry that can be read, newest first. What was left half done goes. A file that cannot be read stays where it is:
 /// it may be Windows that cannot decrypt just now.
 fn load(dir: &Path) -> Vec<Entry> {
@@ -406,6 +414,7 @@ enum Job {
     Load,
     Save(Entry),
     Delete(Vec<u64>),
+    Wipe,
     Flush(Sender<()>),
 }
 
@@ -449,6 +458,8 @@ pub fn start(on_disk: bool, told: Told) {
                     Err(why) => crate::log!("clipboard: an entry was not saved: {why}"),
                 },
                 Job::Delete(ids) => ids.into_iter().for_each(|id| delete(&dir, id)),
+                Job::Wipe if on_disk => wipe(&dir),
+                Job::Wipe => {}
                 Job::Flush(done) => drop(done.send(())),
             }
         }
@@ -472,6 +483,11 @@ pub fn forget(ids: Vec<u64>) {
     if ON_DISK.load(Ordering::Relaxed) && !ids.is_empty() {
         ask(Job::Delete(ids));
     }
+}
+
+/// Deletes everything that is saved, also what could not be read.
+pub fn forget_all() {
+    ask(Job::Wipe);
 }
 
 /// Waits until everything asked for is on the disk (Hull is about to end), but not for long.
@@ -562,6 +578,16 @@ pub mod tests {
         // Pictures have so much room.
         let mut l = vec![shot(1, now, MAX_BYTES - 10), shot(2, now, 20), shot(3, now, 10), text(4, now, "x")];
         assert_eq!(trim(&mut l, 100, 0, now), [2]);
+    }
+
+    #[test]
+    fn all_of_it_goes() {
+        let dir = std::env::temp_dir().join(format!("hull-clip-wipe-{}", std::process::id()));
+        save(&dir, &text(1, 10, "a")).unwrap();
+        std::fs::write(file(&dir, 2, "clip"), "cannot be read").unwrap();
+        wipe(&dir);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "also what never showed");
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

@@ -6,6 +6,16 @@ use std::ffi::c_void;
 use windows::Win32::Networking::WinHttp::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
+/// Fixed destinations are listed together so Privacy can check them all. The only
+/// other source is a calendar address supplied by the user, split below.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Host<'a>(&'a str);
+
+pub const RELEASES: Host = Host("api.github.com");
+pub const DOWNLOADS: Host = Host("github.com");
+pub const TOWNS: Host = Host("geocoding-api.open-meteo.com");
+pub const FORECAST: Host = Host("api.open-meteo.com");
+
 #[derive(Debug, PartialEq)]
 pub enum Error {
     /// The server's answer was not "200 OK".
@@ -47,7 +57,7 @@ fn went_wrong(e: windows::core::Error) -> Error {
 }
 
 /// GETs `https://host/path`, following redirects (WinHTTP never follows one away from HTTPS). Waits: on a worker thread.
-pub fn get(host: &str, path: &str, most: usize) -> Result<Vec<u8>, Error> {
+pub fn get(Host(host): Host<'_>, path: &str, most: usize) -> Result<Vec<u8>, Error> {
     unsafe {
         let session = Handle::new(WinHttpOpen(w!("Hull"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(session.0, 15_000, 15_000, 15_000, 30_000).map_err(went_wrong)?;
@@ -77,12 +87,12 @@ pub fn get(host: &str, path: &str, most: usize) -> Result<Vec<u8>, Error> {
 }
 
 /// `https://host/path?query` in two: the server and what is asked of it. None: another kind of address. Pure.
-pub fn split(url: &str) -> Option<(&str, &str)> {
+pub fn split(url: &str) -> Option<(Host<'_>, &str)> {
     let rest = url.trim().strip_prefix("https://").or_else(|| url.trim().strip_prefix("webcal://"))?;
     let at = rest.find('/').unwrap_or(rest.len());
     let (host, path) = rest.split_at(at);
     // A port or a name with a password in front of it is not something Hull asks for.
-    (!host.is_empty() && !host.contains([':', '@'])).then_some((host, if path.is_empty() { "/" } else { path }))
+    (!host.is_empty() && !host.contains([':', '@'])).then_some((Host(host), if path.is_empty() { "/" } else { path }))
 }
 
 /// Text made safe for an address. Pure.
@@ -96,8 +106,8 @@ mod tests {
 
     #[test]
     fn addresses_come_apart() {
-        assert_eq!(split("https://a.example/b/c.ics?x=1"), Some(("a.example", "/b/c.ics?x=1")));
-        assert_eq!(split("webcal://a.example"), Some(("a.example", "/")));
+        assert_eq!(split("https://a.example/b/c.ics?x=1"), Some((Host("a.example"), "/b/c.ics?x=1")));
+        assert_eq!(split("webcal://a.example"), Some((Host("a.example"), "/")));
         for bad in ["http://a.example/x", "file:///c:/x", "https://me:secret@a.example/", "https://", "x"] {
             assert_eq!(split(bad), None, "{bad}");
         }

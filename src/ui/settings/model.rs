@@ -12,7 +12,7 @@ use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
 /// The pages: id (for `hull settings <page>` and the search palette), name, icon.
-pub const PAGES: [(&str, &str, &str); 11] = [
+pub const PAGES: [(&str, &str, &str); 12] = [
     ("layout", "Layout", icon::DOCK),
     ("look", "Look", icon::CONTRAST),
     ("island", "Island", icon::ISLAND),
@@ -23,6 +23,7 @@ pub const PAGES: [(&str, &str, &str); 11] = [
     ("tools", "Search and tools", icon::SEARCH),
     ("shortcuts", "Shortcuts", icon::KEYBOARD),
     ("system", "System", icon::SETTINGS),
+    ("privacy", "Privacy", icon::SHIELD),
     ("about", "Updates and about", icon::INFO),
 ];
 pub const P_LAYOUT: usize = 0;
@@ -35,7 +36,8 @@ pub const P_LIMITS: usize = 6;
 pub const P_TOOLS: usize = 7;
 pub const P_KEYS: usize = 8;
 pub const P_SYSTEM: usize = 9;
-pub const P_ABOUT: usize = 10;
+pub const P_PRIVACY: usize = 10;
+pub const P_ABOUT: usize = 11;
 /// Pages that begin a group in the list of them: what is seen, what helps through the day, how it works.
 pub const GROUPS: [usize; 2] = [P_DAY, P_KEYS];
 
@@ -156,6 +158,8 @@ pub enum Kind {
     /// A choice from a menu.
     Pick,
     Button(&'static str),
+    /// Nothing to press: a word.
+    Said(&'static str),
     /// Where an item is.
     Place,
     /// A program's tray icon.
@@ -203,6 +207,8 @@ pub enum Row {
     /// Something that needs attention, with a button that helps: its label and its key.
     Warn(&'static str, &'static str, &'static str),
     Note(&'static str),
+    /// A note about what was just done.
+    Told(String),
     /// Every theme, a card each.
     Looks,
     Displays,
@@ -234,7 +240,7 @@ pub fn waits(p: &Place, accounts: &[Account]) -> bool {
         }
 }
 
-fn set(kind: Kind, key: &'static str, title: &str, info: impl Into<String>, words: &'static str) -> Row {
+pub(super) fn set(kind: Kind, key: &'static str, title: &str, info: impl Into<String>, words: &'static str) -> Row {
     Row::Set(Set { key, title: title.into(), info: info.into(), words, kind })
 }
 fn toggle(key: &'static str, title: &str, info: &str, words: &'static str) -> Row {
@@ -654,9 +660,9 @@ fn font_info(fonts: &[String], name: &str, default: &str) -> String {
 }
 
 /// A calendar as its row calls it: a file's name, or whose address it is. The address itself is a secret. Pure.
-fn calendar_name(p: &str) -> String {
+pub(super) fn calendar_name(p: &str) -> String {
     match p.split_once("://") {
-        Some((_, rest)) => format!("From {}", rest.split('/').next().unwrap_or(rest)),
+        Some((_, rest)) => format!("From {}", rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("")),
         None => util::file_name(p).to_string(),
     }
 }
@@ -927,8 +933,8 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             if st.chosen > 0
                 && let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "search_remember"))
             {
-                let info = format!("{} kept on this PC. This forgets what you typed and what you chose for it.", if st.chosen == 1 { "1 choice is".into() } else { format!("{} choices are", st.chosen) });
-                v.insert(i + 1, set(Kind::Button("Forget all"), "forget_chosen", "Remembered choices", info, "search history learn private privacy clear delete remove forget"));
+                let info = format!("{} kept on this PC. This deletes what you typed and what you chose for it, and cannot be undone.", if st.chosen == 1 { "1 choice is".into() } else { format!("{} choices are", st.chosen) });
+                v.insert(i + 1, set(Kind::Button(if st.ask_delete == Some("delete_chosen") { "Really delete?" } else { "Delete all" }), "delete_chosen", "Remembered choices", info, "search history learn private privacy clear delete remove forget"));
             }
             if c.clipboard_history {
                 v.push(seg("clipboard_items", "Keep at most", "How many copies are kept; the oldest go first. Pinned ones stay and do not count.", "clipboard history entries limit number copies"));
@@ -937,7 +943,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             }
             let (kept, pinned) = st.copies;
             if kept > 0 {
-                let label = if st.ask_delete { "Really delete?" } else { "Delete all" };
+                let label = if st.ask_delete == Some("delete_copies") { "Really delete?" } else { "Delete all" };
                 let info = format!("{kept} on this PC, {pinned} of them pinned. This deletes every one, pinned ones too, and cannot be undone.");
                 v.push(set(Kind::Button(label), "delete_copies", "Saved copies", info, "clipboard history clear delete remove forget"));
             }
@@ -978,6 +984,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             }
             v
         }
+        P_PRIVACY => super::privacy::rows(c, st),
         P_SYSTEM => {
             let mut v = vec![toggle(
                 "takeover",
@@ -1015,6 +1022,20 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.push(Row::Head("Settings file"));
             v.push(set(Kind::Button("Open"), "open_config", "hull.toml", "Every setting here lives in this one plain file. Edit it by hand or ask an agent to; Hull applies a saved change at once.", "toml settings file config"));
             v.push(set(Kind::Button("Show"), "open_folder", "Its folder", "Where Hull keeps its files.", "settings folder files"));
+            v.push(set(Kind::Button("Save…"), "save_copy", "Save a copy", "For another PC: what you set here, the shortcuts and the pinned apps. Not in it: your calendars, the weather's place, AI accounts, which tray icons show, the start button's picture, and what you chose for the clipboard history and updates.", "export backup transfer move another pc settings file"));
+            v.push(set(Kind::Button("Save…"), "save_look", "Save just the look", "Only the colours, the fonts, the corners and the glass, to give to somebody.", "export share theme colours fonts corners glass"));
+            v.push(set(Kind::Button("Load…"), "load_copy", "Load a copy", "Takes the place of what you set here; what the copy does not have stays as it is. Undo brings it all back.", "import restore backup transfer settings file theme"));
+            if !st.told.is_empty() {
+                v.push(Row::Told(st.told.clone()));
+            }
+            v.push(Row::Head("Put everything back"));
+            for (key, title, info) in [
+                ("reset_all", "Every setting", "All pages as they came. Pinned apps, calendars and accounts stay, and so does what Hull keeps. Undo brings it back."),
+                ("reset_own", "My own things too", "The same, and the pinned apps, the calendars and the added AI accounts go as well. Undo brings it back."),
+            ] {
+                let label = if st.ask_delete == Some(key) { "Really?" } else { "Put back" };
+                v.push(set(Kind::Button(label), key, title, info, "reset all everything defaults restore start over factory"));
+            }
             v
         }
     }
@@ -1040,7 +1061,9 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
     let places = BAR_ITEMS.iter().filter(|b| !matches!(b.0, "status" | "island" | "weather" | "event" | "timer" | "todo" | "limits" | "shelf" | "start") && (offered(c, b.0) || c.zone_of(b.0).is_some())).map(|(id, label)| set(Kind::Place, id, label, "Where it is: on the top bar, on the dock, or on neither.", "item add button")).collect::<Vec<_>>();
     let mut sources: Vec<(String, usize, Option<bool>, Vec<Row>)> =
         vec![("Layout, dock".into(), P_LAYOUT, Some(true), dock_rows(c, st, pins)), ("Layout, top bar".into(), P_LAYOUT, Some(false), bar_rows(c, st)), ("Layout, items".into(), P_LAYOUT, None, places)];
-    for (p, (_, name, _)) in PAGES.iter().enumerate().skip(1) {
+    // Privacy last: what it borrows is found on its own page.
+    for p in (1..PAGES.len()).filter(|p| *p != P_PRIVACY).chain([P_PRIVACY]) {
+        let name = PAGES[p].1;
         sources.push((name.to_string(), p, None, rows(p, true, c, st, pins)));
     }
     let mut out = Vec::new();
@@ -1056,7 +1079,7 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                 Row::Looks => has(&format!("theme themes look {}", LOOKS.iter().map(|l| l.name).collect::<Vec<_>>().join(" ")), q),
                 Row::Account(_) | Row::Found(_) | Row::Gone(_) => has("ai limits plan accounts claude codex antigravity openai anthropic google gemini usage add remove", q),
                 Row::Controls => has("controls control centre quick settings add remove", q),
-                Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { s.info.as_str() } else { "" }), q),
+                Row::Set(s) => has(&format!("{} {head} {name} {} {}", s.title, s.words, if deep { format!("{} {}", s.info, super::lines::of(s.key, c).unwrap_or("")) } else { String::new() }), q),
                 Row::Key(i) => {
                     let cmd = &COMMANDS[*i];
                     let keys = commands::keys_of(c, cmd).into_iter().map(commands::chord_name).collect::<Vec<_>>().join(" ");
@@ -1064,7 +1087,9 @@ fn find_in(q: &str, deep: bool, c: &Config, st: &State, pins: &[String]) -> Vec<
                 }
                 _ => false,
             };
-            if hit {
+            // Privacy reuses the actual controls. Give each just one keyboard stop in search.
+            let repeated = page == P_PRIVACY && matches!(&r, Row::Set(s) if out.iter().any(|old| matches!(old, Row::Set(o) if o.key == s.key)));
+            if hit && !repeated {
                 found.push(r);
             }
         }
@@ -1224,7 +1249,7 @@ mod tests {
 
     #[test]
     fn every_page_is_where_its_number_says() {
-        for (p, id) in [(P_LAYOUT, "layout"), (P_LOOK, "look"), (P_ISLAND, "island"), (P_CONTROL, "control"), (P_NOTES, "notifications"), (P_DAY, "day"), (P_LIMITS, "limits"), (P_TOOLS, "tools"), (P_KEYS, "shortcuts"), (P_SYSTEM, "system"), (P_ABOUT, "about")] {
+        for (p, id) in [(P_LAYOUT, "layout"), (P_LOOK, "look"), (P_ISLAND, "island"), (P_CONTROL, "control"), (P_NOTES, "notifications"), (P_DAY, "day"), (P_LIMITS, "limits"), (P_TOOLS, "tools"), (P_KEYS, "shortcuts"), (P_SYSTEM, "system"), (P_PRIVACY, "privacy"), (P_ABOUT, "about")] {
             assert_eq!(PAGES[p].0, id);
         }
         // Another name for a page is not the name of one.
@@ -1255,11 +1280,7 @@ mod tests {
     #[test]
     fn the_search_finds_reversed_scrolling() {
         let _held = crate::ui::draw::tests::LOOK.lock();
-        // Text is measured, and each test has a thread of its own.
-        unsafe {
-            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
-        }
-        let st = crate::ui::settings::Settings::create();
+        let st = crate::ui::settings::on_test();
         for q in ["reverse scrolling", "wheel volume", "brightness natural scroll", "trackpad invert"] {
             assert!(find(q, &Config::default(), &st.s, &[]).iter().any(|r| matches!(r, Row::Set(s) if s.key == "reverse_levels")), "{q}");
         }
@@ -1267,7 +1288,7 @@ mod tests {
 
     #[test]
     fn the_desktop_menu_is_found() {
-        let (c, st) = (Config::default(), crate::ui::settings::Settings::create());
+        let (c, st) = (Config::default(), crate::ui::settings::on_test());
         for q in ["right click menu", "desktop menu", "context"] {
             let v = find(q, &c, &st.s, &[]);
             assert!(v.iter().any(|r| matches!(r, Row::Set(s) if s.key == "desktop_menu")), "{q}");

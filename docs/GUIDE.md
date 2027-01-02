@@ -197,7 +197,7 @@ banners = true
 osd = true
 ```
 
-The Settings window has eleven pages:
+The Settings window has twelve pages:
 
 | Page | What is on it |
 |---|---|
@@ -211,20 +211,34 @@ The Settings window has eleven pages:
 | Search and tools | What search finds, the clipboard history, the colour picker |
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
 | System | What Hull replaces, its own menu on the desktop, starting at sign-in, the `hull` command, restart and quit |
-| Updates and about | Updates, and the settings file |
+| Privacy | What Hull keeps on this PC, what goes online and what Hull reads from Windows |
+| Updates and about | Updates, the settings file, a copy for another PC, and everything put back |
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
   right there.
-- The **"i"** beside a name explains it while the pointer is on it (F1 does the same for the control the keyboard is on). A row that does nothing with the current choices is hidden.
+- A **second line** under some names says what the setting costs or sends, what follows from it, or why it does nothing now
+  (only one monitor, say). The search finds its words too.
+- The **"i"** beside a name explains it while the pointer is on it, or the keyboard: Tab comes to it after the control (F1 shows it from the control). A row that does nothing with the current choices is hidden.
 - A **small mark** says a setting was changed; click it to put that one back. **Reset page** puts the page back (pinned
   apps stay). **Undo** (Ctrl+Z) takes back the last change made in the window, and nothing that changed elsewhere since.
 - What needs a new start says so once, in a **bar along the bottom** with "Restart now".
 - **The window** snaps as any other: dragged to a side it takes that half, to the top it is maximized or goes to one of the
   snap layouts, and Win+arrows and Win+Z move it too. It fills its place to the corners; where that is small, everything in
   it is drawn smaller. Dragged away by its header it has its earlier size again. It always opens with its own size.
-- **Keys**: Tab and the arrows go through everything, Space or Enter presses, left and right change a choice or a slider,
+- **Keys**: Tab and the arrows go through everything (up and down leave out the "i"s), Space or Enter presses, left and right change a choice or a slider,
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
+
+**Privacy** says what Hull keeps, what goes online and what Hull looks at, with the switches there. They are the same ones as
+on the other pages.
+
+- **What stays on this PC** is in `%LOCALAPPDATA%\Hull`: `clipboard` (saved copies, encrypted), `chosen` (what the search remembers, encrypted), `plans.json` (to-dos and your own
+  appointments), `timer.txt` (a timer that runs), `limits` (what AI tools told of their limits) and `shelf` (what was dragged
+  there and has no other place). Each has **Delete all**, which asks once more (**Really delete?**); Undo cannot bring it
+  back. Connected AI tools can send new reports. Files you made yourself in `limits`, and your own files on the shelf, stay.
+- **File names for the search** are in memory only. Deleted, they are not read again until Hull starts anew.
+- **What goes online** names every address: open-meteo.com for the weather, your calendars' own, GitHub for updates, and the
+  search engine your browser opens. Hull also asks a connected Claude Code for its limits, and that asks Anthropic.
 
 **Start when I sign in** (Settings > System) makes a task in Windows' Task Scheduler (`Hull_` and your account's number), which
 starts Hull as soon as you sign in. Windows starts the apps in Task Manager's "Startup apps" list only many seconds later, so
@@ -250,8 +264,24 @@ Before the installer runs, Hull puts a copy of itself aside (`%LOCALAPPDATA%\Hul
 that does not come up within 45 seconds, or dies or hangs in its first 20, the copy puts the old Hull back and starts it.
 A card and Settings then say so, and that version is not put in again by itself.
 
+**Your settings on another PC** (Settings > Updates and about > Settings file): **Save a copy** writes what you set, the
+shortcuts and the pinned apps to a file, and **Load a copy** puts such a file in the place of what is set there. Undo brings the
+old settings back.
+
+- **Not in a copy**: calendars (their addresses are secret), the weather's place, AI accounts, the names of programs in the tray,
+  the start button's picture, what one screen alone has, which disk, adapter and graphics card are shown, quiet apps, what you
+  chose for the clipboard history, remembered choices and updates, and switches such as Airplane mode. They
+  stay as they are on the PC that loads it. The folder of your account is written as `%USERPROFILE%`.
+- **Save just the look** writes the colours, the fonts, the corners and the glass alone (of both looks, light and dark), to give to somebody.
+- **A copy is checked** like anything from elsewhere. Each value has to be one Hull knows; what is not, as from a newer Hull, is
+  left out and named under the button, and the rest loads. An older copy leaves what it does not have as it was. A pinned app
+  comes along when it is on this PC. Nothing named in the file is opened or started. A file with a mistake in how it is written
+  changes nothing, and Hull says which line.
+- **Put everything back** resets all pages together; your pinned apps, calendars and accounts stay. **My own things too**
+  takes those as well. Both ask once more (**Really?**), and Undo takes them back.
+
 `hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
-`tools`, `shortcuts`, `system` and `about`. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
+`limits`, `tools`, `shortcuts`, `system`, `privacy` and `about`. Privacy has no reset of its own. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
 `clipboard`, `picker`, `updates`), and so do the earlier names (`appearance`, `general`).
 
 ## Themes
@@ -499,7 +529,7 @@ This is only tried when no app, command or page has it as you typed it, and what
 for `co`, and for `c`. Choosing something else once does not change that, and an exact name still comes first. Hull keeps the
 letters and the choice for apps, commands and settings pages, and for nothing else: 300 at most, for half a year after you
 last used them, in `%LOCALAPPDATA%\Hull\chosen`, encrypted for your Windows account. Settings > Search and tools > Put what I
-choose first turns it off, and *Forget all* under it deletes what is there, at once.
+choose first turns it off, and *Delete all* under it deletes what is there, after asking once more.
 
 **The line at the foot** says what the keys do with the result that is chosen: Enter opens an app, goes to a window, pastes what
 was copied. Ctrl+Enter starts a program as administrator (Windows asks first), and shows a file in its folder.

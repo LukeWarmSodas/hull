@@ -837,6 +837,7 @@ fn old_names(page: &str) -> &'static str {
         "limits" => "claude codex antigravity openai anthropic google gemini plan usage accounts",
         "tools" => "clipboard picker web files",
         "system" => "general startup shell taskbar",
+        "privacy" => "private data delete clear online internet network",
         "about" => "version upgrade hull.toml",
         _ => "",
     }

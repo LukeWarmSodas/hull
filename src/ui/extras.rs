@@ -574,7 +574,8 @@ pub fn redraw(a: &App, ids: &[&str]) {
     if a.quick.pres.open {
         gdi::invalidate(a.quick.hwnd);
     }
-    if a.settings.shows_controls() || ids.contains(&"limits") && a.settings.shows_limits() {
+    if a.settings.shows_controls() || ids.contains(&"limits") && a.settings.shows_limits()
+        || a.settings.shows_privacy() && ids.iter().any(|id| matches!(*id, "todo" | "event" | "limits")) {
         gdi::invalidate(a.settings.hwnd);
     }
 }
@@ -1218,6 +1219,12 @@ fn change_plans(f: impl FnOnce(&mut Plans)) {
             }
         });
     });
+}
+
+/// The two lists share a file. Save the other one with the usual ordering of edits.
+pub fn clear_plans(todos: bool) {
+    change_plans(|p| if todos { p.todos.clear() } else { p.own.clear() });
+    island::refit();
 }
 
 pub fn todo_add(text: &str) {

@@ -8,9 +8,12 @@
 
 pub mod colour;
 mod board;
+mod copies;
+mod lines;
 mod model;
 mod picture;
 mod place;
+mod privacy;
 mod tryout;
 mod view;
 
@@ -89,7 +92,7 @@ enum Ctl {
     Update,
     /// A heading among the results: its page, and the dock's part of Layout or the top bar's.
     Go(usize, Option<bool>),
-    /// The "i" that explains a row while the pointer is on it; putting the row back as it came.
+    /// The "i" that explains a row while the pointer or the keyboard is on it; putting the row back as it came.
     Info(What),
     Reset(What),
     Toggle(&'static str),
@@ -224,7 +227,10 @@ pub struct State {
     copies: (usize, usize),
     /// How many choices the search remembers (`sys::chosen`).
     chosen: usize,
-    ask_delete: bool,
+    ask_delete: Option<&'static str>,
+    /// What came of saving or loading a copy of the settings, when there is something to say.
+    told: String,
+    privacy: privacy::Counts,
     fonts: Vec<String>,
     /// The command whose new shortcut is awaited, and what was said about the last one.
     recording: Option<&'static str>,
@@ -270,6 +276,10 @@ impl Settings {
 
     pub fn shows_limits(&self) -> bool {
         self.s.pres.open && self.s.page == P_LIMITS
+    }
+
+    pub fn shows_privacy(&self) -> bool {
+        self.s.pres.open && (self.s.page == model::P_PRIVACY || !self.s.query.trim().is_empty())
     }
 
     pub fn create() -> Settings {
@@ -322,7 +332,9 @@ impl Settings {
                 tray_programs: Vec::new(),
                 copies: (0, 0),
                 chosen: 0,
-                ask_delete: false,
+                ask_delete: None,
+                told: String::new(),
+                privacy: privacy::Counts::default(),
                 fonts: Vec::new(),
                 recording: None,
                 key_note: None,
@@ -337,6 +349,15 @@ impl Settings {
             },
         }
     }
+}
+
+/// The window for a test, on its thread. Its fields are measured and drawn with Direct2D, which needs COM there.
+#[cfg(test)]
+fn on_test() -> Settings {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    Settings::create()
 }
 
 /// Changes the window's state and draws it again.
@@ -400,6 +421,7 @@ pub fn open() {
     super::close_popups_except(hwnd);
     super::welcome::make_way(true);
     ask_sign_in();
+    privacy::count_files();
     let programs = super::topbar::tray_programs();
     let new = with_app(|a| {
         let saved = config::get().settings_size;
@@ -410,7 +432,8 @@ pub fn open() {
         let size = fit((saved.0 as f32, saved.1 as f32), room(&a.settings));
         let st = &mut a.settings;
         st.s.tray_programs = programs;
-        st.s.ask_delete = false;
+        st.s.ask_delete = None;
+        st.s.told.clear();
         let new = !st.s.pres.open;
         if new {
             let s = gdi::screen();
@@ -456,6 +479,8 @@ fn go(page: usize, dock: Option<bool>) {
     commit_field();
     let programs = (page == P_LAYOUT).then(super::topbar::tray_programs);
     with(|s| {
+        s.ask_delete = None;
+        s.told.clear();
         s.page = page.min(PAGES.len() - 1);
         s.screen = None;
         if let Some(d) = dock {
@@ -470,7 +495,9 @@ fn go(page: usize, dock: Option<bool>) {
         (s.help, s.picking, s.selected, s.more) = (false, None, None, false);
         s.query.clear();
     });
-    if page == P_CONTROL {
+    if page == model::P_PRIVACY {
+        privacy::count_files();
+    } else if page == P_CONTROL {
         super::quick::ask_again();
     } else if page == P_LIMITS {
         super::extras::ask_limits();
@@ -630,7 +657,7 @@ fn act(c: Ctl) {
         stop_recording();
     }
     // Anything else takes the question back.
-    let asked = with(|s| std::mem::take(&mut s.ask_delete)).unwrap_or(false);
+    let asked = with(|s| s.ask_delete.take()).flatten();
     match c {
         Ctl::Section(i) => go(i, None),
         Ctl::Display(i) => {
@@ -889,13 +916,12 @@ fn act(c: Ctl) {
         Ctl::Button("quit") => super::quit(),
         Ctl::Button("welcome") => super::welcome::show(),
         Ctl::Update | Ctl::Button("update") => super::update::press(),
-        Ctl::Button("forget_chosen") => {
-            crate::sys::chosen::forget();
-            super::island::hint(icon::CHECK, "Forgotten");
-        }
-        Ctl::Button("delete_copies") if asked => super::clipboard::delete_all(),
-        Ctl::Button("delete_copies") => {
-            with(|s| s.ask_delete = true);
+        Ctl::Button(k) if privacy::is_deletion(k) => {
+            if asked == Some(k) {
+                privacy::delete(k);
+            } else {
+                with(|s| s.ask_delete = Some(k));
+            }
         }
         Ctl::Button(k @ ("open_config" | "open_folder")) => {
             if !config::path().exists() {
@@ -905,6 +931,15 @@ fn act(c: Ctl) {
                 let _ = std::process::Command::new("notepad.exe").arg(config::path()).spawn();
             } else if let Some(dir) = config::path().parent() {
                 let _ = crate::sys::apps::shell_execute(&dir.to_string_lossy(), None);
+            }
+        }
+        Ctl::Button(k @ ("save_copy" | "save_look")) => copies::save(k == "save_look"),
+        Ctl::Button("load_copy") => copies::load(),
+        Ctl::Button(k @ ("reset_all" | "reset_own")) => {
+            if asked == Some(k) {
+                copies::reset(k == "reset_own");
+            } else {
+                with(|s| s.ask_delete = Some(k));
             }
         }
         Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),
@@ -935,6 +970,7 @@ fn act(c: Ctl) {
             }
             Err(e) => super::island::hint(icon::WARN, format!("The file could not be made ({e})")),
         },
+        Ctl::Button("to_limits") => go(P_LIMITS, None),
         Ctl::Button("edit_controls") => super::quick::edit_controls(),
         Ctl::Button(_) => {}
     }
@@ -1417,6 +1453,9 @@ fn nearest_row(stops: &[(R, Ctl)], from: R, d: f32) -> Option<Ctl> {
 /// Gives a control the keyboard, and scrolls to it.
 fn focus(c: Ctl) {
     with(|s| {
+        if s.focus != Some(c) {
+            s.ask_delete = None;
+        }
         (s.focus, s.help) = (Some(c), false);
         let Some((r, _)) = s.stops.iter().find(|x| x.1 == c) else { return };
         if r.x >= s.view.x && !matches!(c, Ctl::Close | Ctl::Undo | Ctl::ResetPage | Ctl::Restart | Ctl::Update) {
@@ -1434,7 +1473,7 @@ fn focus(c: Ctl) {
 fn first_stop() {
     // Drawn with what was found, so its controls are known.
     with_app(view::render);
-    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x).map(|x| x.1)).flatten() {
+    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x && !matches!(x.1, Ctl::Info(_))).map(|x| x.1)).flatten() {
         focus(c);
     }
 }
@@ -1472,10 +1511,11 @@ fn key(vk: u32) -> bool {
         }
         0x26 | 0x28 => match i {
             Some(i) => {
-                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them.
+                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them, and to
+                // each "i".
                 let from = stops[i].0;
                 let edge = with(|s| s.view.x).unwrap_or(0.0);
-                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge)).copied().collect();
+                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge) && !matches!(s.1, Ctl::Info(_))).copied().collect();
                 if let Some(c) = nearest_row(&side, from, if vk == 0x26 { -1.0 } else { 1.0 }) {
                     focus(c);
                 }
@@ -1591,6 +1631,11 @@ fn press(hwnd: HWND, x: f32, y: f32) {
         return;
     }
     let h = hit_at(x, y);
+    with(|s| {
+        if h != s.ask_delete.map(Ctl::Button) {
+            s.ask_delete = None;
+        }
+    });
     // What opened the list of fonts closes it too.
     let open = with(|s| s.list.as_ref().map(|l| l.key)).flatten();
     let closes = matches!(h, Some(Ctl::Fonts(k)) if open == Some(k));
@@ -1871,6 +1916,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             LRESULT(0)
         }
+        // Holding a key down never counts as a second press.
+        WM_KEYDOWN if matches!(wparam.0, 0x0D | 0x20) && lparam.0 & (1 << 30) != 0 && with(|s| s.ask_delete.is_some()).unwrap_or(false) => LRESULT(0),
         WM_KEYDOWN => {
             with(|s| s.swallow = false);
             if key(wparam.0 as u32) { LRESULT(0) } else { unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) } }

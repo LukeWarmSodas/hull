@@ -859,6 +859,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_osd = d.take_osd;
             c.desktop_menu = d.desktop_menu;
         }
+        // Privacy collects controls from other pages. It has no settings of its own to reset.
+        "privacy" => {}
         "about" | "updates" => c.updates = d.updates,
         _ => return false,
     }
@@ -1235,7 +1237,12 @@ impl Config {
 
     /// Reads the subset of TOML described above. Pure.
     pub fn parse(text: &str) -> Config {
-        let mut c = Config::default();
+        Self::default().with_settings(text)
+    }
+
+    fn with_settings(mut self, text: &str) -> Config {
+        let c = &mut self;
+        let followed = c.follow_windows;
         let mut section = String::new();
         let mut sided = false;
         let mut screens = Vec::new();
@@ -1426,7 +1433,7 @@ impl Config {
             }
         }
         // Switched on by hand, without saying which of the two the look is.
-        if c.follow_windows && !sided {
+        if c.follow_windows && !followed && !sided {
             c.take_sides(true);
         }
         c.screens.extend(screens);
@@ -1435,7 +1442,7 @@ impl Config {
         if c.dock_edge == c.bar_edge {
             c.bar_edge = c.dock_edge.opposite();
         }
-        c
+        self
     }
 }
 
@@ -1472,6 +1479,8 @@ fn parse_list(v: &str) -> Vec<String> {
     out.push(item);
     out.iter().map(|s| unquote(s)).filter(|s| !s.is_empty()).collect()
 }
+
+pub mod portable;
 
 fn strip_comment(line: &str) -> &str {
     let mut in_str = false;
