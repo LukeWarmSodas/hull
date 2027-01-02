@@ -458,12 +458,18 @@ fn settings_pages() -> Vec<Step> {
         })();
         super::settings::open();
     })];
-    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("limits", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("about", 1)] {
+    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("limits", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("privacy", 3), ("about", 2)] {
         for k in 0..downs {
             v.push(step_(&[], move || super::settings::shot(id, k as f32 * 560.0)));
             v.push(step_(&[(Win::Settings, &format!("settings-{id}-{}", k + 1))], || {}));
         }
     }
+    // Layout for the last screen alone, when there are several.
+    v.push(step_(&[], || {
+        super::settings::shot("layout", 0.0);
+        super::settings::shot("screen:", 0.0);
+    }));
+    v.push(step_(&[(Win::Settings, "settings-layout-one-screen")], || {}));
     v.push(step_(&[], || {
         super::settings::close();
         look(|_| {})();

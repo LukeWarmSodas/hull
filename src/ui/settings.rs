@@ -553,6 +553,7 @@ pub fn shot(what: &str, at: f32) {
         Some(("focus", _)) => {
             with(|s| s.focus = Some(Ctl::Toggle("dock_auto_hide")));
         }
+        Some(("screen", _)) => act(Ctl::Display(layout::choices().len())),
         Some(("more", _)) => {
             go(P_LAYOUT, None);
             with(|s| s.more = true);
