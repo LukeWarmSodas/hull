@@ -810,6 +810,21 @@ fn match_of(name: &str, words: &str, q: &str) -> Option<u32> {
     apps::score(name, q).or_else(|| words.split(' ').filter(|w| !w.is_empty()).filter_map(|w| apps::score(w, q)).max().map(|s| s.saturating_sub(40)))
 }
 
+/// The same for a query with one slip of the fingers in it (`apps::slip`): less than `match_of` and `apps::score` ever give.
+fn slip_of(name: &str, words: &str, q: &str) -> Option<u32> {
+    let other = || words.split(' ').any(|w| apps::slip(w, q).is_some()).then_some(0);
+    apps::slip(name, q).or_else(other).map(|s| (s + 1) * 10)
+}
+
+/// How a name and its other words are held against a query: `match_of` or `slip_of`.
+type How = fn(&str, &str, &str) -> Option<u32>;
+
+/// What is found as it was typed, and when that is nothing, what is one slip from it.
+fn or_slipped(q: &str, found: impl Fn(How) -> Vec<(u32, Item)>) -> Vec<(u32, Item)> {
+    let v = found(match_of);
+    if v.is_empty() && apps::may_slip(q) { found(slip_of) } else { v }
+}
+
 /// What a page of Hull's settings is also looked for as.
 fn old_names(page: &str) -> &'static str {
     match page {
@@ -843,14 +858,48 @@ fn to_eject(q: &str) -> Vec<Item> {
     all.filter(|(l, _)| l.to_lowercase().contains(rest.trim())).map(|(l, d)| Item::Eject(d, format!("Eject {l}"))).collect()
 }
 
+/// The pages of Hull's settings and of Windows' for a query (small letters).
+fn pages(how: How, ql: &str) -> Vec<(u32, Item)> {
+    let mut v: Vec<(u32, Item)> = super::settings::PAGES.iter().filter_map(|(id, name, _)| how(&format!("Hull {name}"), &format!("{name} {}", old_names(id)), ql).map(|s| (s + 5, Item::Page(format!("Hull: {name}"), format!("hull:{id}"))))).collect();
+    v.extend(PAGES.iter().filter_map(|(name, uri, words)| how(name, words, ql).map(|s| (s, Item::Page(name.to_string(), uri.to_string())))));
+    v
+}
+
+fn commands(how: How, ql: &str) -> Vec<(u32, Item)> {
+    let found = commands::COMMANDS.iter().filter_map(|c| how(c.label, &format!("{} {} {}", c.id, c.group, commands::words(c.id)), ql).map(|s| (s, c)));
+    // Windows is asked about the few that are left.
+    found.filter(|(_, c)| commands::usable(c)).map(|(s, c)| (s, Item::Cmd(c))).collect()
+}
+
+/// The apps, files, commands and settings pages for what is typed (not nothing), the best first. `drives`: those to eject are in
+/// the list themselves.
+fn named(index: &[Entry], files: &[std::sync::Arc<find::Files>], q: &str, drives: bool) -> Vec<Item> {
+    const MOST: usize = 24;
+    let ql = q.to_lowercase();
+    // Commands and settings pages rank between apps (+150) and files (+0) of the same match quality.
+    let mut v: Vec<(u32, Item)> = find::search(index, files, q, MOST).into_iter().map(|(s, e)| (s, Item::Entry(e))).collect();
+    v.extend(commands(match_of, &ql).into_iter().filter(|(_, i)| !(drives && matches!(i, Item::Cmd(c) if c.id == "eject"))).map(|(s, i)| (s + 100, i)));
+    v.extend(pages(match_of, &ql).into_iter().map(|(s, i)| (s + 50, i)));
+    // Files alone, or nothing: a slip, maybe. What it gives is below all of them.
+    let slipped = if apps::may_slip(&ql) && v.iter().all(|(_, i)| matches!(i, Item::Entry(e) if !e.is_app)) { slipped(index, &ql) } else { Vec::new() };
+    let mut v = ranked(v, true);
+    v.truncate(MOST);
+    v.extend(slipped);
+    v
+}
+
+/// The few apps, commands and pages that are one slip of the fingers from `ql`, the best first.
+fn slipped(index: &[Entry], ql: &str) -> Vec<Item> {
+    let mut v: Vec<(u32, Item)> = index.iter().filter_map(|e| slip_of(&e.name, "", ql).map(|s| (s + 9, Item::Entry(e.clone())))).collect();
+    v.extend(commands(slip_of, ql).into_iter().map(|(s, i)| (s + 7, i)));
+    v.extend(pages(slip_of, ql));
+    let mut v = ranked(v, true);
+    v.truncate(6);
+    v
+}
+
 fn find(mode: Mode, q: &str) -> Vec<Item> {
     let ql = q.to_lowercase();
-    let pages = |ql: &str| -> Vec<(u32, Item)> {
-        let mut v: Vec<(u32, Item)> = super::settings::PAGES.iter().filter_map(|(id, name, _)| match_of(&format!("Hull {name}"), &format!("{name} {}", old_names(id)), ql).map(|s| (s + 5, Item::Page(format!("Hull: {name}"), format!("hull:{id}"))))).collect();
-        v.extend(PAGES.iter().filter_map(|(name, uri, words)| match_of(name, words, ql).map(|s| (s, Item::Page(name.to_string(), uri.to_string())))));
-        v
-    };
-    let commands = |ql: &str| -> Vec<(u32, Item)> { commands::COMMANDS.iter().filter(|c| commands::usable(c)).filter_map(|c| match_of(c.label, &format!("{} {} {}", c.id, c.group, commands::words(c.id)), ql).map(|s| (s, Item::Cmd(c)))).collect() };
     match mode {
         Mode::All => {
             let sum = calc::is_sum(q).then(|| calc::eval(q)).flatten().map(|v| Item::Calc(calc::show(v)));
@@ -861,21 +910,13 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
             out.extend(drives);
             out.extend(
                 with_app(|a| {
-                    let entries = find::search(&a.index, &a.files, q, if q.is_empty() { 400 } else { 24 });
-                    if ql.is_empty() {
-                        // All apps, A to Z.
-                        let mut all: Vec<Item> = entries.into_iter().map(|(_, e)| Item::Entry(e)).collect();
-                        all.sort_by_cached_key(|i| i.name().to_lowercase());
-                        return all;
+                    if !q.is_empty() {
+                        return named(&a.index, &a.files, q, any);
                     }
-                    // Commands and settings pages rank between apps (+150) and files (+0) of the same match quality.
-                    let mut scored: Vec<(u32, Item)> = entries.into_iter().map(|(s, e)| (s, Item::Entry(e))).collect();
-                    // With the drives in the list themselves.
-                    scored.extend(commands(&ql).into_iter().filter(|(_, i)| !(any && matches!(i, Item::Cmd(c) if c.id == "eject"))).map(|(s, i)| (s + 100, i)));
-                    scored.extend(pages(&ql).into_iter().map(|(s, i)| (s + 50, i)));
-                    let mut v = ranked(scored, true);
-                    v.truncate(24);
-                    v
+                    // All apps, A to Z.
+                    let mut all: Vec<Item> = find::search(&a.index, &a.files, "", 400).into_iter().map(|(_, e)| Item::Entry(e)).collect();
+                    all.sort_by_cached_key(|i| i.name().to_lowercase());
+                    all
                 })
                 .unwrap_or_default(),
             );
@@ -887,8 +928,8 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
             out
         }
         Mode::Add => to_add(q),
-        Mode::Commands => ranked(commands(&ql), !ql.is_empty()),
-        Mode::Settings => ranked(pages(&ql), !ql.is_empty()),
+        Mode::Commands => ranked(or_slipped(&ql, |how| commands(how, &ql)), !ql.is_empty()),
+        Mode::Settings => ranked(or_slipped(&ql, |how| pages(how, &ql)), !ql.is_empty()),
         Mode::Calc => calc::eval(q).map(|v| Item::Calc(calc::show(v))).into_iter().collect(),
         Mode::Files => with_app(|a| find::files_only(&a.files, q, 60)).unwrap_or_default().into_iter().map(Item::Entry).collect(),
         Mode::Windows => {
@@ -1740,6 +1781,49 @@ mod tests {
 #[cfg(test)]
 mod more_tests {
     use super::*;
+
+    /// Apps by these names, and files in a folder.
+    fn some(apps: &[&str], names: &[&str]) -> (Vec<Entry>, Vec<std::sync::Arc<find::Files>>) {
+        let apps = apps.iter().map(|n| Entry { name: n.to_string(), target: apps::Target::Packaged(format!("Pub.{}!App", n.replace(' ', ""))), is_app: true, link: None }).collect();
+        let mut f = find::Files::default();
+        let at = f.folder("C:\\x");
+        names.iter().for_each(|n| f.file(at, n));
+        (apps, vec![std::sync::Arc::new(f.done())])
+    }
+
+    fn names(v: &[Item]) -> Vec<&str> {
+        v.iter().map(Item::name).collect()
+    }
+
+    #[test]
+    fn a_slip_finds_what_was_meant_below_what_was_typed() {
+        let (apps, files) = some(&["Excel", "Google Chrome", "Spotify", "Exelon", "Notepad", "Node.js"], &["my exelon bill.pdf", "chorme.txt", "nots.md"]);
+        let first = |q: &str| names(&named(&apps, &files, q, false)).first().map(|s| s.to_string()).unwrap_or_default();
+        assert_eq!(["spotfy", "spotify", "chrome", "note"].map(first), ["Spotify", "Spotify", "Google Chrome", "Notepad"]);
+        // Files that have it as typed stay first, and are not guessed at themselves.
+        assert_eq!(names(&named(&apps, &files, "chorme", false)), ["chorme.txt", "Google Chrome"]);
+        assert!(!names(&named(&apps, &files, "notx", false)).contains(&"nots.md"));
+        // An app that has it as typed: nothing is guessed.
+        assert_eq!(names(&named(&apps, &files, "exel", false)), ["Exelon", "my exelon bill.pdf"]);
+        // Commands and settings pages too, also behind their own prefix.
+        assert!(names(&named(&[], &[], "blutooth", false)).contains(&"Bluetooth & devices"));
+        assert!(names(&find(Mode::Settings, "nigth light")).contains(&"Night light"));
+        assert!(names(&find(Mode::Commands, "screenshto")).iter().any(|n| n.starts_with("Screenshot")));
+        // Less than anything that is found as typed.
+        assert!(slip_of("Excel", "", "exel").unwrap() + 9 < 100);
+    }
+
+    /// `cargo test -- --ignored --nocapture how_long_a_letter`: what finding takes for one letter typed, with 400 apps and no files.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn how_long_a_letter_takes() {
+        let all: Vec<String> = (0..400).map(|i| format!("{} {} {i}", ["Visual Studio", "Chrome", "Excel", "Photo", "Sound"][i % 5], ["Tools", "Player", "Remote"][i % 3])).collect();
+        let (apps, files) = some(&all.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+        let best = |f: &dyn Fn()| (0..30).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
+        for q in ["c", "chr", "chrome", "chorme", "zzzzzz"] {
+            println!("'{q}': {:.2} ms", best(&|| { std::hint::black_box(named(&apps, &files, q, false)); }));
+        }
+    }
 
     #[test]
     fn addresses_are_told_from_files() {

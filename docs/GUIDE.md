@@ -408,6 +408,10 @@ Files anywhere else come from Windows' own index, a moment after you stop typing
 Windows' settings, under Searching Windows. The last row takes the words to the web in your browser; nothing is sent before
 you choose it. An address such as `github.com/vyeos` opens as one.
 
+**One slip of the fingers** is forgiven in the names of apps, commands and settings pages: `exel` and `spotfy` find Excel and
+Spotify. It may be a wrong letter, one too many, one missing, or two swapped, from four letters on and not in the first one.
+This is only tried when no app, command or page has it as you typed it, and what it finds is below the files that do.
+
 The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
 a click, a drag, a double click on a word.
 
