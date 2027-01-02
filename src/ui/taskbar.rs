@@ -2089,8 +2089,11 @@ fn on_mail() {
                     if let Some(x) = news.apps {
                         a.index = x;
                     }
-                    if let Some(x) = news.files {
+                    if let Some(x) = news.files.filter(|_| !crate::sys::index::paused()) {
                         a.files = x;
+                        if a.settings.shows_privacy() {
+                            gdi::invalidate(a.settings.hwnd);
+                        }
                     }
                     (first, a.files.iter().map(|f| f.len()).sum::<usize>())
                 })

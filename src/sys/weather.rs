@@ -65,7 +65,7 @@ pub fn sky(code: u32) -> (Sky, &'static str) {
 
 const MOST: usize = 1 << 20;
 
-fn ask(host: &str, path: &str) -> Result<J, String> {
+fn ask(host: web::Host<'_>, path: &str) -> Result<J, String> {
     let b = web::get(host, path, MOST).map_err(|e| e.to_string())?;
     J::parse(&String::from_utf8_lossy(&b)).ok_or_else(|| "the answer was not understood".into())
 }
@@ -74,7 +74,7 @@ fn ask(host: &str, path: &str) -> Result<J, String> {
 pub fn find(name: &str) -> Result<Place, String> {
     // Only the town is looked for; what follows a comma picks among those with the name.
     let (town, hint) = name.split_once(',').map(|(a, b)| (a.trim(), b.trim().to_lowercase())).unwrap_or((name.trim(), String::new()));
-    let j = ask("geocoding-api.open-meteo.com", &format!("/v1/search?name={}&count=10&language=en&format=json", web::escape(town)))?;
+    let j = ask(web::TOWNS, &format!("/v1/search?name={}&count=10&language=en&format=json", web::escape(town)))?;
     places(&j).into_iter().find(|(_, more)| hint.is_empty() || more.contains(&hint)).map(|(p, _)| p).ok_or_else(|| format!("no place called “{name}” was found"))
 }
 
@@ -97,7 +97,7 @@ pub fn now(p: &Place, fahrenheit: bool) -> Result<Weather, String> {
         p.at.1,
         if fahrenheit { "&temperature_unit=fahrenheit" } else { "" }
     );
-    read(&ask("api.open-meteo.com", &path)?).ok_or_else(|| "the answer was not understood".into())
+    read(&ask(web::FORECAST, &path)?).ok_or_else(|| "the answer was not understood".into())
 }
 
 /// Pure.

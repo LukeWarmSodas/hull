@@ -260,6 +260,18 @@ fn remove(ids: &[u64]) {
     changed();
 }
 
+impl Shelf {
+    /// How many files wait here.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+}
+
+/// Takes everything off it (Settings, after asking).
+pub fn empty() {
+    remove(&all());
+}
+
 /// Files that were moved or deleted meanwhile leave the shelf. Asked on a thread of its own: a drive can be slow to answer.
 fn look() {
     let all: Vec<(u64, String)> = with_app(|a| a.shelf.items.iter().map(|i| (i.id, i.path.clone())).collect()).unwrap_or_default();

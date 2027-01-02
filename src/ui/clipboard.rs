@@ -333,7 +333,8 @@ pub fn counts(a: &App) -> (usize, usize) {
 /// Deletes every entry, pinned ones too (Settings, after asking).
 pub fn delete_all() {
     with_app(|a| {
-        store::forget(a.clip.items.drain(..).map(|e| e.id).collect());
+        a.clip.items.clear();
+        store::forget_all();
         a.clip.refresh();
         redraw(a);
     });

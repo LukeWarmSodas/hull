@@ -779,6 +779,8 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.take_osd = d.take_osd;
             c.desktop_menu = d.desktop_menu;
         }
+        // Privacy collects controls from other pages. It has no settings of its own to reset.
+        "privacy" => {}
         "about" | "updates" => c.updates = d.updates,
         _ => return false,
     }

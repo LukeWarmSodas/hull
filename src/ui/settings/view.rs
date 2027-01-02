@@ -42,6 +42,9 @@ pub fn render(a: &mut App) {
     if a.settings.s.page == P_LIMITS || !a.settings.s.query.trim().is_empty() {
         (a.settings.s.accounts, a.settings.s.places) = (a.extras.limits.clone(), a.extras.places.clone());
     }
+    if a.settings.shows_privacy() {
+        super::privacy::count(a);
+    }
     let Settings { hwnd, surf, s } = &mut a.settings;
     let hwnd = *hwnd;
     if s.pres.gone() {
@@ -520,7 +523,7 @@ impl Page<'_> {
                 c.card(self.wide(y, h + LIP * 2.0), round::CARD, false, 0.0);
                 y += LIP;
             } else if !is_row && on_card {
-                y += LIP;
+                y += LIP + if matches!(row, Row::Note(_)) { 10.0 } else { 0.0 };
             }
             on_card = is_row;
             headed = matches!(row, Row::Head(_) | Row::From(..));
@@ -705,6 +708,7 @@ impl Page<'_> {
             Kind::Font => 220.0,
             Kind::Pick => 168.0,
             Kind::Button(label) => button_width(label),
+            Kind::Said(word) => draw::measure(word, &chip_text()) + 2.0,
             Kind::Place => {
                 let spots = model::spots_for(self.cfg.zone_of(s.key)).0;
                 seg_width(&model::HOSTS) + if spots.is_empty() { 0.0 } else { seg_width(spots) + 8.0 }
@@ -741,7 +745,7 @@ impl Page<'_> {
                 self.hits.push((r, Ctl::Info(what)));
                 x += 24.0;
             }
-            if !matches!(s.kind, Kind::Button(_)) && model::changed(self.cfg, what) {
+            if !matches!(s.kind, Kind::Button(_) | Kind::Said(_)) && model::changed(self.cfg, what) {
                 self.mark(c, x, cy, what);
             }
         }
@@ -834,6 +838,7 @@ impl Page<'_> {
                 self.add(r, ctl);
             }
             Kind::Button(label) => self.button(c, r, label, Ctl::Button(key), false),
+            Kind::Said(word) => c.text(word, r.x, r.y, r.w, r.h, &chip_text().color(theme::muted()).right()),
             Kind::Place => {
                 let z = cfg.zone_of(key);
                 let hosts = &model::HOSTS;

@@ -171,7 +171,7 @@ banners = true
 osd = true
 ```
 
-The Settings window has eleven pages:
+The Settings window has twelve pages:
 
 | Page | What is on it |
 |---|---|
@@ -185,6 +185,7 @@ The Settings window has eleven pages:
 | Search and tools | What search finds, the clipboard history, the colour picker |
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
 | System | What Hull replaces, its own menu on the desktop, starting at sign-in, the `hull` command, restart and quit |
+| Privacy | What Hull keeps on this PC, what goes online and what Hull reads from Windows |
 | Updates and about | Updates, and the settings file |
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
@@ -199,6 +200,17 @@ The Settings window has eleven pages:
 - **Keys**: Tab and the arrows go through everything, Space or Enter presses, left and right change a choice or a slider,
   Delete puts a setting back (or takes an item off), Ctrl+left and right move an item in the picture, Ctrl+Tab or
   Ctrl+1 to 9 change the page, Esc leaves the search, then the window.
+
+**Privacy** says what Hull keeps, what goes online and what Hull looks at, with the switches there. They are the same ones as
+on the other pages.
+
+- **What stays on this PC** is in `%LOCALAPPDATA%\Hull`: `clipboard` (saved copies, encrypted), `plans.json` (to-dos and your own
+  appointments), `timer.txt` (a timer that runs), `limits` (what AI tools told of their limits) and `shelf` (what was dragged
+  there and has no other place). Each has **Delete all**, which asks once more (**Really delete?**); Undo cannot bring it
+  back. Connected AI tools can send new reports. Files you made yourself in `limits`, and your own files on the shelf, stay.
+- **File names for the search** are in memory only. Deleted, they are not read again until Hull starts anew.
+- **What goes online** names every address: open-meteo.com for the weather, your calendars' own, GitHub for updates, and the
+  search engine your browser opens. Hull also asks a connected Claude Code for its limits, and that asks Anthropic.
 
 **Start when I sign in** (Settings > System) makes a task in Windows' Task Scheduler (`Hull_` and your account's number), which
 starts Hull as soon as you sign in. Windows starts the apps in Task Manager's "Startup apps" list only many seconds later, so
@@ -225,7 +237,7 @@ that does not come up within 45 seconds, or dies or hangs in its first 20, the c
 A card and Settings then say so, and that version is not put in again by itself.
 
 `hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
-`tools`, `shortcuts`, `system` and `about`. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
+`limits`, `tools`, `shortcuts`, `system`, `privacy` and `about`. Privacy has no reset of its own. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,
 `clipboard`, `picker`, `updates`), and so do the earlier names (`appearance`, `general`).
 
 ## Themes
