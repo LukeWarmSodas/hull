@@ -1136,7 +1136,7 @@ fn windows_away_check(dummy: HWND) {
 
 /// Drags the test window by its title bar to the top edge and lets go: Hull's edge snapping must maximize it.
 fn drag_to_top(dummy: HWND) {
-    focus(dummy);
+    let _ = focus(dummy) || click_to_front(dummy);
     let r = frame(dummy);
     let mut saved = POINT::default();
     unsafe {
@@ -1438,7 +1438,7 @@ fn takeover() {
             let _ = GetWindowRect(tb, &mut tbr);
         }
         // An auto-hidden dock (from the settings) gives the whole height to windows.
-        let auto = !ui::config::get().dock_reserves();
+        let auto = ask(|| ui::config::get().dock_reserves()) != Some(true);
         let want = if auto { unsafe { GetSystemMetrics(SM_CYSCREEN) } } else { tbr.top };
         check(
             "maximized windows stop at Hull's taskbar",
@@ -4718,6 +4718,7 @@ fn notes() {
                 std::thread::sleep(Duration::from_millis(60));
             }
         };
+        let _ = focus(dummy) || click_to_front(dummy);
         for (app, app_id, exe) in [("Character Map", "", "charmap.exe"), ("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "ApplicationFrameHost.exe")] {
             let window = || sys::tasks::list().into_iter().find(|t| if app == "Calculator" { t.title == app } else { t.exe.as_deref().is_some_and(|e| util::file_name(e).eq_ignore_ascii_case(exe)) }).map(|t| t.hwnd);
             if window().is_some() {
