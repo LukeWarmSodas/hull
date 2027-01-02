@@ -231,6 +231,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "todo" => icon::TODO,
         "in-use" => icon::SHIELD,
         "limits" => icon::GAUGE,
+        "usb" => icon::USB,
         _ => icon::SLIDERS,
     }
 }

@@ -57,7 +57,7 @@ pub const OLD_PAGES: [(&str, usize, Option<bool>); 12] = [
 /// What can be added to the bar and the dock, sorted for whoever looks through it: what is asked for most is first.
 pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
-    ("This PC", &["cpu", "gpu", "memory", "network", "disk", "battery", "in-use", "limits"]),
+    ("This PC", &["cpu", "gpu", "memory", "network", "disk", "usb", "battery", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
     ("Parts of Hull", &["search", "start", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
 ];

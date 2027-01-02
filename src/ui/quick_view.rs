@@ -49,6 +49,8 @@ const UPDATE_H: f32 = 48.0;
 const POWER_H: f32 = 36.0;
 /// A line in a large tile.
 const TILE_ROW: f32 = 30.0;
+/// A drive there, on two lines.
+const DRIVE_ROW: f32 = 42.0;
 /// The most lines in one.
 pub const MOST: usize = 4;
 
@@ -118,6 +120,9 @@ pub struct View {
     pub programs: sys::programs::Lists,
     pub program_pics: Vec<super::icons::Icon>,
     pub ending: Option<String>,
+    /// The USB drives, and how it stands with one that was to be let go of, by its number.
+    pub drives: Vec<sys::eject::Drive>,
+    pub drive_news: Option<(u32, extras::LettingGo)>,
     pub weather: Option<sys::weather::Weather>,
     /// A timer is there (running or held).
     pub timer: bool,
@@ -185,6 +190,7 @@ fn height_of(id: &str, s: Size, lines: usize) -> f32 {
         (Size::Full, "limits") => 46.0 + 24.0 * n + 8.0,
         (Size::Full, "volume") => 40.0 + GAP + TILE_ROW * n.min(3.0) + 8.0,
         (Size::Full, "mixer") => 44.0 + 32.0 * 4.0 + 6.0,
+        (Size::Full, "usb") => DRIVE_ROW * n + 8.0,
         (Size::Full, _) => 48.0 + TILE_ROW * n + 6.0,
     }
 }
@@ -246,6 +252,7 @@ pub fn lines(v: &View, id: &str) -> Option<usize> {
             "power" => v.power.is_some(),
             "battery" => v.snap.battery.is_some(),
             "mic" => v.mic.is_some(),
+            "usb" => !v.drives.is_empty(),
             _ => true,
         };
     // No taller than its list; with an empty one there is a sentence, on two lines.
@@ -254,6 +261,7 @@ pub fn lines(v: &View, id: &str) -> Option<usize> {
         "todo" => v.todos.len(),
         "event" => v.events.len(),
         "volume" => v.sound.outputs.len(),
+        "usb" => v.drives.len().max(1),
         _ => MOST,
     };
     shows.then_some(if n == 0 { 2 } else { n.min(MOST) })
@@ -321,6 +329,7 @@ fn about(id: &str) -> &'static str {
         "event" => "What is next in your calendar",
         "todo" => "What is left to do",
         "limits" => "What is left of an AI plan",
+        "usb" => "Opens and ejects what is plugged in",
         _ => "",
     }
 }
@@ -438,6 +447,7 @@ fn brief(v: &View, id: &str, sp: &Spec) -> String {
         "accessibility" => "Accessible",
         "event" => "No events",
         "limits" => "AI limits",
+        "usb" => "USB",
         "disk" => "Disk",
         "gpu" => "Graphics",
         _ => sp.label,
@@ -467,7 +477,7 @@ pub fn about_now(v: &View, id: &str) -> String {
     let sub = match id {
         "battery" => v.snap.battery.and_then(|b| b.percent.map(|p| format!("{p}%, {}", b.left_said().unwrap_or(sp.sub.clone())))).unwrap_or(sp.sub),
         "keyboard" => v.layout.as_ref().map(|l| l.language.clone()).unwrap_or(sp.sub),
-        "limits" | "disk" | "network" | "memory" | "gpu" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
+        "limits" | "disk" | "network" | "memory" | "gpu" | "usb" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
         _ => sp.sub,
     };
     if sub.is_empty() { sp.label.into() } else { format!("{}: {sub}", sp.label) }
@@ -721,6 +731,36 @@ fn graph(c: &mut draw::Canvas, r: R, g: &[f32]) {
     }
 }
 
+/// A USB drive: its name over what is free or how it stands, and what can be done with it.
+fn drive_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Act)>) {
+    use super::extras::LettingGo;
+    let Some(d) = v.drives.get(i) else { return };
+    let news = v.drive_news.as_ref().filter(|n| n.0 == d.number).map(|n| &n.1);
+    c.icon(icon::USB, r.x + 20.0, r.cy(), 17.0, theme::text_2(), 1.7);
+    let mut x = r.right() - 6.0;
+    // Nothing can be asked of one that is being let go of; one that was may still be in, as a card.
+    let acts: &[(Act, &str)] = match news {
+        Some(LettingGo::Asked) => &[],
+        Some(LettingGo::Done) => &[(Act::Drive(i), "Open")],
+        _ => &[(Act::DriveEject(i), "Eject"), (Act::Drive(i), "Open")],
+    };
+    for &(act, label) in acts {
+        let b = R::new(x - 50.0, r.cy() - 13.0, 50.0, 26.0);
+        pill(c, v, act, label, b, false, false);
+        hits.push((b, act));
+        x = b.x - 6.0;
+    }
+    let (said, col) = match news {
+        Some(LettingGo::Asked) => ("Letting go of it…".to_string(), theme::muted()),
+        Some(LettingGo::Done) => ("Can be taken out".into(), theme::muted()),
+        Some(LettingGo::Not(why)) => (why.clone(), theme::low()),
+        None => (d.room(), theme::muted()),
+    };
+    let t = R::new(r.x + 40.0, r.y, x - r.x - 42.0, r.h);
+    c.text(&d.label(), t.x, t.cy() - 19.5, t.w, 20.0, &Text::new(12.5, theme::text()).w(600));
+    fitted(c, &said, R::new(t.x, t.cy() - 1.5, t.w, 20.0), state_text().color(col));
+}
+
 /// One of the programs that use the most: its picture, its name and how much. Somebody was asked whether it is to end: a button that
 /// does.
 fn program_row(c: &mut draw::Canvas, v: &View, list: usize, k: usize, r: R, hits: &mut Vec<(R, Act)>) {
@@ -919,6 +959,17 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
         ("media", s) => media(c, v, r, s, hits),
         ("cpu" | "gpu" | "memory" | "disk" | "network", Size::Large) => load_tile(c, v, id, r, hits),
         ("weather" | "timer" | "todo" | "event" | "limits", Size::Full) => full_tile(c, v, id, r, hits),
+        ("usb", Size::Full) => {
+            c.card(r, round::CARD, false, 0.0);
+            if v.drives.is_empty() {
+                // Only while the controls are arranged.
+                name_and_state(c, "USB drives", "Here while one is plugged in", R::new(r.x + 44.0, r.y, r.w - 52.0, r.h));
+                c.icon(icon::USB, r.x + 24.0, r.cy(), 17.0, theme::text_2(), 1.7);
+            }
+            for i in 0..v.drives.len().min(MOST) {
+                drive_row(c, v, i, R::new(r.x + 4.0, r.y + 4.0 + i as f32 * DRIVE_ROW, r.w - 8.0, DRIVE_ROW), hits);
+            }
+        }
         ("mixer", Size::Full) => {
             c.card(r, round::CARD, false, 0.0);
             head_row(c, v, id, r, hits);
@@ -1315,6 +1366,8 @@ enum Row {
     Limit(usize, usize),
     /// Which limit of an account will not last.
     Lasts(usize),
+    /// A USB drive.
+    Drive(usize),
 }
 
 /// The readings that open, as `View::sel` names them: the first three have a list of programs.
@@ -1356,6 +1409,7 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Plan(a) => 24.0 + if *a > 0 { PLAN_GAP } else { 0.0 },
         Row::Limit(..) => 22.0,
         Row::Lasts(_) => 19.0,
+        Row::Drive(_) => DRIVE_ROW,
         _ => 32.0,
     }
 }
@@ -1480,6 +1534,12 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.push(Row::Note("Nothing to do.".into()));
             }
             out.push(Row::TodoDo);
+        }
+        Detail::Usb => {
+            out.extend((0..v.drives.len()).map(Row::Drive));
+            if v.drives.is_empty() {
+                out.push(Row::Note("No USB drive is in.".into()));
+            }
         }
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
@@ -1881,6 +1941,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Buttons => timer_buttons(c, v, R::new(r.x, r.y + 5.0, r.w, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
+        Row::Drive(i) => drive_row(c, v, *i, r, hits),
         Row::Plan(a) => {
             let Some(p) = v.limits.get(*a) else { return };
             let r = if *a > 0 { R::new(r.x, r.y + PLAN_GAP, r.w, r.h - PLAN_GAP) } else { r };
@@ -2251,6 +2312,8 @@ mod tests {
             programs: Default::default(),
             program_pics: Vec::new(),
             ending: None,
+            drives: Vec::new(),
+            drive_news: None,
             weather: None,
             timer: false,
             todos: Vec::new(),
@@ -2299,6 +2362,19 @@ mod tests {
         // Something that shows nothing now takes no room.
         let (q, _) = layout(&e, 0, 0.0, 0.0, 308.0, |id| (id != "volume").then_some(MOST));
         assert_eq!(q.len(), 6);
+    }
+
+    #[test]
+    fn usb_drives_take_room_only_while_one_is_in() {
+        let e = v(&["volume", "usb"]);
+        let of = |n: usize, editing| {
+            let v = View { drives: vec![Default::default(); n], editing, ..bare() };
+            layout(&e, 0, 0.0, 0.0, 308.0, |id| lines(&v, id)).1
+        };
+        let volume = layout(&v(&["volume"]), 0, 0.0, 0.0, 308.0, |_| Some(MOST)).1;
+        assert_eq!(of(0, false), volume);
+        // A line for each, as many as a tile has; the rest are on its page. Arranged, it can be taken hold of without one.
+        assert_eq!([of(1, false), of(2, false), of(9, false), of(0, true)].map(|y| y - volume - GAP - 8.0), [1.0, 2.0, 4.0, 1.0].map(|n| n * DRIVE_ROW));
     }
 
     #[test]

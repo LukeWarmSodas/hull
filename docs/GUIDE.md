@@ -89,7 +89,7 @@ style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
 # Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, gpu, memory,
-# disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# disk, network, battery, weather, timer, event, todo, in-use, limits, usb, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -293,6 +293,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
+| USB drives | How much is free on the USB drive that is in, or how many are in. Without one it takes no room. Its page is the same as in the control centre (see there) |
 | AI limits | How much of a plan is used, and when it will not last, in how long it is used up (see below) |
 
 **Now playing** is the song's cover, and beside it the title and who plays it: two lines on the dock, one on the bar, and only
@@ -394,6 +395,10 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   while the control centre is open. Windows lists networks only when its location
   setting allows desktop apps.
 - **Bluetooth**: scan, pair, connect, disconnect, forget. Connecting works for audio devices; others connect when used.
+- **USB drives**: while a USB stick, an external disk or a memory card is in, there is a line for each, with how much is free,
+  *Open* and *Eject*. They come and go as the drives do, within a second or two, and without one nothing is there and no room
+  is taken. When something on a drive is still in use, its line says so, and it stays in. A disk that is built in, and the one
+  Windows runs from, is never offered. A control centre you arranged yourself has it among the hidden controls: the pencil.
 - Also: app volumes and the output device, project, cast, keyboard layout, hotspot, microphone, screenshot, screen
   recording, colour picker, lock, battery, accessibility.
 - Right-click a control for its Windows settings page and its other choices.
@@ -447,7 +452,7 @@ Type a part of the name in the search, or give one a shortcut in Settings > Shor
 |---|---|
 | Force quit the app in front | Ends the program at once; what it has not saved is lost, so it wants Enter (or its shortcut) twice. Of the file manager only the window closes. An app that runs as administrator cannot be ended this way |
 | Switch sound output | The next of your speakers and headphones, in turn |
-| Eject a USB drive | Windows finishes writing and lets go of the drive, or Hull says that something on it is in use. With several in, the search lists them; `eject` and `usb` list them too |
+| Eject a USB drive | A USB drive or a memory card: Windows finishes writing and lets go of the drive, or Hull says that something on it is in use. With several in, the search lists them; `eject` and `usb` list them too |
 | Screenshot to text | Draw a box around some text: it is on the clipboard. Windows' own text recognition reads it on your PC, in the languages you have installed; no picture is kept. Esc or a right click leaves it |
 
 ## Search prefixes

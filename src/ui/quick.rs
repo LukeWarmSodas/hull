@@ -126,6 +126,9 @@ pub enum Act {
     Meter(usize),
     Program(usize),
     ProgramEnd,
+    /// A USB drive: shows what is on it, lets go of it.
+    Drive(usize),
+    DriveEject(usize),
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -149,6 +152,7 @@ pub enum Detail {
     Timer,
     Todo,
     Limits,
+    Usb,
 }
 
 impl Detail {
@@ -166,6 +170,7 @@ impl Detail {
             "timer" => Detail::Timer,
             "todo" => Detail::Todo,
             "limits" => Detail::Limits,
+            "usb" => Detail::Usb,
             _ => return None,
         })
     }
@@ -182,6 +187,7 @@ impl Detail {
             Detail::Timer => "Timer",
             Detail::Todo => "To-do list",
             Detail::Limits => "AI plan limits",
+            Detail::Usb => "USB drives",
         }
     }
     /// The way to Windows' own page.
@@ -199,6 +205,7 @@ impl Detail {
             Detail::Timer => "Clock app",
             Detail::Todo => "Calendar",
             Detail::Limits => "Add or remove accounts",
+            Detail::Usb => "USB settings",
         }
     }
     fn id(self) -> &'static str {
@@ -214,6 +221,7 @@ impl Detail {
             Detail::Timer => "timer",
             Detail::Todo => "todo",
             Detail::Limits => "limits",
+            Detail::Usb => "usb",
         }
     }
 }
@@ -231,6 +239,7 @@ pub fn settings_uri(id: &str) -> &'static str {
         "brightness" | "project" => "ms-settings:display",
         "volume" | "mic" => "ms-settings:sound",
         "mixer" => "ms-settings:apps-volume",
+        "usb" => "ms-settings:usb",
         "cast" => "ms-settings-connectabledevices:devicediscovery",
         "keyboard" => "ms-settings:regionlanguage",
         "hotspot" => "ms-settings:network-mobilehotspot",
@@ -587,6 +596,8 @@ fn used(c: &config::Config, id: &str) -> bool {
 /// slow one holds none of the others up.
 fn refresh_more() {
     let c = config::get();
+    // For what is free on them, which Windows does not tell.
+    super::extras::drives_opened();
     refresh_nets(false);
     refresh_devices();
     refresh_sound();
@@ -1523,6 +1534,15 @@ pub fn act(which: Act) {
             let path = with_app(|x| x.quick.armed.take().filter(|(w, t)| *w == which && std::time::Instant::now() < *t).and_then(|_| x.quick.ending.take())).flatten();
             if let Some(path) = path {
                 end_program(path);
+            }
+        }
+        Act::Drive(i) => {
+            close(false);
+            super::extras::open_drive(i);
+        }
+        Act::DriveEject(i) => {
+            if let Some(d) = with_app(|x| x.extras.drives.get(i).cloned()).flatten() {
+                super::commands::eject(d);
             }
         }
         Act::Dev(i) => {
@@ -2543,6 +2563,8 @@ fn view_of(a: &App) -> View {
         programs: a.extras.programs.clone(),
         program_pics: q.list_shown().map(|i| a.extras.programs[i].iter().map(|p| if p.picture.is_empty() { super::icons::Icon::None } else { super::icons::get(&p.picture, 32) }).collect()).unwrap_or_default(),
         ending: q.ending.clone().filter(|_| q.armed.is_some_and(|a| a.0 == Act::ProgramEnd)),
+        drives: a.extras.drives.clone(),
+        drive_news: a.extras.drive_news.clone(),
         weather: a.extras.weather.clone(),
         timer: a.extras.timer.is_some(),
         todos: a.extras.plans.todos.clone(),
@@ -2774,6 +2796,7 @@ fn control_of(act: Act) -> Option<&'static str> {
         Act::MediaPrev | Act::MediaToggle | Act::MediaNext | Act::Seek => "media",
         Act::Timer(_) | Act::TimerHold | Act::TimerMore | Act::TimerStop => "timer",
         Act::Todo(_) | Act::TodoAdd => "todo",
+        Act::Drive(_) | Act::DriveEject(_) => "usb",
         _ => return None,
     })
 }

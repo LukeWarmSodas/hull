@@ -909,13 +909,13 @@ fn extra_steps() -> Vec<Step> {
         (c.center, c.dock_right) = (vec![], list(&["bell", "island"]));
     })));
     v.push(step_(&[], || {
-        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "gpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "gpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
+        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "gpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "usb", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "gpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
         quick::toggle();
     }));
     for p in 0..4 {
         v.push(step_(&[(Win::Quick, &format!("extras-control-{}", p + 1))], move || quick::shot(None, "", p)));
     }
-    for (d, n) in [(Detail::Screens, "screens"), (Detail::Load, "load"), (Detail::Weather, "weather"), (Detail::Timer, "timer"), (Detail::Todo, "todo"), (Detail::Limits, "limits")] {
+    for (d, n) in [(Detail::Screens, "screens"), (Detail::Load, "load"), (Detail::Weather, "weather"), (Detail::Timer, "timer"), (Detail::Todo, "todo"), (Detail::Limits, "limits"), (Detail::Usb, "usb")] {
         v.push(step_(&[(Win::Quick, &format!("extras-page-{n}"))], move || quick::shot(Some(d), "", 0)));
     }
     v.push(step_(&[], || quick::shot(Some(Detail::Todo), "", 0)));

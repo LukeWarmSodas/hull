@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::draw::icon;
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::{
+    eject::Drive,
     ics::{Event, time_said},
     in_use::{self, InUse},
     limits::{self, Account},
@@ -55,6 +56,14 @@ pub struct Code {
     until: Instant,
 }
 
+/// How it stands with a drive that was to be let go of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LettingGo {
+    Asked,
+    Not(String),
+    Done,
+}
+
 #[derive(Default)]
 pub struct Extras {
     pub load: Load,
@@ -80,6 +89,11 @@ pub struct Extras {
     limits_asked: Option<Instant>,
     pub timer: Option<Timer>,
     pub code: Option<Code>,
+    /// The USB drives; they are as Windows last said; they are being read; and what was done with one, by its number.
+    pub drives: Vec<Drive>,
+    drives_known: bool,
+    drives_busy: bool,
+    pub drive_news: Option<(u32, LettingGo)>,
     /// Events that were spoken of already.
     reminded: Vec<(String, i64)>,
     /// When each is asked for again (None: now).
@@ -127,7 +141,7 @@ fn say(icon: &'static str, value: impl Into<String>) -> Tell {
 }
 
 /// The items this module knows.
-pub const ITEMS: [&str; 11] = ["cpu", "gpu", "memory", "disk", "network", "weather", "timer", "event", "todo", "in-use", "limits"];
+pub const ITEMS: [&str; 12] = ["cpu", "gpu", "memory", "disk", "network", "weather", "timer", "event", "todo", "in-use", "limits", "usb"];
 
 pub fn is_mine(id: &str) -> bool {
     ITEMS.contains(&id)
@@ -311,6 +325,17 @@ impl Extras {
                 let line = |what: &str, v: &[String]| if v.is_empty() { String::new() } else { format!("{what}: {}", v.join(", ")) };
                 let sub = [line("Microphone", &u.mic), line("Camera", &u.camera)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
                 Tell { sub, nothing: !u.any(), warn: true, ..say(if u.camera.is_empty() { icon::MIC } else { icon::CAMERA }, who) }
+            }
+            "usb" => {
+                let line = |d: &Drive| format!("{} on {}", d.room(), d.label());
+                let sub = self.drives.iter().map(line).collect::<Vec<_>>().join("\n");
+                match &self.drives[..] {
+                    [] => Tell { sub: "None is in".into(), nothing: true, ..say(icon::USB, "") },
+                    // Locked, it has its letter alone.
+                    [d] if d.total == 0 => Tell { sub, ..say(icon::USB, &d.root()[..2]) },
+                    [d] => Tell { level: Some((1.0 - d.free as f64 / d.total as f64) as f32), full: format!("free on {}", &d.root()[..2]), sub, ..say(icon::USB, load::size(d.free)) },
+                    all => Tell { sub, ..say(icon::USB, format!("{} drives", all.len())) },
+                }
             }
             _ => {
                 let worst = self.limits.iter().map(Account::worst).fold(0.0, f32::max);
@@ -524,6 +549,90 @@ fn set_in_use(u: InUse) {
     });
 }
 
+/// A drive came or went: they are read at the next second, where they have a place.
+pub fn drives_changed() {
+    with_app(|a| a.extras.drives_known = false);
+}
+
+/// Reads the USB drives, if something changed and they have a place on the bar, the dock or in the control centre.
+pub fn read_drives() {
+    let c = config::get();
+    let go = with_app(|a| {
+        let x = &mut a.extras;
+        let used = c.zone_of("usb").is_some() || c.controls.iter().any(|e| config::entry_id(e) == "usb");
+        let go = used && !x.drives_known && !x.drives_busy && !super::shots::active();
+        if go {
+            // What changes from now on is read again.
+            (x.drives_known, x.drives_busy) = (true, true);
+        }
+        go
+    });
+    if go != Some(true) {
+        return;
+    }
+    spawn("hull-drives", || {
+        let d = crate::sys::eject::drives();
+        ui_call(move || {
+            let new = with_app(|a| {
+                let x = &mut a.extras;
+                x.drives_busy = false;
+                let new = x.drives != d;
+                x.drives = d;
+                // One that is gone took its news with it: the next with its number is another.
+                let there = |n: u32| x.drives.iter().any(|d| d.number == n);
+                if x.drive_news.as_ref().is_some_and(|(n, how)| !there(*n) && *how != LettingGo::Asked) {
+                    x.drive_news = None;
+                }
+                if new {
+                    super::quick::redraw(a);
+                }
+                new
+            });
+            if new == Some(true) {
+                island::refit();
+            }
+        });
+    });
+}
+
+/// How it goes with a drive that is to be let go of: its row says so.
+pub fn letting_go(drive: u32, how: LettingGo) {
+    with_app(|a| {
+        a.extras.drive_news = Some((drive, how));
+        a.extras.drives_known = false;
+        super::quick::redraw(a);
+    });
+}
+
+/// "KINGSTON (E:) is in use: ..." → "In use: ...", in the drive's own row. Pure.
+pub fn without_name(e: &str, label: &str) -> String {
+    let Some(rest) = e.strip_prefix(label).and_then(|r| r.strip_prefix(" is ")) else { return e.to_string() };
+    let mut c = rest.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// The control centre opens: what was said last time is no news any more.
+pub fn drives_opened() {
+    with_app(|a| {
+        a.extras.drive_news.take_if(|n| n.1 != LettingGo::Asked);
+        a.extras.drives_known = false;
+    });
+    read_drives();
+}
+
+/// Shows what is on a drive.
+pub fn open_drive(i: usize) {
+    let root = with_app(|a| {
+        let d = a.extras.drives.get(i)?;
+        // Opened, it is in use again.
+        a.extras.drive_news.take_if(|n| n.0 == d.number);
+        Some(d.root())
+    });
+    if let Some(root) = root.flatten() {
+        super::opening::start("the drive", Default::default(), move || crate::sys::apps::run_program(&root, ""));
+    }
+}
+
 /// Once a second.
 pub fn tick() {
     let c = config::get();
@@ -540,6 +649,9 @@ pub fn tick() {
         return;
     };
     others &= !quiet;
+    if !quiet {
+        read_drives();
+    }
     if load && !quiet {
         follow_load(with_app(|a| want(|i| wanted(a, &c, i))).unwrap_or_default());
     }
@@ -1155,6 +1267,7 @@ pub fn shot() {
         };
         let hours = (0..24).map(hour).collect();
         x.weather = Some(Weather { degrees: 7, code: 2, daylight: true, days: vec![day(0, 2, 9, 3), day(1, 61, 8, 4), day(2, 3, 6, 1), day(3, 71, 1, -3), day(4, 0, 4, -2), day(5, 95, 5, 0)], hours, ahead: 0 });
+        x.drives = vec![Drive { number: 7, letters: "E".into(), name: "KINGSTON".into(), free: 14 << 30, total: 29 << 30, ..Default::default() }];
         x.plans = Plans {
             todos: [("Send the invoice", false), ("Book the train", false), ("Water the plants", true), ("Reply to Ana", false)].iter().map(|(t, d)| Todo { text: t.to_string(), done: *d }).collect(),
             own: vec![Own { title: "Design review".into(), start: now + 25, length: 45 }, Own { title: "Dentist".into(), start: (today + 1) * DAY + 900, length: 60 }, Own { title: "Lena's birthday".into(), start: (today + 2) * DAY, length: 0 }],
@@ -1227,6 +1340,25 @@ mod tests {
     }
 
     #[test]
+    fn usb_drives_say_what_is_free() {
+        let d = |letters: &str, name: &str, free: u64, total: u64| Drive { letters: letters.into(), name: name.into(), free: free << 30, total: total << 30, ..Default::default() };
+        let of = |drives| {
+            let t = Extras { drives, ..Default::default() }.tell("usb", true);
+            (t.value, t.full, t.sub)
+        };
+        let s = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(of(vec![d("E", "KINGSTON", 14, 29)]), s("14.0 GB", "free on E:", "14.0 GB free on KINGSTON (E:)"));
+        assert_eq!(of(vec![d("E", "", 0, 0)]), s("E:", "", "Locked or not formatted on USB drive (E:)"));
+        assert_eq!(of(vec![d("E", "A", 1, 2), d("F", "B", 2, 4)]), s("2 drives", "", "1.0 GB free on A (E:)\n2.0 GB free on B (F:)"));
+    }
+
+    #[test]
+    fn a_drives_row_does_not_say_its_name_twice() {
+        assert_eq!(without_name("KINGSTON (E:) is in use: close what is open on it", "KINGSTON (E:)"), "In use: close what is open on it");
+        assert_eq!(without_name("Windows does not know that drive", "KINGSTON (E:)"), "Windows does not know that drive");
+    }
+
+    #[test]
     fn a_limit_is_spoken_of_by_its_name() {
         let w = limits::Window { label: "5 h".into(), used: 0.92, resets: Some(7200), ..Default::default() };
         let a = Account { name: "Claude".into(), email: "ana.smith@mail.example".into(), windows: vec![w], ..Default::default() };
@@ -1270,7 +1402,7 @@ mod tests {
             assert!(!t.icon.is_empty());
             assert!(config::BAR_ITEMS.iter().any(|b| b.0 == id), "{id}");
         }
-        assert!(!x.tell("event", true).nothing && x.tell("in-use", true).nothing);
+        assert!(!x.tell("event", true).nothing && x.tell("in-use", true).nothing && x.tell("usb", true).nothing);
         assert!(!x.tell("weather", true).nothing, "it says what is missing");
     }
 

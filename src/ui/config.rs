@@ -288,7 +288,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 42] = [
+pub const BAR_ITEMS: [(&str, &str); 43] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -332,11 +332,12 @@ pub const BAR_ITEMS: [(&str, &str); 42] = [
     ("todo", "To-do list"),
     ("in-use", "Microphone and camera in use"),
     ("limits", "AI plan limits"),
+    ("usb", "USB drives"),
 ];
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 35] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -371,6 +372,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
     ("todo", MSL),
     ("in-use", SM),
     ("limits", MSL),
+    ("usb", MSL),
 ];
 
 const SML: &[Size] = &[Size::Small, Size::Medium, Size::Large];
@@ -466,7 +468,7 @@ const LM: &[Size] = &[Size::Large, Size::Medium];
 
 const MF: &[Size] = &[Size::Medium, Size::Small, Size::Full];
 
-pub const CONTROLS: [Control; 34] = [
+pub const CONTROLS: [Control; 35] = [
     ctl("wifi", "Wi-Fi", SMF),
     ctl("bluetooth", "Bluetooth", SMF),
     ctl("airplane", "Airplane", SM),
@@ -501,11 +503,12 @@ pub const CONTROLS: [Control; 34] = [
     ctl("event", "Next event", MF),
     ctl("todo", "To-do list", MF),
     ctl("limits", "AI limits", MF),
+    ctl("usb", "USB drives", &[Size::Full, Size::Medium, Size::Small]),
 ];
 
 /// What the control centre shows at first: the everyday controls on one page, the rest on a second.
-const CONTROLS_AT_FIRST: [&str; 21] = [
-    "wifi:m", "bluetooth:m", "airplane", "dnd", "dark:s", "awake:s", "power", "brightness", "volume", "media", "|", "mixer", "battery", "project", "cast", "keyboard", "hotspot", "mic", "screenshot", "record", "lock",
+const CONTROLS_AT_FIRST: [&str; 22] = [
+    "wifi:m", "bluetooth:m", "airplane", "dnd", "dark:s", "awake:s", "power", "brightness", "volume", "media", "usb", "|", "mixer", "battery", "project", "cast", "keyboard", "hotspot", "mic", "screenshot", "record", "lock",
 ];
 
 /// Where a new page of controls begins.
@@ -1257,6 +1260,12 @@ impl Config {
                     if c.controls.iter().map(|s| s.as_str()).eq(["wifi", "bluetooth", "airplane", "dnd", "dark", "awake", "nightlight", "hullsettings", "power", "brightness", "volume", "media"]) {
                         c.controls = Config::default().controls;
                     }
+                    // So do the USB drives where nothing was arranged. A file that names them among the controls was written by a
+                    // Hull that had them: who took them away does not get them back.
+                    let knew = text.lines().any(|l| l.trim_start().starts_with("# wifi, ") && l.split(", ").any(|c| c.trim() == "usb"));
+                    if !knew && c.controls.iter().map(|s| s.as_str()).eq(CONTROLS_AT_FIRST.into_iter().filter(|c| *c != "usb")) {
+                        c.controls = Config::default().controls;
+                    }
                 }
                 ("trackpad", "three_finger_click") if GESTURES.iter().any(|g| g.0 == s) => c.three_click = s,
                 ("trackpad", "four_finger_click") if GESTURES.iter().any(|g| g.0 == s) => c.four_click = s,
@@ -1691,6 +1700,22 @@ mod tests {
         for e in Config::default().controls {
             assert!(e == PAGE || control_entry(&e).is_some(), "{e}");
         }
+    }
+
+    #[test]
+    fn usb_drives_come_to_an_untouched_control_centre_once() {
+        let without = |c: &mut Config| c.controls.retain(|e| e != "usb");
+        let mut c = Config::default();
+        assert_eq!(Config::parse(&c.to_toml()).controls, c.controls);
+        without(&mut c);
+        let taken = c.to_toml();
+        assert_eq!(Config::parse(&taken).controls, c.controls, "taken away here");
+        // As a Hull before them wrote it.
+        let old = taken.replace(", usb\n", "\n");
+        assert!(old != taken && Config::parse(&old).controls == Config::default().controls);
+        // Arranged: nothing comes in by itself.
+        c.controls.retain(|e| e != "cast");
+        assert_eq!(Config::parse(&c.to_toml().replace(", usb\n", "\n")).controls, c.controls);
     }
 
     #[test]
