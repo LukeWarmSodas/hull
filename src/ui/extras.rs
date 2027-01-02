@@ -67,6 +67,9 @@ pub struct Extras {
     pub calendar_trouble: Option<String>,
     pub in_use: InUse,
     pub limits: Vec<Account>,
+    /// What was last said of them, and which of them were spoken of.
+    limits_said: String,
+    limits_watch: limits::Watch,
     /// Where Claude Code and Codex are on this PC, looked up when Settings or the page of the limits opens.
     pub places: Vec<limits::Place>,
     /// They are being asked for, and when they last were.
@@ -197,6 +200,28 @@ pub fn until(seconds: i64) -> String {
     if m >= 48 * 60 { format!("{} d", m / 1440) } else if m >= 60 { format!("{} h", (m + 30) / 60) } else { format!("{} min", m.max(1)) }
 }
 
+/// How long something lasts, as a guess is told: "4 min", "35 min", "1 h 30 min", "9 h", "3 d". Pure.
+pub fn about(seconds: i64) -> String {
+    let m = seconds.max(0) / 60;
+    match m {
+        0..10 => format!("{} min", m.max(1)),
+        10..58 => format!("{} min", (m + 2) / 5 * 5),
+        58..345 => match (m + 15) / 30 {
+            half if half % 2 == 0 => format!("{} h", half / 2),
+            half => format!("{} h 30 min", half / 2),
+        },
+        345..2880 => format!("{} h", (m + 30) / 60),
+        _ => format!("{} d", m / 1440),
+    }
+}
+
+/// "5 h: used up in about 35 min", for the limit of an account that will not last.
+pub fn lasts_said(a: &Account) -> Option<String> {
+    let (w, s) = a.runs_out(limits::unix_now())?;
+    let said = format!("used up in about {}", about(s));
+    Some(if w.label.is_empty() { format!("U{}", &said[1..]) } else { format!("{}: {said}", w.label) })
+}
+
 impl Extras {
     /// Everything on at some time between two: Hull's own and the others', in order.
     pub fn events(&self, from: i64, to: i64) -> Vec<Event> {
@@ -294,8 +319,15 @@ impl Extras {
                     who if !who.is_empty() && self.limits.iter().filter(|b| b.name == a.name).count() > 1 => who.split('@').next().unwrap_or("").to_string(),
                     _ => a.name.clone(),
                 };
-                let sub = self.limits.iter().map(|a| format!("{} {}", name(a), percent(a.worst()))).collect::<Vec<_>>().join(", ");
-                Tell { level: Some(worst), sub, warn: worst > 0.9, ..say(icon::GAUGE, percent(worst)) }
+                let mut sub = self.limits.iter().map(|a| format!("{} {}", name(a), percent(a.worst()))).collect::<Vec<_>>().join(", ");
+                // Each that will not last has a line of its own under that.
+                for a in &self.limits {
+                    if let Some(s) = lasts_said(a) {
+                        sub += &format!("\n{} {s}", name(a));
+                    }
+                }
+                let first = self.limits.iter().filter_map(|a| Some(a.runs_out(limits::unix_now())?.1)).min();
+                Tell { level: Some(worst), sub, full: first.map(|s| format!("out in {}", about(s))).unwrap_or_default(), warn: worst > 0.9, ..say(icon::GAUGE, percent(worst)) }
             }
         }
     }
@@ -307,6 +339,41 @@ impl Extras {
 fn wanted(a: &App, c: &config::Config, id: &str) -> bool {
     let listed = || c.controls.iter().any(|e| config::entry_id(e) == id);
     c.zone_of(id).is_some() || a.quick.pres.open && (listed() || a.quick.shows_page(id)) || a.settings.shows_controls() && listed() || id == "limits" && a.settings.shows_limits()
+}
+
+/// The limits were read: they show, and what there is to say of them is said.
+fn on_limits(v: Vec<Account>) {
+    let c = config::get();
+    let words = with_app(|a| {
+        let words = a.extras.limits_watch.hear(&v);
+        let changed = a.extras.limits != v;
+        a.extras.limits = v;
+        // Time goes on while the numbers stay.
+        let t = a.extras.tell("limits", c.clock_24h);
+        let said = t.full + &t.sub;
+        if changed || a.extras.limits_said != said {
+            a.extras.limits_said = said;
+            redraw(a, &["limits"]);
+        }
+        words.iter().filter(|_| c.limit_notes).filter_map(|w| limit_note(a.extras.limits.get(w.at.0)?, w, limits::unix_now())).collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    for (title, body) in words {
+        tell_user("limits", "AI limits", title, body);
+    }
+}
+
+/// The title and the words of a notification about a limit. Pure.
+fn limit_note(a: &Account, word: &limits::Word, now: i64) -> Option<(String, String)> {
+    let w = a.windows.get(word.at.1)?;
+    let whose = if w.label.is_empty() { a.title(false) } else { format!("{}, {}", a.title(false), w.label) };
+    let whose = if a.title(false).contains(&a.name) { whose } else { format!("{} {whose}", a.name) };
+    Some(if word.nearly {
+        let over = w.resets.map(|r| format!(", starts over in {}", until(r - now))).unwrap_or_default();
+        (format!("{whose}: nearly used up"), format!("{} used{over}", percent(w.used)))
+    } else {
+        (format!("{whose}: back"), "It has started over and can be used again".into())
+    })
 }
 
 /// A page about the limits opened, or an account came or went: what is known shows at once, and what is true now as soon as it
@@ -361,10 +428,11 @@ fn limits_anew(pressed: bool) {
             let (v, p) = (limits::read(c), limits::places(c));
             ui_call(move || {
                 with_app(|a| {
-                    (a.extras.limits, a.extras.places) = (v, p);
+                    a.extras.places = p;
                     a.extras.limits_busy &= !done;
                     redraw(a, &["limits"]);
                 });
+                on_limits(v);
             });
         };
         show(&c, false);
@@ -461,7 +529,8 @@ pub fn tick() {
         (
             LOADS.iter().any(|i| wanted(a, &c, i)),
             wanted(a, &c, "weather") && !c.weather_at.is_empty(),
-            wanted(a, &c, "limits"),
+            // To speak of them their files are read, as when they show; no program is asked for that.
+            wanted(a, &c, "limits") || c.limit_notes,
             !c.calendars.is_empty() && (wanted(a, &c, "event") || a.calendar.open || c.remind > 0),
         )
     }) else {
@@ -496,14 +565,7 @@ pub fn tick() {
         let choice = c.limits_choice();
         spawn("hull-limits", move || {
             let v = limits::read(&choice);
-            ui_call(move || {
-                with_app(|a| {
-                    if a.extras.limits != v {
-                        a.extras.limits = v;
-                        redraw(a, &["limits"]);
-                    }
-                });
-            });
+            ui_call(move || on_limits(v));
         });
     }
     if o {
@@ -703,7 +765,7 @@ pub fn calendars_again() {
     });
 }
 
-/// What Hull says on its own behalf, with one of its icons: `kind` is "timer", "event", "agent" or "code".
+/// What Hull says on its own behalf, with one of its icons: `kind` is "timer", "event", "agent", "limits" or "code".
 pub fn tell_user(kind: &str, app: &str, title: String, body: String) {
     super::popup::note(super::notif::Item { app: app.into(), title, body, app_id: format!("Hull.{kind}"), ..Default::default() });
 }
@@ -1022,6 +1084,12 @@ pub fn shot_code() {
     with_app(|a| a.extras.code = Some(Code { code: "482 913".into(), from: "Studio".into(), until: Instant::now() + Duration::from_secs(600) }));
 }
 
+/// A limit for a picture: told just now, and starting over in `h` hours.
+fn made_up(label: &str, used: f32, h: i64) -> limits::Window {
+    let now = limits::unix_now();
+    limits::Window { label: label.into(), used, resets: Some(now + h * 3600), length: Some(if label.ends_with('d') { 7 * 86_400 } else { 5 * 3600 }), told: Some(now) }
+}
+
 /// Screenshot mode: made-up readings, so that no picture shows real ones.
 pub fn shot() {
     let now = now();
@@ -1043,7 +1111,7 @@ pub fn shot() {
             todos: [("Send the invoice", false), ("Book the train", false), ("Water the plants", true), ("Reply to Ana", false)].iter().map(|(t, d)| Todo { text: t.to_string(), done: *d }).collect(),
             own: vec![Own { title: "Design review".into(), start: now + 25, length: 45 }, Own { title: "Dentist".into(), start: (today + 1) * DAY + 900, length: 60 }, Own { title: "Lena's birthday".into(), start: (today + 2) * DAY, length: 0 }],
         };
-        let w = |label: &str, used, h: i64| limits::Window { label: label.into(), used, resets: Some(limits::unix_now() + h * 3600) };
+        let w = made_up;
         let acc = |id: &str, name: &str, email: &str, plan: &str, windows| Account { id: id.into(), name: name.into(), email: email.into(), plan: plan.into(), windows };
         x.limits = vec![
             acc("claude-00000001.json", "Claude", "ana.smith@mail.example", "Max 5x", vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)]),
@@ -1067,7 +1135,7 @@ pub fn shot() {
 /// Six plans of five companies, for a picture.
 pub fn shot_five() {
     with_app(|a| {
-        let w = |label: &str, used, h: i64| limits::Window { label: label.into(), used, resets: Some(limits::unix_now() + h * 3600) };
+        let w = made_up;
         let acc = |id: &str, name: &str, email: &str, plan: &str, windows| Account { id: id.into(), name: name.into(), email: email.into(), plan: plan.into(), windows };
         a.extras.limits = vec![
             acc("claude-00000001.json", "Claude", "ana.smith@mail.example", "Max 5x", vec![w("5 h", 0.42, 2), w("7 d", 0.63, 70)]),
@@ -1084,6 +1152,41 @@ pub fn shot_five() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guess_is_told_as_one() {
+        let of = |m: i64| about(m * 60 + 20);
+        assert_eq!([0, 4, 33, 57, 59].map(of), ["1 min", "4 min", "35 min", "55 min", "1 h"]);
+        assert_eq!([80, 125, 340, 350, 2000, 4400].map(of), ["1 h 30 min", "2 h", "5 h 30 min", "6 h", "33 h", "3 d"]);
+    }
+
+    #[test]
+    fn a_plan_that_will_not_last_says_so() {
+        let mut x = Extras::default();
+        let now = limits::unix_now();
+        let w = |used, left: i64, told: i64| limits::Window { label: "5 h".into(), used, resets: Some(now + left * 60), length: Some(5 * 3600), told: Some(now - told * 60) };
+        let a = |w| Account { id: "a".into(), name: "Claude".into(), windows: vec![w], ..Default::default() };
+        // Three hours to go, four fifths used: half an hour more.
+        x.limits = vec![a(w(0.8, 180, 0))];
+        let t = x.tell("limits", true);
+        assert_eq!((t.value.as_str(), t.full.as_str(), t.sub.as_str()), ("80%", "out in 30 min", "Claude 80%\nClaude 5 h: used up in about 30 min"));
+        // It will, and one told of too long ago: nothing of it.
+        for lasts in [w(0.2, 180, 0), w(0.8, 180, 40)] {
+            x.limits = vec![a(lasts)];
+            let t = x.tell("limits", true);
+            assert!(t.full.is_empty() && !t.sub.contains('\n'), "{}", t.sub);
+        }
+    }
+
+    #[test]
+    fn a_limit_is_spoken_of_by_its_name() {
+        let w = limits::Window { label: "5 h".into(), used: 0.92, resets: Some(7200), ..Default::default() };
+        let a = Account { name: "Claude".into(), email: "ana.smith@mail.example".into(), windows: vec![w], ..Default::default() };
+        let (t, b) = limit_note(&a, &limits::Word { at: (0, 0), nearly: true }, 0).unwrap();
+        assert_eq!((t.as_str(), b.as_str()), ("Claude an•••@mail.example, 5 h: nearly used up", "92% used, starts over in 2 h"));
+        let a = Account { email: String::new(), name: "Codex".into(), ..a };
+        assert_eq!(limit_note(&a, &limits::Word { at: (0, 0), nearly: false }, 0).unwrap().0, "Codex, 5 h: back");
+    }
 
     #[test]
     fn an_hour_is_said_shortly() {

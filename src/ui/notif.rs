@@ -63,6 +63,7 @@ fn own_icon(app_id: &str) -> Option<&'static str> {
         "Hull.timer" => icon::TIMER,
         "Hull.event" => icon::CALENDAR,
         "Hull.agent" => icon::AGENT,
+        "Hull.limits" => icon::GAUGE,
         _ => return None,
     })
 }
@@ -585,6 +586,10 @@ pub fn open(item: &Item) -> bool {
         "Hull.timer" | "Hull.agent" => return true,
         "Hull.event" => {
             super::calendar::open();
+            return true;
+        }
+        "Hull.limits" => {
+            super::quick::toggle_detail("limits");
             return true;
         }
         _ => {}

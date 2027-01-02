@@ -68,6 +68,8 @@ pub struct Config {
     // [limits]
     /// Whose plan it is: the whole address, or only its beginning.
     pub limit_emails: bool,
+    /// A notification when one is nearly used up, and when it is back.
+    pub limit_notes: bool,
     /// More folders of Codex and Claude Code, for more accounts; and accounts that are not to show.
     pub limit_folders: Vec<String>,
     pub limits_off: Vec<String>,
@@ -588,6 +590,7 @@ impl Default for Config {
             calendars: Vec::new(),
             remind: 10,
             limit_emails: false,
+            limit_notes: false,
             limit_folders: Vec::new(),
             limits_off: Vec::new(),
             dock_attention: true,
@@ -747,7 +750,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.remind = d.remind;
         }
         // The accounts stay, as pinned apps do.
-        "limits" => c.limit_emails = d.limit_emails,
+        "limits" => (c.limit_emails, c.limit_notes) = (d.limit_emails, d.limit_notes),
         "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
@@ -968,6 +971,7 @@ impl Config {
         o += "\n[calendar]\n";
         o += &format!("calendars = {}   # .ics files or https addresses, only read\nremind = {}   # minutes before an event; 0: never\n", l(&self.calendars), self.remind);
         o += "\n[limits]\n";
+        o += &format!("tell = {}   # true: a notification when a limit is nearly used up, and when it is back\n", b(self.limit_notes));
         o += &format!("emails = {}   # true: whole addresses, not only how they begin\nfolders = {}   # more accounts: other folders of Codex or Claude Code\noff = {}   # accounts taken away\n", b(self.limit_emails), l(&self.limit_folders), l(&self.limits_off));
         o += "\n[dock]\n";
         o += &format!("auto_hide = {}\nhide_for_windows = {}   # with auto_hide, true: it stays out until a window lies where it is\n", b(self.dock_auto_hide), b(self.dock_hide_for_windows));
@@ -1176,6 +1180,7 @@ impl Config {
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
                 ("limits", "emails") => c.limit_emails = flag(),
+                ("limits", "tell") => c.limit_notes = flag(),
                 ("limits", "folders") => c.limit_folders = arr(),
                 ("limits", "off") => c.limits_off = arr(),
                 ("dock", "attention") => c.dock_attention = flag(),
@@ -1580,6 +1585,7 @@ mod tests {
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
         c.reverse_levels = true;
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
+        c.limit_notes = true;
         (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
         assert_eq!(Config::parse(&c.to_toml()), c);
     }

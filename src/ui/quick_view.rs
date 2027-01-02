@@ -733,6 +733,12 @@ fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R, from: f32) {
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
     let m = R::new(r.x + from, r.cy() - 2.5, r.w - from - 66.0, 5.0);
     meter(c, m, w.used, if warn { theme::low() } else { theme::accent() });
+    // How far its time is: more used than that is more than its share.
+    if let Some(g) = w.gone(sys::limits::unix_now()) {
+        let x = (m.x + m.w * g).clamp(m.x + 1.0, m.right() - 1.0);
+        c.rrect(x - 2.0, m.y - 2.0, 4.0, m.h + 4.0, 2.0, theme::solid());
+        c.rrect(x - 0.75, m.y - 2.0, 1.5, m.h + 4.0, 0.75, theme::text_2());
+    }
     c.text(&extras::percent(w.used), m.right(), r.y, 34.0, r.h, &Text::new(11.5, col).w(600).num().right());
     c.text(&resets, r.right() - 34.0, r.y, 34.0, r.h, &Text::new(10.5, theme::muted()).num().right());
 }
@@ -1240,6 +1246,8 @@ enum Row {
     /// An account with an AI plan; then its limits from the second number on, as many as go on a line.
     Plan(usize),
     Limit(usize, usize),
+    /// Which limit of an account will not last.
+    Lasts(usize),
 }
 
 /// The next hours: so many columns, each of so many hours.
@@ -1275,6 +1283,7 @@ fn row_h(v: &View, r: &Row) -> f32 {
         // A little air between two accounts.
         Row::Plan(a) => 24.0 + if *a > 0 { PLAN_GAP } else { 0.0 },
         Row::Limit(..) => 22.0,
+        Row::Lasts(_) => 19.0,
         _ => 32.0,
     }
 }
@@ -1395,6 +1404,7 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
             for (a, x) in v.limits.iter().enumerate() {
                 out.push(Row::Plan(a));
                 out.extend((0..x.windows.len()).step_by(limits_a_line(x, LIMITS_W)).map(|w| Row::Limit(a, w)));
+                out.extend(extras::lasts_said(x).map(|_| Row::Lasts(a)));
             }
             if v.limits.is_empty() {
                 out.push(Row::Note(match v.limit_waits {
@@ -1794,6 +1804,10 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             // Below each other, the meters start in one line.
             let from = if n == 1 { p.windows.iter().map(limit_name_w).fold(0.0, f32::max) } else { 0.0 };
             limit_pair(c, some, R::new(r.x + 8.0, r.y, r.w - 16.0, r.h), from);
+        }
+        Row::Lasts(a) => {
+            let said = v.limits.get(*a).and_then(extras::lasts_said).unwrap_or_default();
+            c.text(&said, r.x + 8.0, r.y, r.w - 16.0, r.h - 2.0, &Text::new(11.5, theme::text_2()).num());
         }
         Row::Lay(i) => {
             let Some(l) = v.layouts.get(*i) else { return };
@@ -2204,7 +2218,7 @@ mod tests {
             name: String::new(),
             email: String::new(),
             plan: String::new(),
-            windows: labels.iter().map(|l| sys::limits::Window { label: l.to_string(), used: 0.5, resets: None }).collect(),
+            windows: labels.iter().map(|l| sys::limits::Window { label: l.to_string(), used: 0.5, ..Default::default() }).collect(),
         };
         // In the list, and in the big tile.
         for w in [LIMITS_W, INNER - 44.0] {

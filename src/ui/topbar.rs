@@ -976,14 +976,15 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
         return if t.value.is_empty() { cx.one() } else { cx.one() + 14.0 };
     }
     let head = 30.0 + if t.value.is_empty() { 0.0 } else { steady(id, t) + 10.0 };
-    if size == Size::Medium {
-        return head;
-    }
     let full = draw::measure(&t.full, &more_t()).min(LONG);
+    if size == Size::Medium {
+        // That a plan will not last is worth the room in this size too.
+        return if id == "limits" && !t.full.is_empty() { head + full + 6.0 } else { head };
+    }
     match id {
         "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
         "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
-        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0,
+        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0 + if full > 0.0 { full + 6.0 } else { 0.0 },
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
     }
@@ -1045,6 +1046,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
             c.text(&extras::percent(*used), x + 21.0, slot.y, w + 8.0, slot.h, &word_t());
             x += 24.0 + w + 6.0;
         }
+        c.text(&t.full, x + 2.0, slot.y, slot.right() - x - 6.0, slot.h, &more_t());
         return;
     }
     small(c, slot.x + 15.0, slot.cy());
@@ -1062,7 +1064,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         c.text(&t.value, x, slot.y, w + 2.0, slot.h, &word_t().color(ink));
         x += w + 8.0;
     }
-    if size != Size::Large {
+    if size != Size::Large && id != "limits" {
         return;
     }
     let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, theme::accent().alpha(0.85));

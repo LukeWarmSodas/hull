@@ -245,6 +245,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
     match key {
         "clock_24h" => c.clock_24h,
         "limit_emails" => c.limit_emails,
+        "limit_notes" => c.limit_notes,
         "dock_auto_hide" => c.dock_auto_hide,
         "bar_auto_hide" => c.bar_auto_hide,
         "dock_hide_for_windows" => c.dock_hide_for_windows,
@@ -283,6 +284,7 @@ pub fn flip(c: &mut Config, key: &str) {
     let v = match key {
         "clock_24h" => &mut c.clock_24h,
         "limit_emails" => &mut c.limit_emails,
+        "limit_notes" => &mut c.limit_notes,
         "dock_auto_hide" => &mut c.dock_auto_hide,
         "bar_auto_hide" => &mut c.bar_auto_hide,
         "dock_hide_for_windows" => &mut c.dock_hide_for_windows,
@@ -792,6 +794,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 v.push(Row::Note("None yet. Add one below, and how much of its plan is used shows here, on the bar and in the control centre."));
             }
             v.push(toggle("limit_emails", "Show whole email addresses", "Off: only how they begin, enough to tell your accounts apart. The eye in the AI limits panel is the same switch.", "ai limits email address privacy hide mask account"));
+            v.push(toggle("limit_notes", "Tell me when one is nearly used up", "A notification at nine tenths of a limit, and one when it is back. Nobody is asked more often for it.", "ai limits notification warn used up back reset"));
             v.push(Row::Head("Add an account"));
             v.extend(others.into_iter().map(Row::Found));
             v.extend((0..c.limits_off.len()).filter(|i| c.limits_off[*i] != limits::CODEX).map(Row::Gone));
@@ -967,8 +970,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
-        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 86] = [
+        "reverse_levels", "desktop_menu", "limit_emails", "limit_notes", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",

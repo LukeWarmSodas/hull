@@ -10,13 +10,16 @@
 //! - **Anything else**: a file in `%LOCALAPPDATA%\Hull\limits` like
 //!   `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": 1798761600}]}`.
 //!
+//! How long a limit runs comes with it (Claude Code's and Codex's) or stands in its file as `"minutes"`; only then can Hull say
+//! whether it will last.
+//!
 //! Two accounts of one program each have a folder of their own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
 
 use std::path::{Path, PathBuf};
 
 use crate::cli::json::J;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     /// "5 h", "7 d", or what its file calls it.
     pub label: String,
@@ -24,6 +27,32 @@ pub struct Window {
     pub used: f32,
     /// When it starts over, in seconds since 1970.
     pub resets: Option<i64>,
+    /// From one start to the next, in seconds (None: not known).
+    pub length: Option<i64>,
+    /// When the program said how much is used.
+    pub told: Option<i64>,
+}
+
+impl Window {
+    /// How much of its time is over, 0 to 1. None: it does not say, or has not begun. Pure.
+    pub fn gone(&self, now: i64) -> Option<f32> {
+        let (end, long) = (self.resets?, self.length.filter(|l| *l > 0)?);
+        (now < end).then(|| ((now - (end - long)) as f32 / long as f32).clamp(0.0, 1.0))
+    }
+
+    /// In how many seconds it is used up, if it goes on being used as it was so far. None: it lasts until it starts over, or
+    /// nobody can say: just begun, used up already, or the numbers are too old to go by. Pure.
+    pub fn runs_out(&self, now: i64) -> Option<i64> {
+        /// Before this part of its time is over a few questions say nothing; and numbers older than that are old.
+        const PART: i64 = 20;
+        let (end, long, told) = (self.resets?, self.length.filter(|l| *l > 0)?, self.told?);
+        let went = told.min(now) - (end - long);
+        if now >= end || went < long / PART || now - told > long / PART || self.used <= 0.0 || self.used >= 1.0 {
+            return None;
+        }
+        let at = end - long + (went as f64 / self.used as f64).round() as i64;
+        (at < end).then(|| (at - now).max(0))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,6 +103,11 @@ impl Account {
         }
     }
 
+    /// The limit that is used up first, and in how many seconds (None: all last as far as anybody can say). Pure.
+    pub fn runs_out(&self, now: i64) -> Option<(&Window, i64)> {
+        self.windows.iter().filter_map(|w| Some((w, w.runs_out(now)?))).min_by_key(|w| w.1)
+    }
+
     /// "5 h 17%, 7 d 90%".
     pub fn said(&self) -> String {
         self.windows.iter().map(|w| format!("{} {:.0}%", w.label, w.used * 100.0).trim_start().to_string()).collect::<Vec<_>>().join(", ")
@@ -114,17 +148,25 @@ fn length(minutes: f64) -> String {
 /// A limit that has started over since is unused. Pure.
 fn window(label: String, percent: f64, resets: Option<i64>, now: i64) -> Window {
     let over = resets.is_some_and(|r| r <= now);
-    Window { label, used: if over { 0.0 } else { (percent / 100.0).clamp(0.0, 1.0) as f32 }, resets: resets.filter(|_| !over) }
+    Window { label, used: if over { 0.0 } else { (percent / 100.0).clamp(0.0, 1.0) as f32 }, resets: resets.filter(|_| !over), ..Default::default() }
+}
+
+/// What Claude Code calls its limits, how Hull does, and how long they run.
+const CLAUDE: [(&str, &str, Option<i64>); 3] = [("five_hour", "5 h", Some(5 * 3600)), ("seven_day", "7 d", Some(7 * 86_400)), ("spend_limit", "Spend", None)];
+
+/// Limits written down before Hull knew how long they run. Pure.
+fn claude_length(label: &str) -> Option<i64> {
+    CLAUDE.iter().find(|c| c.1 == label)?.2
 }
 
 /// What Claude Code gives its status line. Pure.
 pub fn claude(j: &J, now: i64) -> Option<Account> {
     let r = j.get("rate_limits")?;
-    let windows: Vec<Window> = [("five_hour", "5 h"), ("seven_day", "7 d"), ("spend_limit", "Spend")]
+    let windows: Vec<Window> = CLAUDE
         .iter()
-        .filter_map(|(k, label)| {
+        .filter_map(|(k, label, length)| {
             let w = r.get(k)?;
-            Some(window(label.to_string(), w.get("used_percentage")?.num()?, w.get("resets_at").and_then(J::num).map(|n| n as i64), now))
+            Some(Window { length: *length, ..window(label.to_string(), w.get("used_percentage")?.num()?, w.get("resets_at").and_then(J::num).map(|n| n as i64), now) })
         })
         .collect();
     (!windows.is_empty()).then(|| Account { id: "claude.json".into(), name: "Claude".into(), windows, ..Default::default() })
@@ -135,8 +177,10 @@ fn codex(text: &str, written: i64, now: i64) -> Option<Account> {
     let j = text.lines().rev().filter(|l| l.contains("\"rate_limits\"")).find_map(|l| {
         let j = J::parse(l)?;
         let r = j.get("payload").and_then(|p| p.get("rate_limits")).or_else(|| j.get("rate_limits"))?.clone();
-        (r.get("primary").is_some() || r.get("secondary").is_some()).then_some(r)
+        let at = j.get("timestamp").and_then(J::str).and_then(moment);
+        (r.get("primary").is_some() || r.get("secondary").is_some()).then_some((r, at))
     })?;
+    let (j, at) = j;
     let windows: Vec<Window> = ["primary", "secondary"]
         .iter()
         .filter_map(|k| {
@@ -144,7 +188,8 @@ fn codex(text: &str, written: i64, now: i64) -> Option<Account> {
             let n = |k: &str| w.get(k).and_then(J::num);
             // Older versions said in how long, not when.
             let resets = n("resets_at").map(|t| t as i64).or_else(|| n("resets_in_seconds").map(|s| written + s as i64));
-            Some(window(length(n("window_minutes").unwrap_or(300.0)), n("used_percent")?, resets, now))
+            let long = n("window_minutes");
+            Some(Window { length: long.map(|m| m as i64 * 60), told: Some(at.unwrap_or(written)), ..window(length(long.unwrap_or(300.0)), n("used_percent")?, resets, now) })
         })
         .collect();
     let plan = j.get("plan_type").and_then(J::str).map(|p| plan_name(p, "")).unwrap_or_default();
@@ -164,7 +209,9 @@ fn own(id: &str, j: &J, now: i64) -> Option<Account> {
                 _ => used,
             };
             let resets = w.get("resets_at").and_then(|r| r.num().map(|n| n as i64).or_else(|| super::when::date(r.str()?).map(|d| d * 86_400)));
-            Some(window(w.get("label").and_then(J::str).unwrap_or("").to_string(), percent, resets, now))
+            let label = w.get("label").and_then(J::str).unwrap_or("").to_string();
+            let long = w.get("minutes").and_then(J::num).map(|m| (m * 60.0) as i64).or_else(|| claude_length(&label).filter(|_| is_claude(id)));
+            Some(Window { length: long, ..window(label, percent, resets, now) })
         })
         .collect();
     let s = |k: &str| j.get(k).and_then(J::str).unwrap_or("").to_string();
@@ -173,7 +220,7 @@ fn own(id: &str, j: &J, now: i64) -> Option<Account> {
 }
 
 fn to_json(a: &Account) -> J {
-    let w = a.windows.iter().map(|w| J::obj([("label", J::s(&w.label)), ("used", J::N((w.used as f64 * 1000.0).round() / 10.0)), ("resets_at", J::opt(w.resets, |r| J::N(r as f64)))])).collect();
+    let w = a.windows.iter().map(|w| J::obj([("label", J::s(&w.label)), ("used", J::N((w.used as f64 * 1000.0).round() / 10.0)), ("resets_at", J::opt(w.resets, |r| J::N(r as f64))), ("minutes", J::opt(w.length, |l| J::N((l / 60) as f64)))])).collect();
     J::obj([("name", J::s(&a.name)), ("email", J::s(&a.email)), ("plan", J::s(&a.plan)), ("windows", J::A(w))])
 }
 
@@ -232,7 +279,7 @@ pub fn signed(mut a: Account, folder: &Path) -> Account {
     a
 }
 
-/// Writes an account down (`hull limits claude`), if it says something new.
+/// Writes an account down (`hull limits claude`). The file's time says when it was told, also when it says nothing new.
 pub fn keep(a: &Account) -> std::io::Result<()> {
     // Before Hull told accounts apart there was one file.
     if a.id != "claude.json" {
@@ -241,7 +288,7 @@ pub fn keep(a: &Account) -> std::io::Result<()> {
     let p = folder().join(&a.id);
     let text = to_json(a).to_string();
     if std::fs::read_to_string(&p).is_ok_and(|t| t == text) {
-        return Ok(());
+        return std::fs::File::options().write(true).open(&p)?.set_modified(std::time::SystemTime::now());
     }
     std::fs::create_dir_all(folder())?;
     // Several sessions may write at once.
@@ -654,6 +701,11 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// When a file was written, in seconds since 1970.
+fn written(p: &Path) -> Option<i64> {
+    Some(std::fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+
 /// Every account there is something about: by company, those of one beside each other.
 pub fn read(c: &Choice) -> Vec<Account> {
     let now = unix_now();
@@ -665,7 +717,9 @@ pub fn read(c: &Choice) -> Vec<Account> {
         if c.off.contains(&id) {
             continue;
         }
-        let a = std::fs::read_to_string(&p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&id, &j, now));
+        let mut a = std::fs::read_to_string(&p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&id, &j, now));
+        let written = written(&p);
+        a.iter_mut().flat_map(|a| &mut a.windows).for_each(|w| w.told = written);
         // Written before Hull told accounts apart: it is of whoever is signed in.
         out.extend(a.map(|a| if id == "claude.json" { signed(a, &claude_folder()) } else { a }).inspect(|a| {
             if a.id != id {
@@ -705,11 +759,11 @@ fn answer(line: &str, now: i64) -> Option<Result<Vec<Window>, String>> {
     let j = J::parse(line)?;
     let r = j.get("response").filter(|_| j.get("type").and_then(J::str) == Some("control_response"))?;
     let limits = r.get("response").and_then(|r| r.get("rate_limits"));
-    let v: Vec<Window> = [("five_hour", "5 h"), ("seven_day", "7 d")]
+    let v: Vec<Window> = CLAUDE[..2]
         .iter()
-        .filter_map(|(k, label)| {
+        .filter_map(|(k, label, length)| {
             let w = limits?.get(k)?;
-            Some(window(label.to_string(), w.get("utilization")?.num()?, w.get("resets_at").and_then(J::str).and_then(moment), now))
+            Some(Window { length: *length, ..window(label.to_string(), w.get("utilization")?.num()?, w.get("resets_at").and_then(J::str).and_then(moment), now) })
         })
         .collect();
     Some(if v.is_empty() { Err("Claude Code told no limits".into()) } else { Ok(v) })
@@ -782,6 +836,43 @@ pub fn refresh(c: &Choice) -> Result<(), String> {
         }
     }
     r
+}
+
+/// Which limits somebody was told of: that one is nearly used up, and that it is back, each once.
+#[derive(Debug, Default)]
+pub struct Watch(Vec<(String, bool)>);
+
+/// A limit to speak of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    /// Its account's and its own place in what was read.
+    pub at: (usize, usize),
+    /// Nearly used up; else it can be used again.
+    pub nearly: bool,
+}
+
+impl Watch {
+    /// What to say now that these were read. How things stand when a limit is first seen is no news. Pure.
+    pub fn hear(&mut self, all: &[Account]) -> Vec<Word> {
+        /// Nearly used up from here on, and back only well below it: a number that goes to and fro is told of once.
+        const NEARLY: f32 = 0.9;
+        const BACK: f32 = 0.5;
+        let mut out = Vec::new();
+        for (a, x) in all.iter().enumerate() {
+            for (i, w) in x.windows.iter().enumerate() {
+                let key = format!("{}\n{}", x.id, w.label);
+                match self.0.iter_mut().find(|k| k.0 == key) {
+                    None => self.0.push((key, w.used >= NEARLY)),
+                    Some((_, nearly)) if !*nearly && w.used >= NEARLY || *nearly && w.used < BACK => {
+                        *nearly = !*nearly;
+                        out.push(Word { at: (a, i), nearly: *nearly });
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        out
+    }
 }
 
 /// What agents tell: `hull agent` reads it from their hooks.
@@ -929,7 +1020,8 @@ mod tests {
         assert_eq!(seen, [("Gemini 7 d", 62.0, Some(1_783_324_232)), ("Gemini 5 h", 750.0, Some(1_783_000_600)), ("Claude GPT 7 d", 1000.0, None)], "what is left, told as what is used");
         assert_eq!((a.plan.as_str(), a.title(false).as_str()), ("Pro", "Antigravity, a•••@b.example"));
         assert!(is_antigravity(&a.id) && !is_claude(&a.id) && !a.id.contains("ana") && is_antigravity("antigravity.json") && !is_antigravity("antigravity-mine.json"), "{}", a.id);
-        assert_eq!(antigravity(&j, 1_790_000_000).unwrap().windows[0], Window { label: "Gemini 7 d".into(), used: 0.0, resets: None }, "started over since");
+        assert_eq!(antigravity(&j, 1_790_000_000).unwrap().windows[0], Window { label: "Gemini 7 d".into(), ..Default::default() }, "started over since");
+        assert!(a.windows.iter().all(|w| w.gone(1_783_000_000).is_none() && w.runs_out(1_783_000_000).is_none()), "it does not say how long they run");
         let back = own(&a.id, &to_json(&a), 1_783_000_000).unwrap();
         assert_eq!((back.name, back.email, back.windows.len()), (a.name, a.email, 3), "written down and read again");
         for none in ["{}", r#"{"quota":{}}"#, r#"{"quota":null}"#, r#"{"quota":{"credits":{"remaining_amount":4}}}"#] {
@@ -967,13 +1059,91 @@ mod tests {
     fn claude_and_codex_are_read() {
         let j = J::parse(r#"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":2000},"seven_day":{"used_percentage":80,"resets_at":500},"spend_limit":null}}"#).unwrap();
         let a = claude(&j, 1000).unwrap();
-        assert_eq!(a.windows, [Window { label: "5 h".into(), used: 0.235, resets: Some(2000) }, Window { label: "7 d".into(), used: 0.0, resets: None }], "the second started over");
+        assert_eq!(a.windows, [Window { label: "5 h".into(), used: 0.235, resets: Some(2000), length: Some(18_000), told: None }, Window { label: "7 d".into(), length: Some(604_800), ..Default::default() }], "the second started over");
         assert_eq!(own("claude.json", &to_json(&a), 1000).unwrap(), a, "written down and read again");
         assert_eq!(claude(&J::parse(r#"{"model":{}}"#).unwrap(), 0), None);
         let lines = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":12.0,\"window_minutes\":299,\"resets_at\":5000},\"secondary\":{\"used_percent\":40.0,\"window_minutes\":10080,\"resets_in_seconds\":60}}}}\n{\"payload\":{\"rate_limits\":null}}\n{\"cut off \"rate_limits\"";
         let c = codex(lines, 1000, 1000).unwrap();
         assert_eq!(c.windows.iter().map(|w| (w.label.as_str(), w.resets)).collect::<Vec<_>>(), [("5 h", Some(5000)), ("7 d", Some(1060))]);
         assert_eq!(c.worst(), 0.4);
+        assert_eq!(c.windows.iter().map(|w| (w.length, w.told)).collect::<Vec<_>>(), [(Some(17_940), Some(1000)), (Some(604_800), Some(1000))]);
+        // A line with a time of its own goes by that, not by when the file was last written.
+        let line = r#"{"timestamp":"1970-01-01T00:10:00.5Z","payload":{"rate_limits":{"primary":{"used_percent":12.0,"resets_at":5000}}}}"#;
+        let w = &codex(line, 1000, 1000).unwrap().windows[0];
+        assert_eq!((w.label.as_str(), w.length, w.told), ("5 h", None, Some(600)), "how long it runs is not guessed");
+        // Written down by a Hull that did not know it yet.
+        let old = J::parse(r#"{"name":"Claude","windows":[{"label":"5 h","used":10},{"label":"Spend","used":10}]}"#).unwrap();
+        let of = |id: &str| own(id, &old, 0).unwrap().windows.iter().map(|w| w.length).collect::<Vec<_>>();
+        assert_eq!((of("claude.json"), of("budget.json")), (vec![Some(18_000), None], vec![None, None]));
+    }
+
+    const H: i64 = 3600;
+
+    /// A limit of five hours that began at 0.
+    fn five(used: f32, told: i64) -> Window {
+        Window { label: "5 h".into(), used, resets: Some(5 * H), length: Some(5 * H), told: Some(told) }
+    }
+
+    #[test]
+    fn whether_a_limit_lasts() {
+        let at = |used, now| five(used, now).runs_out(now);
+        // Half of it in an hour: the other half in one more. In three hours: just as long, and it starts over before that.
+        assert_eq!((at(0.5, H), at(0.5, 3 * H)), (Some(H), None));
+        assert_eq!(at(0.8, 2 * H), Some(H / 2));
+        // Used exactly as fast as its time goes: it lasts.
+        assert_eq!(at(0.5, 5 * H / 2), None);
+        // Just begun: nobody can say. From a twentieth of its time on, somebody can.
+        assert_eq!((at(0.5, 0), at(0.5, H / 4 - 1)), (None, None));
+        assert!(at(0.5, H / 4).is_some());
+        // Just before its end, with little left or a lot.
+        assert!(at(0.999, 5 * H - 60).is_some_and(|s| s < 60) && at(0.9, 5 * H - 60).is_none());
+        // Nothing used, and all of it: there is nothing to foretell.
+        assert_eq!((at(0.0, 2 * H), at(1.0, 2 * H)), (None, None));
+        // Started over since.
+        assert_eq!((at(0.8, 5 * H), at(0.8, 9 * H)), (None, None));
+    }
+
+    #[test]
+    fn old_numbers_foretell_nothing() {
+        // Told two hours in; a quarter of an hour later they still count, and the time since is taken off.
+        let w = five(0.8, 2 * H);
+        assert_eq!(w.runs_out(2 * H + 600), Some(H / 2 - 600));
+        assert_eq!(w.runs_out(2 * H + H / 4 + 1), None);
+        // All but used up when it was told: by now it is.
+        assert_eq!(five(0.99, 2 * H).runs_out(2 * H + 600), Some(0));
+        assert_eq!(Window { told: None, ..w.clone() }.runs_out(2 * H), None);
+        assert_eq!(Window { length: None, ..w.clone() }.runs_out(2 * H), None);
+        assert_eq!(Window { resets: None, ..w }.runs_out(2 * H), None);
+    }
+
+    #[test]
+    fn how_much_of_its_time_is_over() {
+        let w = five(0.5, 0);
+        assert_eq!([0, 5 * H / 2, 5 * H - 1].map(|t| w.gone(t).map(|g| (g * 100.0).round())), [Some(0.0), Some(50.0), Some(100.0)]);
+        assert_eq!((w.gone(5 * H), w.gone(-H)), (None, Some(0.0)), "over, and a clock that is wrong");
+        assert_eq!((Window { length: None, ..w.clone() }.gone(0), Window { resets: None, ..w }.gone(0)), (None, None));
+        let a = Account { windows: vec![five(0.5, H), five(0.9, H), five(0.1, H)], ..Default::default() };
+        assert_eq!(a.runs_out(H).map(|r| r.0.used), Some(0.9), "the one that ends the work first");
+    }
+
+    #[test]
+    fn a_limit_is_spoken_of_once() {
+        let mut w = Watch::default();
+        let mut hear = |used: &[f32]| w.hear(&[Account { id: "a".into(), windows: used.iter().enumerate().map(|(i, u)| Window { label: i.to_string(), used: *u, ..Default::default() }).collect(), ..Default::default() }]).iter().map(|w| (w.at.1, w.nearly)).collect::<Vec<_>>();
+        // How it stood when Hull started is no news.
+        assert_eq!(hear(&[0.3, 0.95]), []);
+        assert_eq!(hear(&[0.89, 0.97]), []);
+        assert_eq!(hear(&[0.91, 1.0]), [(0, true)]);
+        // To and fro, and on: not again.
+        for u in [0.89, 0.93, 0.7, 1.0] {
+            assert_eq!(hear(&[u, 1.0]), []);
+        }
+        // Started over: back, once.
+        assert_eq!(hear(&[0.0, 1.0]), [(0, false)]);
+        assert_eq!(hear(&[0.2, 1.0]), []);
+        // A limit that was not there for a while is not new.
+        assert_eq!(hear(&[]), []);
+        assert_eq!(hear(&[0.95, 0.1]), [(0, true), (1, false)]);
     }
 
     #[test]

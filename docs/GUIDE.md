@@ -124,6 +124,7 @@ calendars = []           # .ics files or https addresses, only read
 remind = 10              # minutes before an appointment; 0: never
 
 [limits]
+tell = false             # true: a notification when a limit is nearly used up, and when it is back
 emails = false           # true: whole addresses of AI accounts, not only how they begin
 folders = []             # more accounts: other folders of Codex or Claude Code
 off = []                 # accounts taken away
@@ -292,7 +293,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
-| AI limits | How much of a plan is used (see below) |
+| AI limits | How much of a plan is used, and when it will not last, in how long it is used up (see below) |
 
 **Now playing** is the song's cover, and beside it the title and who plays it: two lines on the dock, one on the bar, and only
 the cover in the small size and at a side of the screen. The large size adds buttons for the song before, pause and the next
@@ -320,6 +321,13 @@ Claude Code, Codex and Antigravity tell Hull themselves; it reads no key.
 The limits are asked for anew each time their panel or their page in Settings opens, and by the button in the panel.
 Claude Code answers that itself, signed in as it is, without a model: nothing of the plan is used. Codex cannot be
 asked this way; what it last wrote is read again. Nor is Antigravity: its limits are those that came with its last answer.
+
+**Whether it lasts**: a mark on each line shows how much of the limit's time is over, so a line past its mark is used faster than
+time goes. When a limit will be used up before it starts over, if it goes on as it did so far, the panel, the item and its tip
+say in about how long ("5 h: used up in about 35 min"); while it will last, nothing is said. There is no such guess in the first
+twentieth of a limit's time, nor from numbers older than that (a quarter of an hour for five hours). It needs how long a limit
+runs, which Claude Code and Codex tell and Antigravity does not. **Tell me when one is nearly used up** (Settings, off at first)
+sends a notification at 90% and one when the limit is back; nobody is asked more often for it.
 
 Accounts are added and removed in Settings, under **AI limits**. Each shows its company's logo, how its email address begins
 (the eye in the panel shows all of it) and its plan.
@@ -353,6 +361,7 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   `notify = ["hull", "agent"]`.
 - **Anything else** can write a file into `%LOCALAPPDATA%\Hull\limits`, such as
   `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200}]}`. **Make a file** puts an example there.
+  With `"resets_at"` (seconds since 1970, or a day) and `"minutes"`, how long it runs, it has the mark and the guess too.
 
 ## Names and keys
 
