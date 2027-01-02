@@ -219,6 +219,11 @@ pub fn read(ids: &[String], most: usize) -> Vec<Group> {
         if raw.is_empty() && recent {
             found.push(documents(id, 2));
         }
+        if id == EXPLORER {
+            let pinned = pinned_folders();
+            found.iter_mut().for_each(|g| g.2.retain(|i| !pinned.iter().any(|p| p.what == i.what)));
+            found.insert(0, ("Pinned".into(), false, pinned));
+        }
         found.sort_by_key(|g| g.1);
         let n = share(&found.iter().map(|g| (g.1, g.2.len())).collect::<Vec<(bool, usize)>>(), most);
         let out: Vec<Group> = found
@@ -232,6 +237,32 @@ pub fn read(ids: &[String], most: usize) -> Vec<Group> {
         }
     }
     Vec::new()
+}
+
+/// What Explorer's list is kept under.
+pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
+
+/// The folders pinned in Explorer, which its list has first. Windows keeps them with those it opens most often.
+fn pinned_folders() -> Vec<Item> {
+    const PINNED: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x30C8EEF4_A832_41E2_AB32_E3C3CA28FD29), pid: 4 };
+    let all = || unsafe {
+        let quick: IShellItem = SHCreateItemFromParsingName(windows::core::w!("shell:::{3936E9E4-D92C-4EEE-A85A-BC16D5EA0819}"), None)?;
+        let each: IEnumShellItems = quick.BindToHandler(None, &BHID_EnumItems)?;
+        let mut out = Vec::new();
+        let mut one = [None];
+        while each.Next(&mut one, None).is_ok() && let Some(i) = one[0].take() {
+            if i.cast::<IShellItem2>().and_then(|i| i.GetBool(&PINNED)).is_ok_and(|b| b.as_bool()) {
+                out.extend(item_of(&i));
+            }
+        }
+        windows::core::Result::Ok(out)
+    };
+    all().unwrap_or_default()
+}
+
+fn item_of(i: &IShellItem) -> Option<Item> {
+    let name = |how| unsafe { i.GetDisplayName(how) }.ok().map(take).filter(|s| !s.is_empty());
+    Some(Item { name: name(SIGDN_NORMALDISPLAY)?, what: What::File(name(SIGDN_DESKTOPABSOLUTEPARSING)?) })
 }
 
 /// A heading, whether the items are tasks, and the items.
@@ -249,11 +280,7 @@ fn documents(id: &str, known: u32) -> Found {
         let all: IObjectArray = lists.GetList(if known == 1 { ADLT_FREQUENT } else { ADLT_RECENT }, 12)?;
         (0..all.GetCount()?).map(|i| all.GetAt::<windows::core::IUnknown>(i)).collect::<windows::core::Result<Vec<_>>>()
     };
-    let items = items().unwrap_or_default().into_iter().filter_map(|i| {
-        let i: IShellItem = i.cast().ok()?;
-        let name = |how| unsafe { i.GetDisplayName(how) }.ok().map(take).filter(|s| !s.is_empty());
-        Some(Item { name: name(SIGDN_NORMALDISPLAY)?, what: What::File(name(SIGDN_DESKTOPABSOLUTEPARSING)?) })
-    });
+    let items = items().unwrap_or_default().into_iter().filter_map(|i| item_of(&i.cast().ok()?));
     (if known == 1 { "Frequent" } else { "Recent" }.into(), false, items.collect())
 }
 
@@ -315,17 +342,68 @@ fn target(l: &IShellLinkW) -> Option<String> {
     Some(util::from_wide(&b)).filter(|s| !s.is_empty())
 }
 
-/// An item's picture: the one the app gave it, else its program's or file's.
-pub fn picture(what: &What) -> Option<Picture> {
+/// An item's picture: the one the app gave it, else its program's or file's. `store`: the ID of the Store app it is from.
+pub fn picture(what: &What, store: Option<&str>) -> Option<Picture> {
     const SIZE: i32 = 48;
     let of = |p: &str| super::tasks::file_picture(&if super::apps::classify(p) == super::apps::Target::Packaged(p.into()) { format!("shell:AppsFolder\\{p}") } else { p.to_string() }, SIZE);
     match what {
-        What::File(f) => of(f),
+        // One that is gone, or on a disk that is, still has its kind's.
+        What::File(f) => of(f).or_else(|| of_kind(f)),
         What::Link(b) => {
             let l = load(b)?;
-            given(&l, SIZE).or_else(|| of(&target(&l)?))
+            store.and_then(|id| packed(&l, id, SIZE as u32)).or_else(|| given(&l, SIZE)).or_else(|| of(&target(&l)?))
         }
     }
+}
+
+/// What Windows shows for files with such a name.
+fn of_kind(file: &str) -> Option<Picture> {
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+    let mut info = SHFILEINFOW::default();
+    let ok = unsafe { SHGetFileInfoW(&HSTRING::from(util::file_name(file)), FILE_ATTRIBUTE_NORMAL, Some(&mut info), std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES) };
+    (ok != 0 && !info.hIcon.is_invalid()).then(|| Picture::icon(info.hIcon))
+}
+
+/// `System.AppUserModel`: the picture a shortcut in such a list has, and the folder a Store app is in.
+const fn of_the_app(pid: u32) -> PROPERTYKEY {
+    PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid }
+}
+const LOGO: PROPERTYKEY = of_the_app(29);
+const PLACE: PROPERTYKEY = of_the_app(15);
+
+/// The picture a Store app gave its shortcut, which lies in the app's own folder (Terminal's: one for each of its shells).
+fn packed(l: &IShellLinkW, id: &str, size: u32) -> Option<Picture> {
+    let named = || {
+        let (mut b, mut at) = ([0u16; 1024], 0);
+        unsafe { l.GetIconLocation(&mut b, &mut at) }.ok().map(|_| util::from_wide(&b))
+    };
+    let inside = |s: String| inside(&s).map(str::to_string);
+    let path = text(l, &LOGO).and_then(inside).or_else(|| named().and_then(inside))?;
+    let folder = unsafe {
+        let app: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(format!("shell:AppsFolder\\{id}")), None).ok()?;
+        PathBuf::from(take(app.GetString(&PLACE).ok()?))
+    };
+    let file = folder.join(path);
+    let names = std::fs::read_dir(file.parent()?).ok()?.flatten().filter_map(|e| e.file_name().into_string().ok());
+    let name = largest(file.file_name()?.to_str()?, names)?;
+    let image = super::image::from_file(file.with_file_name(name).to_str()?, size)?;
+    super::image::to_icon(&image).map(Picture::icon)
+}
+
+/// Where in an app's folder `ms-appx:///a/b.png` is. None: another address, or one that leads out of it. Pure.
+fn inside(uri: &str) -> Option<&str> {
+    let path = uri.strip_prefix("ms-appx:///")?;
+    (!path.is_empty() && !path.contains([':', '\\']) && path.split('/').all(|p| !p.is_empty() && p != "..")).then_some(path)
+}
+
+/// Of `names`, the largest form of the picture `name` ("a.png": also "a.scale-200.png"); not those for contrast themes. Pure.
+fn largest(name: &str, names: impl Iterator<Item = String>) -> Option<String> {
+    let (stem, end) = name.rsplit_once('.')?;
+    let scale = |n: &str| {
+        let form = n.get(..stem.len()).filter(|s| s.eq_ignore_ascii_case(stem)).and_then(|_| n[stem.len()..].strip_suffix(end))?.strip_suffix('.')?;
+        if form.is_empty() { Some(100) } else { form.strip_prefix(".scale-")?.parse::<u32>().ok() }
+    };
+    names.filter_map(|n| Some((scale(&n)?, n))).max().map(|x| x.1)
 }
 
 /// The icon a shortcut names.
@@ -425,6 +503,33 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_in_the_apps_folder() {
+        assert_eq!(inside("ms-appx:///ProfileIcons/{61c5}.png"), Some("ProfileIcons/{61c5}.png"));
+        for no in ["ms-appx:///", "ms-appx:///../x.png", "ms-appx:///a//b.png", r"ms-appx:///a\..\b.png", "ms-appx:///C:/x.png", "https://a/b.png", r"C:\a.ico"] {
+            assert_eq!(inside(no), None, "{no}");
+        }
+        let all = || ["a.scale-100.png", "a.scale-200.png", "a.scale-400_contrast-black.png", "ab.scale-400.png", "a.scale-400.ico", "b.png"].into_iter().map(String::from);
+        assert_eq!(largest("A.png", all()).as_deref(), Some("a.scale-200.png"));
+        assert_eq!(largest("b.png", all()).as_deref(), Some("b.png"));
+        assert_eq!(largest("c.png", all()), None);
+    }
+
+    #[test]
+    fn what_is_pinned_in_explorer_is_a_folder() {
+        crate::util::with_mta(|| {
+            for i in pinned_folders() {
+                // A drive of a cloud may be away.
+                assert!(matches!(&i.what, What::File(f) if f.starts_with("::{") || !std::path::Path::new(f).is_file()));
+            }
+        });
+    }
+
+    #[test]
+    fn a_file_that_is_gone_has_its_kinds_picture() {
+        assert!(of_kind(r"X:\no such folder\notes.txt").is_some());
+    }
+
+    #[test]
     fn a_list_is_found_by_the_apps_id() {
         // As Windows names them; the capitals do not matter.
         assert_eq!(file_of("Microsoft.Windows.Explorer"), "f01b4d95cf55d32a.customDestinations-ms");
@@ -507,6 +612,6 @@ mod tests {
         assert_eq!((item.name.as_str(), &item.what), ("Private window", &What::Link(bytes.clone())));
         let (program, said, dir) = told(&load(&bytes).unwrap()).unwrap();
         assert!(program.eq_ignore_ascii_case(&exe) && said == args && dir == r"C:\", "{program} {dir} {}", said.len());
-        assert!(picture(&item.what).is_some());
+        assert!(picture(&item.what, None).is_some());
     }
 }

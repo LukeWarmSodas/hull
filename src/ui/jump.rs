@@ -43,7 +43,7 @@ fn ids_of(key: &str, window: Option<&str>, index: &[App], own: impl Fn(&str) -> 
         v.push(key.to_string());
     } else {
         if util::file_name(key).eq_ignore_ascii_case("explorer.exe") {
-            v.push("Microsoft.Windows.Explorer".into());
+            v.push(jumplist::EXPLORER.into());
         }
         // Started without arguments: with some, it is something else the program can do.
         let named = index.iter().filter(|e| e.link.as_ref().is_some_and(|(p, args)| args.is_empty() && p.eq_ignore_ascii_case(key)));
@@ -76,8 +76,9 @@ pub fn ask(key: &str, window: Option<&str>, index: &[App]) {
         let groups = jumplist::read(&ids, MOST);
         let whats: Vec<_> = groups.iter().flat_map(|g| &g.items).map(|i| i.what.clone()).collect();
         super::ui_call(move || came(n, groups));
+        let store = ids.iter().find(|id| matches!(apps::classify(id), Target::Packaged(_)));
         for (i, what) in whats.iter().enumerate() {
-            let p = jumplist::picture(what);
+            let p = jumplist::picture(what, store.map(String::as_str));
             super::ui_call(move || pictured(n, i, p));
         }
     });
@@ -87,7 +88,8 @@ fn came(n: u32, groups: Vec<Group>) {
     let late = ASKED.with_borrow_mut(|a| {
         let a = a.as_mut().filter(|a| a.n == n)?;
         a.pictures = vec![None; groups.iter().map(|g| g.items.len()).sum()];
-        let e = entries_of(&groups, &a.pictures);
+        // Hull's own "New window" is there already.
+        let e = entries_of(&groups, &a.pictures, false);
         a.groups = Some(groups);
         a.menu.filter(|_| !e.is_empty()).map(|m| (m, e))
     });
@@ -107,23 +109,40 @@ fn pictured(n: u32, i: usize, p: Option<Picture>) {
     }
 }
 
-/// The groups as rows, each under its heading. Pure.
-fn entries_of(groups: &[Group], pictures: &[Option<Option<Picture>>]) -> Vec<Entry> {
+/// What Hull's menus call it, and many an app.
+pub const NEW_WINDOW: &str = "New window";
+
+fn is_new(label: &str) -> bool {
+    label.eq_ignore_ascii_case(NEW_WINDOW)
+}
+
+/// The groups as rows, each under its heading. `new`: with the app's own "New window". Pure.
+fn entries_of(groups: &[Group], pictures: &[Option<Option<Picture>>], new: bool) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut i = 0;
     for g in groups {
-        out.push(Entry::Head(g.head.clone()));
+        let at = out.len();
         for item in &g.items {
-            out.push(Entry::Own { id: FIRST + i as u32, label: item.name.clone(), picture: pictures.get(i).cloned().flatten() });
+            if new || !is_new(&item.name) {
+                out.push(Entry::Own { id: FIRST + i as u32, label: item.name.clone(), picture: pictures.get(i).cloned().flatten() });
+            }
             i += 1;
+        }
+        if out.len() > at {
+            out.insert(at, Entry::Head(g.head.clone()));
         }
     }
     out
 }
 
-/// What is there of this app's list by now.
-pub fn entries(key: &str) -> Vec<Entry> {
-    ASKED.with_borrow(|a| a.as_ref().filter(|a| a.key == key).and_then(|a| Some(entries_of(a.groups.as_ref()?, &a.pictures))).unwrap_or_default())
+/// Whether the app has a "New window" of its own among these: Hull's would be there twice.
+pub fn has_new(entries: &[Entry]) -> bool {
+    entries.iter().any(|e| matches!(e, Entry::Own { label, .. } if is_new(label)))
+}
+
+/// What is there of this app's list by now. `new`: with the app's own "New window".
+pub fn entries(key: &str, new: bool) -> Vec<Entry> {
+    ASKED.with_borrow(|a| a.as_ref().filter(|a| a.key == key).and_then(|a| Some(entries_of(a.groups.as_ref()?, &a.pictures, new))).unwrap_or_default())
 }
 
 /// The menu that was opened shows them: what comes late goes there.
@@ -168,15 +187,20 @@ mod tests {
     fn each_group_stands_under_its_heading() {
         let item = |s: &str| Item { name: s.into(), what: What::File(s.into()) };
         let groups = [Group { head: "Recent".into(), items: vec![item("a"), item("b")] }, Group { head: "Tasks".into(), items: vec![item("c")] }];
-        let said: Vec<String> = entries_of(&groups, &[])
-            .iter()
-            .map(|e| match e {
-                Entry::Head(s) => s.to_string(),
-                Entry::Own { id, label, .. } => format!("{id} {label}"),
-                _ => String::new(),
-            })
-            .collect();
-        assert_eq!(said, ["Recent", "1000 a", "1001 b", "Tasks", "1002 c"]);
-        assert!(entries_of(&[], &[]).is_empty(), "an app without a list has the menu it had");
+        let said = |e: &[Entry]| -> Vec<String> {
+            e.iter()
+                .map(|e| match e {
+                    Entry::Head(s) => s.to_string(),
+                    Entry::Own { id, label, .. } => format!("{id} {label}"),
+                    _ => String::new(),
+                })
+                .collect()
+        };
+        assert_eq!(said(&entries_of(&groups, &[], true)), ["Recent", "1000 a", "1001 b", "Tasks", "1002 c"]);
+        assert!(entries_of(&[], &[], true).is_empty(), "an app without a list has the menu it had");
+        // "New window" is there once: the app's own, or Hull's when that is there first. The numbers stay.
+        let groups = [Group { head: "Tasks".into(), items: vec![item("New Window")] }, Group { head: "More".into(), items: vec![item("a")] }];
+        assert!(has_new(&entries_of(&groups, &[], true)));
+        assert_eq!(said(&entries_of(&groups, &[], false)), ["More", "1001 a"]);
     }
 }
