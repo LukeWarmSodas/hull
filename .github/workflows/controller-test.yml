@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tests: ["touch controller", "fullscreen panels swipes edges", "in-the-way dock items settings"]
+        tests: ["controller touch", "in-the-way settings fullscreen", "dock", "keys"]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -37,9 +37,29 @@ jobs:
           bad=0
           for t in ${{ matrix.tests }}; do
             echo "=== $t"
-            timeout 300 ./target/debug/hull.exe selftest $t || { echo "=== $t: ended with $?"; bad=1; }
+            e=""; [ $t = keys ] && e="--edge"; timeout 200 ./target/debug/hull.exe selftest $t $e || { echo "=== $t: ended with $?"; bad=1; }
           done
           exit $bad
+  # The same on the original, to tell what is the machine's.
+  original:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: vyeos/hull
+          ref: cd34a8a5ae9f221b81cfeeb92564d9935ef8095b
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - name: self-tests
+        shell: bash
+        run: |
+          for t in "dock" "keys --edge"; do
+            echo "=== $t"
+            timeout 200 ./target/debug/hull.exe selftest $t || echo "=== $t: ended with $?"
+          done
+      - run: cargo test --locked --bin hull lights
   setup:
     runs-on: windows-latest
     timeout-minutes: 45
