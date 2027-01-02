@@ -287,7 +287,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 | Item | What it tells |
 |---|---|
 | Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
-| Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
+| Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else. Its page has the next 16 hours by the town's own clock, two to a column, each with the chance of rain when there is one, and six days, each a line from its lowest to its highest on one scale |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |

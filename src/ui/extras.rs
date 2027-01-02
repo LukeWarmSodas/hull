@@ -136,6 +136,18 @@ fn cpu_said(l: &Load) -> String {
     l.mhz.map(|m| format!("{}, {}", percent(l.cpu), load::ghz(m))).unwrap_or_else(|| percent(l.cpu))
 }
 
+/// The time in the town whose weather is shown, in minutes since 1970.
+pub fn town_now(w: &Weather) -> i64 {
+    // Pictures are taken at a time of their own.
+    if super::film::on() || super::shots::active() { now() } else { limits::unix_now() / 60 + w.ahead }
+}
+
+/// An hour as short as it can be said: "14" or "2 PM". Pure.
+pub fn hour_said(at: i64, h24: bool) -> String {
+    let h = at.rem_euclid(DAY) / 60;
+    if h24 { format!("{h:02}") } else { format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" }) }
+}
+
 pub fn sky_icon(code: u32, daylight: bool) -> &'static str {
     match weather::sky(code).0 {
         Sky::Clear if daylight => icon::SUN,
@@ -1020,7 +1032,13 @@ pub fn shot() {
         x.load = Load { cpu: 0.37, mhz: Some(3420), gpu: Some(0.24), memory: 0.61, memory_used: 10 << 30, memory_total: 16 << 30, disks: vec![load::Disk { letter: 'C', free: 212 << 30, total: 475 << 30 }, load::Disk { letter: 'D', free: 60 << 30, total: 931 << 30 }], down: 3_400_000, up: 260_000 };
         x.graphs = [g(0.31), g(0.17).into_iter().map(|v| v * 0.6).collect(), g(0.07), g(0.23).into_iter().map(|v| v * 4e6).collect()];
         let day = |i: i64, code, high, low| weather::Day { day: today + i, code, high, low };
-        x.weather = Some(Weather { degrees: 7, code: 2, daylight: true, days: vec![day(0, 2, 9, 3), day(1, 61, 8, 4), day(2, 3, 6, 1), day(3, 71, 1, -3), day(4, 0, 4, -2), day(5, 95, 5, 0)] });
+        let hour = |i: i64| {
+            let at = now - now.rem_euclid(60) + i * 60;
+            let (code, degrees, rain) = [(2, 7, 0), (2, 8, 0), (3, 9, 10), (3, 8, 20), (61, 7, 55), (61, 6, 70), (3, 5, 30), (2, 4, 5)][(i / 2 % 8) as usize];
+            weather::Hour { at, degrees, code, daylight: (7..19).contains(&(at.rem_euclid(DAY) / 60)), rain: Some(rain) }
+        };
+        let hours = (0..24).map(hour).collect();
+        x.weather = Some(Weather { degrees: 7, code: 2, daylight: true, days: vec![day(0, 2, 9, 3), day(1, 61, 8, 4), day(2, 3, 6, 1), day(3, 71, 1, -3), day(4, 0, 4, -2), day(5, 95, 5, 0)], hours, ahead: 0 });
         x.plans = Plans {
             todos: [("Send the invoice", false), ("Book the train", false), ("Water the plants", true), ("Reply to Ana", false)].iter().map(|(t, d)| Todo { text: t.to_string(), done: *d }).collect(),
             own: vec![Own { title: "Design review".into(), start: now + 25, length: 45 }, Own { title: "Dentist".into(), start: (today + 1) * DAY + 900, length: 60 }, Own { title: "Lena's birthday".into(), start: (today + 2) * DAY, length: 0 }],
@@ -1066,6 +1084,14 @@ pub fn shot_five() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_hour_is_said_shortly() {
+        assert_eq!([0, 9, 12, 23].map(|h| hour_said(h * 60, true)), ["00", "09", "12", "23"]);
+        assert_eq!([0, 9, 12, 23].map(|h| hour_said(h * 60, false)), ["12 AM", "9 AM", "12 PM", "11 PM"]);
+        // Before 1970 as after it, and on any day.
+        assert_eq!(hour_said(-60, true), "23");
+    }
 
     #[test]
     fn an_asking_that_never_came_back_is_over() {

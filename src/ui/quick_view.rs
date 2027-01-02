@@ -1228,8 +1228,9 @@ enum Row {
     Screen(usize),
     /// A reading: processor, graphics card, memory, network, then the disks.
     Meter(usize),
-    /// The weather now, and a day of it.
+    /// The weather now, the next hours, and a day of it.
     Sky,
+    Hours,
     Day(usize),
     Clock,
     Buttons,
@@ -1240,6 +1241,10 @@ enum Row {
     Plan(usize),
     Limit(usize, usize),
 }
+
+/// The next hours: so many columns, each of so many hours.
+const HOURS: usize = 8;
+const HOURS_STEP: usize = 2;
 
 /// Between two accounts in the list of limits.
 const PLAN_GAP: f32 = 8.0;
@@ -1263,6 +1268,7 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Screen(_) => 62.0,
         Row::Meter(_) => 32.0,
         Row::Sky => 56.0,
+        Row::Hours => 86.0,
         Row::Day(_) => 28.0,
         Row::Clock => 82.0,
         Row::Buttons => 38.0,
@@ -1365,6 +1371,9 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
         Detail::Weather => match &v.weather {
             Some(w) => {
                 out.push(Row::Sky);
+                if !w.next(extras::town_now(w), HOURS_STEP, HOURS).is_empty() {
+                    out.push(Row::Hours);
+                }
                 out.extend((0..w.days.len()).map(Row::Day));
             }
             None => {
@@ -1715,7 +1724,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let Some(w) = &v.weather else { return };
             // Now, where, and a pencil for another place: one line.
             let y = r.y + 24.0;
-            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 28.0, y, 34.0, theme::accent(), 1.4);
+            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 28.0, y, 34.0, theme::text(), 1.4);
             let (now, t) = (format!("{}°", w.degrees), Text::new(28.0, theme::text()).w(600).num());
             c.text(&now, r.x + 54.0, y - 20.0, 90.0, 40.0, &t);
             let x = r.x + 54.0 + draw::measure(&now, &t) + 14.0;
@@ -1729,13 +1738,36 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.with_transform(press_scale(v, Act::Place), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(icon::PENCIL, b.cx(), b.cy(), 14.0, theme::text_2(), 1.7));
             hits.push((b, Act::Place));
         }
+        Row::Hours => {
+            let Some(w) = &v.weather else { return };
+            let h24 = config::get().clock_24h;
+            let col = r.w / HOURS as f32;
+            for (i, h) in w.next(extras::town_now(w), HOURS_STEP, HOURS).iter().enumerate() {
+                let x = r.x + i as f32 * col;
+                // The first is now, and says what the line above says.
+                let (said, code, daylight, degrees) = if i == 0 { ("Now".into(), w.code, w.daylight, w.degrees) } else { (extras::hour_said(h.at, h24), h.code, h.daylight, h.degrees) };
+                c.text(&said, x - 4.0, r.y, col + 8.0, 16.0, &Text::new(10.5, if i == 0 { theme::text_2() } else { theme::muted() }).w(500).num().center());
+                c.icon(extras::sky_icon(code, daylight), x + col / 2.0, r.y + 28.0, 17.0, theme::text_2(), 1.6);
+                c.text(&format!("{degrees}°"), x, r.y + 40.0, col, 18.0, &Text::new(12.5, theme::text()).w(600).num().center());
+                // No chance of rain is not worth a word.
+                if let Some(p) = h.rain.filter(|p| *p > 0) {
+                    c.text(&format!("{p}%"), x, r.y + 57.0, col, 15.0, &Text::new(10.5, theme::muted()).num().center());
+                }
+            }
+            c.rect(r.x + 10.0, r.bottom() - 5.0, r.w - 20.0, 1.0, theme::border());
+        }
         Row::Day(i) => {
-            let Some((d, first)) = v.weather.as_ref().and_then(|w| Some((w.days.get(*i)?, w.days.first()?.day))) else { return };
+            let Some((d, first, all)) = v.weather.as_ref().and_then(|w| Some((w.days.get(*i)?, w.days.first()?.day, w.range()?))) else { return };
             c.text(&extras::day_said(d.day, first), r.x + 10.0, r.y, 90.0, r.h, &Text::new(12.5, theme::text()).w(if *i == 0 { 600 } else { 400 }));
-            c.icon(extras::sky_icon(d.code, true), r.x + 114.0, r.cy(), 17.0, theme::text_2(), 1.6);
-            c.text(sys::weather::sky(d.code).1, r.x + 134.0, r.y, 100.0, r.h, &Text::new(11.5, theme::muted()));
-            c.text(&format!("{}°", d.high), r.right() - 82.0, r.y, 36.0, r.h, &Text::new(12.5, theme::text()).w(600).num().right());
-            c.text(&format!("{}°", d.low), r.right() - 44.0, r.y, 36.0, r.h, &Text::new(12.5, theme::muted()).num().right());
+            c.icon(extras::sky_icon(d.code, true), r.x + 100.0, r.cy(), 17.0, theme::text_2(), 1.6);
+            c.text(&format!("{}°", d.low), r.x + 116.0, r.y, 40.0, r.h, &Text::new(12.5, theme::muted()).num().right());
+            c.text(&format!("{}°", d.high), r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, theme::text()).w(600).num().right());
+            // From its lowest to its highest, on one scale for all the days.
+            let line = R::new(r.x + 166.0, r.cy() - 2.0, r.w - 166.0 - 52.0, 4.0);
+            let (a, b) = sys::weather::on_scale(d, all);
+            let w = (line.w * (b - a)).max(line.h);
+            c.rrect(line.x, line.y, line.w, line.h, 2.0, theme::fill_sel());
+            c.rrect((line.x + line.w * a).min(line.right() - w), line.y, w, line.h, 2.0, if *i == 0 { theme::accent() } else { theme::text_2().alpha(0.55) });
         }
         Row::Clock => {
             let t = v.tell("timer").cloned();
@@ -2055,6 +2087,93 @@ mod tests {
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A control centre with nothing in it.
+    fn bare() -> View {
+        View {
+            snap: Snapshot::default(),
+            vol: None,
+            bright: None,
+            media: None,
+            title_t: f64::MAX,
+            title_over: Default::default(),
+            art: None,
+            power: None,
+            power_x: 0.0,
+            power_open: false,
+            armed: None,
+            hover: None,
+            pressed: None,
+            on: Vec::new(),
+            controls: Vec::new(),
+            page: 0,
+            editing: false,
+            dragging: None,
+            target: None,
+            nets: None,
+            sel: None,
+            busy: None,
+            busy_dev: None,
+            scanning: false,
+            retype: None,
+            error: None,
+            password: String::new(),
+            reveal: false,
+            devices: None,
+            found: Vec::new(),
+            looking: false,
+            pin: None,
+            sound: Default::default(),
+            pics: Vec::new(),
+            mic: None,
+            projection: None,
+            screens: 1,
+            layouts: Vec::new(),
+            layout: None,
+            hotspot: None,
+            scroll: 0.0,
+            room: f32::MAX,
+            alone: false,
+            side_scroll: 0.0,
+            hiding: false,
+            lights: Vec::new(),
+            tells: Vec::new(),
+            load: Default::default(),
+            graphs: Default::default(),
+            weather: None,
+            timer: false,
+            todos: Vec::new(),
+            edit: None,
+            events: Vec::new(),
+            limits: Vec::new(),
+            limit_emails: false,
+            limits_busy: false,
+            limit_waits: None,
+            update: None,
+        }
+    }
+
+    /// The weather with `hours` hours from now on.
+    fn weather(hours: i64) -> sys::weather::Weather {
+        use sys::weather::{Day, Hour, Weather};
+        let now = extras::town_now(&Weather::default());
+        let (hour, today) = (now - now.rem_euclid(60), now.div_euclid(1440));
+        let codes = [0, 2, 3, 61, 71, 95];
+        Weather {
+            degrees: -4,
+            code: 2,
+            daylight: true,
+            days: (0..6).map(|i| Day { day: today + i, code: codes[i as usize], low: [-6, -12, -3, 0, 4, 2][i as usize], high: [-2, -5, 3, 9, 11, 2][i as usize] }).collect(),
+            hours: (0..hours).map(|i| Hour { at: hour + i * 60, degrees: -4 - i as i32 / 2, code: codes[(i / 4) as usize % 6], daylight: i < 6, rain: Some((i * 5 % 101) as u8) }).collect(),
+            ahead: 0,
+        }
+    }
+
+    #[test]
+    fn the_weather_says_what_there_is_without_the_hours() {
+        let of = |hours| rows(&View { weather: Some(weather(hours)), ..bare() }, Detail::Weather).iter().filter(|r| matches!(r, Row::Sky | Row::Day(_) | Row::Hours)).count();
+        assert_eq!((of(0), of(36)), (7, 8));
     }
 
     #[test]
