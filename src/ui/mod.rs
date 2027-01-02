@@ -29,6 +29,7 @@ pub mod ghost;
 pub mod grab;
 pub mod glass;
 pub mod itemdrag;
+pub mod jump;
 pub mod item_menu;
 pub mod codes;
 pub mod commands;
@@ -72,6 +73,7 @@ pub mod playing;
 pub mod shots;
 pub mod snap_picker;
 pub mod start;
+pub mod starting;
 pub mod steps;
 pub mod switcher;
 pub mod taskbar;
@@ -1193,6 +1195,7 @@ pub fn redraw_all() {
 
 /// Applies the settings: auto-hide, shortcuts, and every window redrawn (accent, sizes, clock...).
 pub fn apply_config(c: &config::Config, first: bool) {
+    sys::progress::want(c.dock_progress, || ui_call(|| _ = with_app(|a| gdi::invalidate(a.taskbar.hwnd))));
     let changed_hide = with_app(|a| {
         let was = (a.taskbar.views[0].reveal.enabled, a.topbar.views[0].reveal.enabled);
         config::set_empty(dock_empty(a), c.bar_is_empty());

@@ -16,6 +16,10 @@ const W: (f32, f32) = (148.0, 260.0);
 const ROW: f32 = 30.0;
 /// The space between two groups.
 const SEP: f32 = 8.0;
+/// A heading of an app's own.
+const TITLE: f32 = 24.0;
+/// The picture of an app's own row.
+const PICTURE: f32 = 16.0;
 const PAD: f32 = 6.0;
 /// The header, with the space under it: with a line under the name, and without.
 const HEAD: (f32, f32) = (46.0, 36.0);
@@ -30,6 +34,9 @@ const M: f32 = 26.0;
 pub enum Entry {
     Item { id: u32, icon: &'static str, label: String, on: bool },
     Sep,
+    /// A heading over rows an app gave, and one of these, with its own picture (None: not there yet; or it has none).
+    Head(String),
+    Own { id: u32, label: String, picture: Option<Option<Picture>> },
 }
 
 /// What a menu's header shows.
@@ -53,6 +60,22 @@ pub enum At {
 impl Entry {
     pub fn item(id: u32, icon: &'static str, label: impl Into<String>) -> Entry {
         Entry::Item { id, icon, label: label.into(), on: false }
+    }
+
+    /// What choosing it says. None: it cannot be chosen. Pure.
+    fn id(&self) -> Option<u32> {
+        match self {
+            Entry::Item { id, .. } | Entry::Own { id, .. } => Some(*id),
+            Entry::Sep | Entry::Head(_) => None,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        match self {
+            Entry::Sep => SEP,
+            Entry::Head(_) => TITLE,
+            _ => ROW,
+        }
     }
 
     /// A choice, ticked when it is the one now.
@@ -87,6 +110,13 @@ pub struct Menu {
     arrive: Cascade,
     pick: Option<Pick>,
     closed: Option<Closed>,
+    /// Which of all menus it is, for what comes late.
+    serial: u32,
+    /// Where it opened.
+    at: At,
+    /// Rows that came after it opened: which, whether above the others, and how far it has grown for them.
+    late: Option<(std::ops::Range<usize>, bool)>,
+    grown: Tween,
 }
 
 impl Menu {
@@ -112,13 +142,23 @@ impl Menu {
             arrive: Cascade::over(),
             pick: None,
             closed: None,
+            serial: 0,
+            at: At::Point(0, 0),
+            late: None,
+            grown: Tween::new(1.0),
         }
     }
 }
 
 /// How far below its header the menu what comes after these entries begins. Pure.
 fn below(entries: &[Entry]) -> f32 {
-    entries.iter().map(|e| if matches!(e, Entry::Sep) { SEP } else { ROW }).sum::<f32>()
+    entries.iter().map(Entry::height).sum::<f32>()
+}
+
+/// How much there is of a row that the growing menu's edge has passed by this much. Pure.
+fn passed(by: f32) -> f32 {
+    const FADE: f32 = 12.0;
+    ((by + FADE) / FADE).clamp(0.0, 1.0)
 }
 
 /// How high the header is over a line like this. Pure.
@@ -128,6 +168,9 @@ fn head(line: &str) -> f32 {
 
 fn name_t() -> Text {
     Text::new(13.0, theme::text()).w(600)
+}
+fn title_t() -> Text {
+    Text::new(11.0, theme::muted()).w(600)
 }
 fn line_t() -> Text {
     Text::new(11.5, theme::muted())
@@ -142,6 +185,8 @@ fn head_words(line: &str) -> f32 {
 fn width((name, line, _): &(String, String, Option<Mark>), entries: &[Entry]) -> f32 {
     let rows = entries.iter().map(|e| match e {
         Entry::Sep => 0.0,
+        Entry::Head(s) => PAD * 2.0 + 10.0 + AFTER + draw::measure(s, &title_t()),
+        Entry::Own { label, .. } => PAD * 2.0 + WORDS + AFTER + draw::measure(label, &Text::new(13.0, theme::text()).w(500)),
         // Measured as it is when chosen, which is a little wider.
         Entry::Item { label, on, .. } => PAD * 2.0 + WORDS + AFTER + draw::measure(label, &Text::new(13.0, theme::text()).w(500)) + if *on { TICK } else { 0.0 },
     });
@@ -197,6 +242,9 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
         m.pick = Some(Box::new(pick));
         m.closed = Some(Box::new(closed));
         m.open = true;
+        m.serial = m.serial.wrapping_add(1);
+        (m.at, m.late) = (at, None);
+        m.grown.set(1.0);
         m.arrive = Cascade::begin(30);
         m.t.set(0.0);
         m.t.to(1.0, if anim::reduced() { 120 } else { 320 }, Curve::Settle);
@@ -204,6 +252,72 @@ pub fn open(header: (String, String, Option<Mark>), entries: Vec<Entry>, at: At,
     });
     draw::show(hwnd, true, true);
     crate::sys::tasks::activate(hwnd);
+}
+
+/// The menu that is open.
+pub fn shown() -> Option<u32> {
+    with_app(|a| a.menu.open.then_some(a.menu.serial)).flatten()
+}
+
+/// Where rows that come late go: above the others where the menu stands on a dock at the bottom (or has no room below), else
+/// below them. The others stay where they are. `y`: its top, `old` and `new`: its height without and with them, `room`: how
+/// far up and down it may go. None: it fits neither way. Pure.
+fn grows(stands: bool, y: i32, old: i32, new: i32, room: (i32, i32)) -> Option<bool> {
+    let (up, down) = (y + old - new >= room.0, y + new <= room.1);
+    match (stands, up, down) {
+        (true, true, _) | (false, true, false) => Some(true),
+        (_, _, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// Rows for the menu `serial`, if it is still open: it grows for them, and what it has stays where it is.
+pub fn add(serial: u32, entries: Vec<Entry>) {
+    with_app(|a| {
+        let m = &mut a.menu;
+        if !m.open || m.serial != serial || m.late.is_some() {
+            return;
+        }
+        let (stands, screen) = match m.at {
+            At::Bar(a) => (a.edge == super::config::Edge::Bottom, a.screen),
+            At::Point(x, y) => (false, gdi::monitor_at(x, y)),
+        };
+        let (old, more) = (head(&m.header.1) + below(&m.entries) + PAD, below(&entries) + SEP);
+        let (old, new, gap) = (m.surf.px(old), m.surf.px(old + more), m.surf.px(super::screens::GAP));
+        let Some(up) = grows(stands, m.origin.1 + m.surf.px(M), old, new, (screen.top + gap, screen.bottom - gap)) else { return };
+        let n = entries.len() + 1;
+        if up {
+            m.entries.splice(0..0, entries.into_iter().chain([Entry::Sep]));
+            m.sel = m.sel.map(|i| i + n);
+            m.pressed = m.pressed.map(|i| i + n);
+            m.origin.1 -= new - old;
+            m.late = Some((0..n, true));
+        } else {
+            let from = m.entries.len();
+            m.entries.extend([Entry::Sep].into_iter().chain(entries));
+            m.late = Some((from..from + n, false));
+        }
+        // The light is under the same row, which has another place in the window now.
+        m.glow = Glow::new();
+        m.keyed = true;
+        m.grown.set(0.0);
+        m.grown.to(1.0, 260, Curve::Settle);
+        gdi::invalidate(m.hwnd);
+    });
+}
+
+/// The picture of one of the app's own rows has come.
+pub fn picture(serial: u32, id: u32, p: Option<Picture>) {
+    with_app(|a| {
+        let m = &mut a.menu;
+        if !m.open || m.serial != serial {
+            return;
+        }
+        if let Some(Entry::Own { picture, .. }) = m.entries.iter_mut().find(|e| matches!(e, Entry::Own { id: i, .. } if *i == id)) {
+            *picture = Some(p);
+            gdi::invalidate(m.hwnd);
+        }
+    });
 }
 
 /// Draws it once, unseen (see `warm`).
@@ -252,7 +366,12 @@ fn render(a: &mut App) {
     let (name, line, logo) = m.header.clone();
     let entries = m.entries.clone();
     let (w, top) = (m.w, head(&line));
-    let h = top + below(&entries) + PAD;
+    // While it grows for what came late, its edge is on its way there: the upper one, or the lower one.
+    let late = m.late.clone();
+    let short = late.as_ref().map_or(0.0, |(r, _)| below(&entries[r.clone()]) * (1.0 - m.grown.value()));
+    let down = if late.as_ref().is_some_and(|l| l.1) { short } else { 0.0 };
+    let whole = top + below(&entries) + PAD;
+    let h = whole - short;
     let reduced = anim::reduced();
     let (fx, fy) = m.from;
     let slide = m.slide;
@@ -260,16 +379,16 @@ fn render(a: &mut App) {
     let mut rows = Vec::new();
     m.glow.to(sel.map(|i| M + top + below(&m.entries[..i])), m.keyed);
     let (gy, lit) = m.glow.seen();
-    m.surf.draw(w + M * 2.0, h + M * 2.0, |c| {
+    m.surf.draw(w + M * 2.0, whole + M * 2.0, |c| {
         // Grows out of the tile: from 96 % at the edge nearest it.
         let s = if reduced { 1.0 } else { anim::grow(t) };
         c.with_transform(s, fx, fy, 0.0, 0.0, |c| {
-            c.panel(M, M, w, h, round::SMALL);
+            c.panel(M, M + down, w, h, round::SMALL);
             // Header: the app's logo and name over the rows' icons and names, with a quieter line under it when there is one.
             let small = line.is_empty();
             let icon_sz = if small { 20.0 } else { 26.0 };
             let hx = M + PAD + 17.0 - icon_sz / 2.0;
-            let iy = M + if small { PAD + 4.0 } else { PAD + 5.0 };
+            let iy = M + down + if small { PAD + 4.0 } else { PAD + 5.0 };
             match logo {
                 Some(Mark::Picture(p)) => c.picture(&p, hx, iy, icon_sz, 1.0),
                 Some(Mark::Icon(i)) => {
@@ -284,31 +403,49 @@ fn render(a: &mut App) {
             if small {
                 c.text(&name, tx, iy, tw, icon_sz, &name_t());
             } else {
-                c.text(&name, tx, M + 6.0, tw, 20.0, &name_t());
-                c.text(&line, tx, M + 23.0, tw, 18.0, &line_t());
+                c.text(&name, tx, M + down + 6.0, tw, 20.0, &name_t());
+                c.text(&line, tx, M + down + 23.0, tw, 18.0, &line_t());
             }
             let g = R::new(M + PAD, gy, w - PAD * 2.0, ROW);
             let gs = if pressed.is_some() && pressed == sel { 0.98 } else { 1.0 };
             c.with_transform(gs, g.cx(), g.cy(), 0.0, 0.0, |c| c.rrect(g.x, g.y, g.w, g.h, round::ROW, theme::fill_sel().alpha(lit)));
             let mut y = M + top;
             for (i, e) in entries.iter().enumerate() {
-                match e {
-                    Entry::Sep => y += SEP,
-                    Entry::Item { icon, label, on: ticked, .. } => {
-                        let r = R::new(M + PAD, y, w - PAD * 2.0, ROW);
-                        let on = sel == Some(i);
-                        let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
-                        let come = arrive.of(i);
-                        c.with_transform(ps, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| c.veiled(come, |c| {
-                            c.icon(icon, r.x + 17.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
-                            c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &Text::new(13.0, theme::text()).w(if on { 500 } else { 400 }));
-                            if *ticked {
-                                c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
-                            }
-                        }));
-                        rows.push((r, i));
-                        y += ROW;
+                let r = R::new(M + PAD, y, w - PAD * 2.0, e.height());
+                y += r.h;
+                if matches!(e, Entry::Sep) {
+                    continue;
+                }
+                let on = sel == Some(i);
+                let ps = if pressed == Some(i) { 0.98 } else { 1.0 };
+                // What came late is there once the edge, and the header with it, has passed it.
+                let came = match &late {
+                    Some((l, up)) if l.contains(&i) => passed(if *up { r.y - (M + down + top) } else { M + h - PAD - r.bottom() }),
+                    _ => 1.0,
+                };
+                let come = arrive.of(i);
+                let words = Text::new(13.0, theme::text()).w(if on { 500 } else { 400 });
+                c.with_transform(ps, r.cx(), r.cy(), 0.0, (1.0 - come) * 8.0, |c| c.veiled(come * came, |c| match e {
+                    Entry::Sep => {}
+                    Entry::Head(s) => c.text(s, r.x + 10.0, r.y + 2.0, r.w - 14.0, r.h - 2.0, &title_t()),
+                    Entry::Own { label, picture, .. } => {
+                        match picture {
+                            Some(Some(p)) => c.picture(p, r.x + 17.0 - PICTURE / 2.0, r.cy() - PICTURE / 2.0, PICTURE, 1.0),
+                            Some(None) => c.icon(draw::icon::WINDOW, r.x + 17.0, r.cy(), 15.0, theme::muted(), 1.7),
+                            None => {}
+                        }
+                        c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0, r.h, &words);
                     }
+                    Entry::Item { icon, label, on: ticked, .. } => {
+                        c.icon(icon, r.x + 17.0, r.cy(), 15.0, if on { theme::text() } else { theme::muted() }, 1.7);
+                        c.text(label, r.x + WORDS, r.y + 0.5, r.w - WORDS - 4.0 - if *ticked { TICK } else { 0.0 }, r.h, &words);
+                        if *ticked {
+                            c.icon(draw::icon::CHECK, r.right() - 14.0, r.cy(), 13.0, theme::accent(), 2.0);
+                        }
+                    }
+                }));
+                if e.id().is_some() {
+                    rows.push((r, i));
                 }
             }
         });
@@ -316,7 +453,7 @@ fn render(a: &mut App) {
     m.rows = rows;
     let (dx, dy) = if reduced { (0, 0) } else { (m.surf.px(slide.0 * (1.0 - t)), m.surf.px(slide.1 * (1.0 - t))) };
     m.surf.present(m.origin.0 + dx, m.origin.1 + dy, t);
-    if !m.t.done() || m.glow.moving() || m.arrive.moving() {
+    if !m.t.done() || m.glow.moving() || m.arrive.moving() || !m.grown.done() {
         anim::frame(m.hwnd);
     }
 }
@@ -331,10 +468,7 @@ fn row_at(x: i32, y: i32) -> Option<usize> {
 
 fn run(i: usize) {
     let picked = with_app(|a| {
-        let id = match a.menu.entries.get(i) {
-            Some(Entry::Item { id, .. }) => *id,
-            _ => return None,
-        };
+        let id = a.menu.entries.get(i)?.id()?;
         a.menu.pick.take().map(|f| (f, id))
     })
     .flatten();
@@ -353,7 +487,7 @@ fn step(delta: i32) {
         let mut i = a.menu.sel.map(|s| s as i32).unwrap_or(if delta > 0 { -1 } else { n });
         for _ in 0..n {
             i = (i + delta).rem_euclid(n);
-            if !matches!(a.menu.entries[i as usize], Entry::Sep) {
+            if a.menu.entries[i as usize].id().is_some() {
                 break;
             }
         }
@@ -434,6 +568,18 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_comes_late_moves_nothing() {
+        // A menu 200 high that gets 150 more, on a screen from 0 to 1000.
+        let of = |stands, y| grows(stands, y, 200, 350, (8, 992));
+        assert_eq!(of(true, 700), Some(true), "on the dock at the bottom it grows upwards");
+        assert_eq!(of(false, 60), Some(false), "below a dock at the top, downwards");
+        assert_eq!(of(false, 780), Some(true), "no room below");
+        assert_eq!(of(true, 100), Some(false), "no room above");
+        assert_eq!(grows(true, 100, 200, 990, (8, 992)), None, "no room at all: it stays as it is");
+        assert_eq!([passed(0.0), passed(40.0), passed(-12.0), passed(-90.0)], [1.0, 1.0, 0.0, 0.0], "all there when it has grown");
+    }
 
     #[test]
     fn opens_at_the_pointer_and_stays_on_screen() {

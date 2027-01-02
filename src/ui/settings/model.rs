@@ -258,6 +258,8 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_apps" => c.dock_apps,
         "dock_hide_minimized" => c.dock_hide_minimized,
         "dock_separate_windows" => c.dock_separate_windows,
+        "dock_wheel" => c.dock_wheel,
+        "dock_progress" => c.dock_progress,
         "dock_two_rows" => c.dock_two_rows,
         "dock_shelf_keep" => c.dock_shelf_keep,
         "dock_all_monitors" => c.dock_all_monitors,
@@ -300,6 +302,8 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_apps" => &mut c.dock_apps,
         "dock_hide_minimized" => &mut c.dock_hide_minimized,
         "dock_separate_windows" => &mut c.dock_separate_windows,
+        "dock_wheel" => &mut c.dock_wheel,
+        "dock_progress" => &mut c.dock_progress,
         "dock_two_rows" => &mut c.dock_two_rows,
         "dock_shelf_keep" => &mut c.dock_shelf_keep,
         "dock_all_monitors" => &mut c.dock_all_monitors,
@@ -347,6 +351,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
         "glass_from" => &["Live", "Wallpaper"],
         "dock_windows" => &["All windows", "This screen's"],
+        "dock_middle" => &["New window", "Close window"],
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top left", "Top", "Top right", "Bottom left", "Bottom right"],
         "note_seconds" => &["4 s", "6 s", "10 s", "20 s"],
@@ -408,6 +413,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "dock_align" => of(&c.dock_align, &ALIGN, 1),
         "corners" => CORNERS.iter().position(|x| x.0 == c.corners).unwrap_or(1),
         "dock_windows" => (c.dock_windows == "here") as usize,
+        "dock_middle" => (c.dock_middle_click == "close") as usize,
         "osd_pos" => (c.osd_pos == "bottom") as usize,
         "note_pos" => of(&c.note_pos, &config::NOTE_PLACES, 1),
         "note_seconds" => nearest(c.note_seconds, &NOTE_SECONDS),
@@ -447,6 +453,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "dock_align" => c.dock_align = ALIGN[i.min(2)].into(),
         "corners" => c.corners = CORNERS[i.min(CORNERS.len() - 1)].0.into(),
         "dock_windows" => c.dock_windows = if i == 1 { "here" } else { "all" }.into(),
+        "dock_middle" => c.dock_middle_click = if i == 1 { "close" } else { "new" }.into(),
         "osd_pos" => c.osd_pos = if i == 1 { "bottom" } else { "top" }.into(),
         "note_pos" => c.note_pos = config::NOTE_PLACES[i.min(4)].into(),
         "note_seconds" => c.note_seconds = NOTE_SECONDS[i.min(3)],
@@ -667,6 +674,9 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     if c.dock_apps {
         v.push(toggle("dock_separate_windows", "A tile for every window", "An app with several windows has a tile for each, side by side. Off: one tile for each app.", "ungroup group combine never combine separate taskbar buttons individual"));
         v.push(toggle("dock_hide_minimized", "Hide minimized windows", "The dock shows only windows that are not minimized. Alt+Tab, Task View and a click on a pinned app bring the others back.", "minimised minimize taskbar windows shown"));
+        v.push(seg("dock_middle", "Middle click on an app", "New window: another window of the app, as Shift+click opens one. Close window: the app's window you used last, or with a tile for every window that one. An app that is not running starts either way.", "middle mouse button wheel click tile new window close"));
+        v.push(toggle("dock_wheel", "Scroll through an app's windows", "With the pointer on the tile of an app that has several windows, a notch of the wheel goes to its next one, and a swipe of two fingers on a trackpad too.", "mouse wheel scroll cycle switch windows tile trackpad touchpad"));
+        v.push(toggle("dock_progress", "Show copies and downloads", "A line under an app's tile shows how far its copy or download is: yellow when it is paused, red when it failed. A program that runs already may have to be started again first.", "progress bar percent taskbar button copy download explorer browser"));
     }
     v.push(seg("dock_size", "Tile size", "How big the tiles are.", "icons small large"));
     v.push(toggle("dock_two_rows", "Two rows of small items", "On the dock, tray icons are smaller and in two rows, and of the processor, the graphics card and the memory, two next to each other are one above the other. Small tiles have no room for it.", "two rows stack stacked compact tray icons cpu processor gpu graphics card memory ram narrow save space"));
@@ -1040,7 +1050,7 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 93] = [
+    const SETTINGS: [&str; 96] = [
         "search_remember", "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web",
         "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes",
         "island_shots", "island_agents", "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size",
@@ -1051,7 +1061,7 @@ mod tests {
         "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down",
         "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format",
         "picker_left", "picker_right", "updates", "sign_in", "cli_path", "note_seconds", "popup_screen", "island_downloads", "clipboard_skip_keys",
-        "follow_windows", "glass_from", "limit_notes",
+        "follow_windows", "glass_from", "limit_notes", "dock_middle", "dock_wheel", "dock_progress",
     ];
 
     /// Every setting as it is not when it comes.

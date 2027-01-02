@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{FILETIME, HWND};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::with_app;
+use super::{starting, with_app};
 use crate::sys::{self, apps::{self, Entry, Target}, tasks::Task};
 use crate::util;
 
@@ -56,7 +56,7 @@ impl Want {
 
     /// Whether a window's program (and app ID) is the app's: the same, or one beside or below it, as a starter's is. With
     /// nothing known, any is. Pure.
-    fn fits(&self, exe: Option<&str>, id: Option<&str>) -> bool {
+    pub fn fits(&self, exe: Option<&str>, id: Option<&str>) -> bool {
         if self.exe.is_none() && self.id.is_none() {
             return true;
         }
@@ -94,7 +94,7 @@ fn ticks(t: FILETIME) -> u64 {
 }
 
 /// Whether the program of a window was started after `since`.
-fn started_since(pid: u32, since: u64) -> bool {
+pub fn started_since(pid: u32, since: u64) -> bool {
     use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
@@ -107,9 +107,16 @@ fn started_since(pid: u32, since: u64) -> bool {
 
 /// Starts something (`f`, on a thread of its own) whose window is to come to the front.
 pub fn start(name: &str, want: Want, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    let names = want.exe.iter().chain(&want.id).cloned().collect();
+    start_as(name, names, want, f);
+}
+
+/// The same for an app that goes by `names` too: one of them can be its pin, whose tile shows that it is starting.
+fn start_as(name: &str, names: Vec<String>, want: Want, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let front = sys::tasks::front();
-    let known = sys::tasks::list().iter().map(|t| t.hwnd.0 as isize).collect();
+    let known: HashSet<isize> = sys::tasks::list().iter().map(|t| t.hwnd.0 as isize).collect();
     let since = ticks(unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() });
+    let sign = starting::begin(&names, &want, since, front.0 as isize, &known);
     OPENING.with(|o| *o.borrow_mut() = Some(Opening { want, until: Instant::now() + PATIENCE, since, front: front.0 as isize, known, came: HashSet::new(), brought: HashMap::new() }));
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -123,9 +130,15 @@ pub fn start(name: &str, want: Want, f: impl FnOnce() -> Result<(), String> + Se
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        let r = f();
+        let (r, program) = apps::watched(f);
+        if let (Ok(()), Some(id), Some(p)) = (&r, sign, program) {
+            starting::follow(id, p);
+        }
         if let Err(e) = &r {
-            super::ui_call(stop);
+            super::ui_call(move || {
+                sign.into_iter().for_each(starting::failed);
+                stop();
+            });
             if !refused_by_user(e) {
                 let text = format!("Could not open {name}");
                 super::ui_call(move || super::island::hint(super::draw::icon::WARN, text));
@@ -150,12 +163,19 @@ pub fn entry(e: Entry) {
         Some((program, _)) => Want::of(&Target::Path(program.clone())),
         None => Want::of(&e.target),
     };
-    start(&e.name.clone(), want, move || apps::launch_entry(&e));
+    let names = want.exe.iter().cloned().chain([name_of(&e.target)]).collect();
+    start_as(&e.name.clone(), names, want, move || apps::launch_entry(&e));
 }
 
 /// Starts what an app ID or a path stands for.
 pub fn target(t: Target) {
-    start("the app", Want::of(&t), move || apps::launch(&t));
+    start_as("the app", vec![name_of(&t)], Want::of(&t), move || apps::launch(&t));
+}
+
+/// What a pin of it says.
+fn name_of(t: &Target) -> String {
+    let (Target::Packaged(s) | Target::Path(s) | Target::Shell(s)) = t;
+    s.clone()
 }
 
 /// Starts a program by its path.
@@ -172,6 +192,14 @@ pub fn uri(uri: impl Into<String>) {
 
 fn stop() {
     OPENING.with(|o| o.borrow_mut().take());
+    rest();
+}
+
+/// Nothing is waited for any more: nor does the timer go on.
+fn rest() {
+    if waiting() {
+        return;
+    }
     if let Some(h) = with_app(|a| a.taskbar.hwnd) {
         unsafe {
             let _ = KillTimer(Some(h), TIMER_OPENING);
@@ -191,7 +219,7 @@ fn may_take(o: &Opening, fg: HWND) -> bool {
 }
 
 fn waiting() -> bool {
-    OPENING.with(|o| o.borrow().is_some())
+    OPENING.with(|o| o.borrow().is_some()) || starting::any()
 }
 
 /// The timer, a window that opened or came to the front, or one that flashes: one Windows did not let come forward. (One in
@@ -253,8 +281,11 @@ fn weigh(flashes: Option<HWND>) {
         crate::log!("opening: brought to the front");
         sys::tasks::activate(h);
     }
+    starting::weigh(&open, sys::tasks::front());
     if over {
         stop();
+    } else {
+        rest();
     }
 }
 

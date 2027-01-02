@@ -31,6 +31,8 @@ pub const TIMER_QUIT: usize = 2;
 pub const TIMER_TASKS: usize = 3;
 /// Once, after the screens changed.
 const TIMER_PLACE: usize = 4;
+/// The next picture of an app's line that goes to and fro while it starts (see `starting`).
+const TIMER_SIGN: usize = 47;
 
 /// How thick the dock's strip is, in DIPs: the tiles plus the pill's padding and a margin (60 for medium tiles).
 pub fn thickness() -> f32 {
@@ -96,6 +98,40 @@ pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc
 
 /// How long a tile takes to dim or to brighten: as long as its light takes to go.
 const DIM_MS: u32 = 200;
+
+/// A line under a tile: how far its middle is from the tile's, how long it is, and its colour.
+type Line = (f32, f32, draw::Color);
+
+/// What stands under a tile whose app has just come, `k` of the way (0 to 1) from the sign that it was starting to what it
+/// has now (None: nothing, as it did not come). Pure.
+fn landed(sign: &super::starting::Mark, quiet: draw::Color, now: Option<Line>, k: f32) -> Line {
+    let from = quiet.alpha(sign.seen);
+    match now {
+        Some((off, w, col)) => (sign.off + (off - sign.off) * k, (sign.w + (w - sign.w) * k).max(0.0), from.lerp(col, k)),
+        None => (sign.off, sign.w, from.alpha((1.0 - k).clamp(0.0, 1.0))),
+    }
+}
+
+/// The line of an app at work under a tile this long: the whole way, and what is done of it, in the accent, yellow when it is
+/// paused and red when it failed. `to_and_fro` is where the line is for one that does not say how far it is. Pure.
+fn worked(p: &sys::progress::Progress, tile: f32, to_and_fro: super::starting::Mark) -> (Line, Line) {
+    use sys::progress::How;
+    let long = (tile * 0.6).round();
+    let col = match p.how {
+        How::Unknown | How::Going => theme::accent(),
+        How::Paused => theme::low(),
+        How::Failed => theme::empty(),
+    };
+    let way = (0.0, long, theme::text().alpha(0.16));
+    // A pause or failure that came before any number has the whole line.
+    let part = p.part.unwrap_or(if p.how >= How::Paused { 1.0 } else { 0.0 });
+    let w = long * part.clamp(0.0, 1.0);
+    match p.how {
+        How::Unknown => (way, (to_and_fro.off / 4.5 * (long - 8.0) / 2.0, 8.0, col)),
+        // Its beginning is as round as its end, so it is never shorter than that.
+        _ => (way, ((w.max(3.0) - long) / 2.0, w.max(3.0), col)),
+    }
+}
 
 /// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
 fn dimmed(by: f32) -> f32 {
@@ -292,6 +328,9 @@ pub struct DockView {
     lights: super::lights::Lights,
     /// Where the rows of items, the apps' pill and its tiles were drawn.
     laid: Vec<(usize, f32, f32)>,
+    /// The pinned apps whose tile said that they are starting: the line as it was last drawn, and once the app has come, how
+    /// far that has become what its tile has now.
+    signs: HashMap<String, (super::starting::Mark, Option<Tween>)>,
 }
 
 /// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
@@ -422,7 +461,38 @@ impl DockView {
             lengths: Default::default(),
             lights: Default::default(),
             laid: Vec::new(),
+            signs: HashMap::new(),
         }
+    }
+
+    /// Brings the signs of these tiles up to now. Whether any is there that moves by itself, and whether one is turning into
+    /// what its tile has now.
+    fn follow_signs(&mut self, shown: &[Tile], pins: &[String], unseen: bool) -> (bool, bool) {
+        let still = anim::reduced();
+        let (mut goes, mut lands) = (false, false);
+        let pin = |t: &Tile| t.pin.and_then(|i| pins.get(i));
+        self.signs.retain(|p, _| shown.iter().any(|t| pin(t) == Some(p)));
+        for (t, p) in shown.iter().filter_map(|t| Some((t, pin(t)?))) {
+            let was = self.signs.get(p).copied();
+            // An app with windows here has its own marks, unless they only just came.
+            match super::starting::shown(p).filter(|_| t.task.is_none() || was.is_some_and(|w| w.1.is_none())) {
+                Some(secs) => {
+                    self.signs.insert(p.clone(), (super::starting::mark(secs, still), None));
+                    goes |= !still;
+                }
+                None => match was {
+                    Some((m, None)) if !unseen => {
+                        let mut k = Tween::new(0.0);
+                        k.to(1.0, 320, Curve::Settle);
+                        self.signs.insert(p.clone(), (m, Some(k)));
+                        lands = true;
+                    }
+                    Some((_, Some(k))) if !k.done() => lands = true,
+                    _ => _ = self.signs.remove(p),
+                },
+            }
+        }
+        (goes, lands)
     }
 }
 
@@ -1205,6 +1275,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         v.glide.lay(&all, order, !has_pill || !v.pill_seen() || anim::reduced());
         moving |= v.glide.moving();
     }
+    let (sign_goes, sign_lands) = v.follow_signs(&shown, &cfg.dock_pinned, unseen);
+    moving |= sign_lands;
     let glide = &v.glide;
     let (p0, p1) = (pu + glide.off(PILL_START), pu + inner + 12.0 + glide.off(PILL_END));
     let pill = if has_pill { mapr(p0, outer, p1 - p0, thick) } else { R::default() };
@@ -1246,6 +1318,11 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
     let changed = v.lights.changed(item_hits(&v.hits).into_iter());
     let (ictx, lights) = (ictx, &v.lights);
     let laid: Vec<(usize, f32, f32)> = rows.iter().map(|(z, _, w, u)| (*z, *u, *w)).chain([(0, p0, p1)]).chain(tile_u.iter().copied()).collect();
+    let signs: Vec<Option<(super::starting::Mark, Option<f32>)>> = shown.iter().map(|t| v.signs.get(cfg.dock_pinned.get(t.pin?)?).map(|(m, k)| (*m, k.map(|k| k.value())))).collect();
+    let works: Vec<Option<sys::progress::Progress>> = shown.iter().map(|t| sys::progress::of(t.windows.iter().map(|w| w.hwnd))).collect();
+    // One that does not say how far it is goes to and fro, as the sign of a start does.
+    let steady = super::starting::mark(util::uptime(), anim::reduced());
+    let works_on = !anim::reduced() && works.iter().flatten().any(|p| p.how == sys::progress::How::Unknown);
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
@@ -1446,13 +1523,28 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
                 let m = mark(u, 3.2);
                 c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::pale(), dims[i]));
             };
-            if asks {
-                let m = mark(u, 12.0);
-                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::low());
-            } else if active {
-                let m = mark(u - if several { 3.0 } else { 0.0 }, 12.0);
-                c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::accent());
-                if several {
+            let line = |c: &mut Canvas, (off, w, col): Line| {
+                let m = mark(u + off, w);
+                c.rrect(m.x, m.y, m.w, m.h, 1.5, col);
+            };
+            let bar = match (asks, active) {
+                (true, _) => Some((0.0, 12.0, theme::low())),
+                (_, true) => Some((if several { -3.0 } else { 0.0 }, 12.0, theme::accent())),
+                _ => None,
+            };
+            if let Some(p) = works[i].filter(|_| !asks) {
+                // How far its copy or download is, in place of the bar.
+                let (way, done) = worked(&p, tile, steady);
+                line(c, way);
+                line(c, done);
+            } else if let Some((sign, lands)) = &signs[i] {
+                // It is starting; or it has come, and the line becomes its bar in one movement (or its dot, when it opened
+                // behind another; or goes, when nothing came).
+                let now = bar.or_else(|| tl.task.is_some().then(|| (0.0, 3.2, theme::muted())));
+                line(c, lands.map_or((sign.off, sign.w, theme::muted().alpha(sign.seen)), |k| landed(sign, theme::muted(), now, k)));
+            } else if let Some(bar) = bar {
+                line(c, bar);
+                if active && !asks && several {
                     dot(c, u + 7.5);
                 }
             } else if several {
@@ -1496,6 +1588,11 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         anim::frame(hwnd);
     } else if v.lights.moving() {
         anim::frame_light(hwnd);
+    } else if (sign_goes || works_on) && !v.hidden_for_fullscreen && !super::idle::screen_off() {
+        // It is small and slow: half the pictures do, as the PC is busy enough with the app.
+        unsafe {
+            let _ = SetTimer(Some(tb.hwnd), TIMER_SIGN, 30, None);
+        }
     }
 }
 
@@ -1553,17 +1650,128 @@ fn drop_zone(u: f32, len: f32, pill: Option<(f32, f32)>) -> usize {
     }
 }
 
-/// The wheel on the dock: over its volume or brightness item it turns them.
+/// How the wheel, or two fingers, go through an app's windows: a notch is one window, and so is a swipe, however long.
+#[derive(Default)]
+struct Notches {
+    /// How far the fingers have gone since the last step, and when they last moved (seconds).
+    off: i32,
+    last: f64,
+    /// This swipe had its window: the rest of it, and the gliding on after it, count for nothing.
+    done: bool,
+}
+
+impl Notches {
+    /// `delta` at `now` (120 is a notch of a wheel, and up is positive): how many windows on. Pure.
+    fn turn(&mut self, delta: i32, now: f64) -> i32 {
+        /// Fingers that rest this long begin another swipe.
+        const REST: f64 = 0.2;
+        if delta == 0 {
+            return 0;
+        }
+        if delta % 120 == 0 {
+            *self = Notches { last: now, ..Default::default() };
+            return -delta / 120;
+        }
+        if now - self.last > REST || self.off != 0 && self.off.signum() != delta.signum() {
+            (self.off, self.done) = (0, false);
+        }
+        self.last = now;
+        self.off = self.off.saturating_add(delta);
+        if self.done || self.off.abs() < 60 {
+            return 0;
+        }
+        self.done = true;
+        -self.off.signum()
+    }
+}
+
+/// The window `by` places on from the one `at` (none of them: the one used last, `latest`), among `n`. Pure.
+fn step_on(n: usize, at: Option<usize>, latest: usize, by: i32) -> usize {
+    at.map_or(latest, |i| (i as i32 + by).rem_euclid(n.max(1) as i32) as usize)
+}
+
+/// The wheel over a tile: through the windows of its app.
+fn wheel_windows(dock: HWND, hit: Hit, delta: i32) {
+    thread_local! {
+        static NOTCHES: std::cell::RefCell<Notches> = std::cell::RefCell::new(Notches::default());
+        /// Where the wheel went last, and when: a window that is brought back takes a moment to be in front.
+        static WENT: std::cell::Cell<(isize, f64)> = const { std::cell::Cell::new((0, 0.0)) };
+    }
+    let now = util::uptime();
+    let by = NOTCHES.with_borrow_mut(|n| n.turn(delta, now));
+    if by == 0 {
+        return;
+    }
+    let Some((windows, last)) = with_app(|a| {
+        let w = windows_in(a, dock, hit, true);
+        let last = latest(&w, &a.mru).and_then(|l| w.iter().position(|x| *x == l)).unwrap_or(0);
+        (w, last)
+    }) else {
+        return;
+    };
+    if windows.len() < 2 {
+        return;
+    }
+    let (went, when) = WENT.get();
+    let at = windows.iter().position(|w| now - when < 0.5 && w.0 as isize == went).or_else(|| windows.iter().position(|w| sys::tasks::in_front(*w)));
+    let to = windows[step_on(windows.len(), at, last, by)];
+    WENT.set((to.0 as isize, now));
+    sys::tasks::activate(to);
+}
+
+/// Another window of a tile's app; one that is not running starts.
+fn new_window(hit: Hit) {
+    let pins = super::config::get().dock_pinned.clone();
+    let key = match hit {
+        Hit::Pin(i) => pins.get(i).cloned(),
+        Hit::Task(_) => with_app(|a| {
+            let tile = all_tiles(&a.taskbar, &pins, |_| true).into_iter().find(|t| t.is(hit))?;
+            key_of(&a.taskbar, &tile, &pins)
+        })
+        .flatten(),
+        _ => None,
+    };
+    if let Some(k) = key {
+        super::pins::launch(&k, &[]);
+    }
+}
+
+/// What a pin of this tile's app keeps (see `pins::key_of`).
+fn key_of(tb: &Taskbar, tile: &Tile, pins: &[String]) -> Option<String> {
+    tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| {
+        let t = tile.task.as_ref()?;
+        let id = tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
+        super::pins::key_of(t.exe.as_deref(), id.as_deref(), &super::pins::own_exe())
+    })
+}
+
+/// The middle button on a tile: another window, or its window closes (the one used last, as the tile stands for it).
+fn middle_click(dock: HWND, hit: Hit) {
+    super::peek::close();
+    let close = super::config::get().dock_middle_click == "close";
+    match hit {
+        Hit::Task(_) if close => {
+            if let Some(w) = with_app(|a| latest(&windows_of(a, dock, hit), &a.mru)).flatten() {
+                sys::tasks::close(w);
+            }
+        }
+        _ => new_window(hit),
+    }
+}
+
+/// The wheel on the dock: over its volume or brightness item it turns them, over a tile it goes through the windows.
 fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     let mut pt = windows::Win32::Foundation::POINT { x: util::loword(lparam.0 as usize) as i16 as i32, y: util::hiword(lparam.0 as usize) as i16 as i32 };
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = super::config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
+    let delta = util::hiword(wparam.0) as i16 as i32;
+    let up = super::config::get().turn(delta) > 0;
     use super::topbar::Hit as B;
     match hit_at(hwnd, pt.x, pt.y) {
         Some(Hit::Item(B::Ctl("volume") | B::Slide("volume") | B::Sound)) => super::quick::nudge("volume", up),
         Some(Hit::Item(B::Ctl("brightness") | B::Slide("brightness"))) => super::quick::nudge("brightness", up),
+        Some(hit @ Hit::Task(_)) if super::config::get().dock_wheel => wheel_windows(hwnd, hit, delta),
         _ => {}
     }
 }
@@ -1727,6 +1935,12 @@ pub fn tray_rect(i: usize) -> Option<RECT> {
 
 fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
     let Some(hit) = hit_at(hwnd, x, y) else { return };
+    // The dock never has the keyboard: it is asked for the key itself.
+    let shift = || unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) } < 0;
+    if !right && matches!(hit, Hit::Task(_) | Hit::Pin(_)) && shift() {
+        super::peek::close();
+        return new_window(hit);
+    }
     if let Hit::Task(h) = hit {
         let w = with_app(|a| windows_of(a, hwnd, hit)).unwrap_or_default();
         if !right && w.len() > 1 {
@@ -1795,6 +2009,10 @@ fn tile_menu(dock: HWND, hit: Hit) {
         let tile = all.iter().find(|t| t.is(hit) || matches!(hit, Hit::Pin(i) if t.pin == Some(i)))?.clone();
         let id_of = |t: &Task| tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
         let key = tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| tile.task.as_ref().and_then(|t| super::pins::key_of(t.exe.as_deref(), id_of(t).as_deref(), &own)));
+        // On its way since the button went down.
+        if let Some(k) = &key {
+            super::jump::ask(k, tile.task.as_ref().and_then(id_of).as_deref(), &a.index);
+        }
         let name = match (&key, &tile.task) {
             (Some(k), _) => super::pins::name(k, &a.index),
             (None, Some(t)) => t.title.clone(),
@@ -1821,7 +2039,11 @@ fn tile_menu(dock: HWND, hit: Hit) {
         (false, 1) => "1 window".to_string(),
         (false, n) => format!("{n} windows"),
     };
-    let mut e = Vec::new();
+    // First what the app itself offers, as far as it is known by now.
+    let mut e = key.as_deref().map(super::jump::entries).unwrap_or_default();
+    if !e.is_empty() {
+        e.push(Entry::Sep);
+    }
     if n > 1 {
         for (i, w) in windows.iter().take(LISTED).enumerate() {
             // Pictures never show a window's title (which can be private).
@@ -1860,7 +2082,13 @@ fn tile_menu(dock: HWND, hit: Hit) {
         a.taskbar.menu_for = Some((dock, hit));
         gdi::invalidate(dock);
     });
+    let (offers, called) = (key.clone(), name.clone());
     let pick = move |id: u32| match id {
+        id if id >= super::jump::FIRST => {
+            if let Some(k) = &key {
+                super::jump::pick(id, k, &called);
+            }
+        }
         OPEN => {
             if let Some(k) = &key {
                 super::pins::launch(k, &[]);
@@ -1915,6 +2143,24 @@ fn tile_menu(dock: HWND, hit: Hit) {
         });
     };
     super::menu::open((name, line, logo.map(super::menu::Mark::Picture)), e, super::menu::At::Bar(anchor), pick, closed);
+    if let (Some(k), Some(menu)) = (offers, super::menu::shown()) {
+        super::jump::shown(&k, menu);
+    }
+}
+
+/// The right button goes down on a tile: its menu opens when it comes up, and what the app offers is read meanwhile.
+fn ask_offers(hit: Hit) {
+    let pins = super::config::get().dock_pinned.clone();
+    with_app(|a| {
+        let tile = match hit {
+            Hit::Pin(i) => Tile { hit, task: None, windows: Vec::new(), pin: Some(i) },
+            _ => all_tiles(&a.taskbar, &pins, |_| true).into_iter().find(|t| t.is(hit))?,
+        };
+        let id = tile.task.as_ref().and_then(|t| a.taskbar.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten());
+        super::jump::ask(&key_of(&a.taskbar, &tile, &pins)?, id.as_deref(), &a.index);
+        Some(())
+    });
+    super::tips::close();
 }
 
 const HSHELL_GETMINRECT: usize = 5;
@@ -2329,6 +2575,29 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             }
             gdi::invalidate(hwnd);
         }
+        WM_RBUTTONDOWN => {
+            if let Some(h @ (Hit::Task(_) | Hit::Pin(_))) = hit_at(hwnd, x, y) {
+                ask_offers(h);
+            }
+        }
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => {
+            super::tips::close();
+            let hit = hit_at(hwnd, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_)));
+            // With a tile in the hand it does nothing.
+            with_app(|a| {
+                if let Some(v) = a.taskbar.view(hwnd).filter(|v| v.drag.is_none()) {
+                    v.pressed = hit;
+                }
+            });
+            gdi::invalidate(hwnd);
+        }
+        WM_MBUTTONUP => {
+            let pressed = with_app(|a| a.taskbar.view(hwnd).filter(|v| v.drag.is_none()).and_then(|v| v.pressed.take())).flatten();
+            gdi::invalidate(hwnd);
+            if let Some(h @ (Hit::Task(_) | Hit::Pin(_))) = pressed.filter(|p| hit_at(hwnd, x, y) == Some(*p)) {
+                middle_click(hwnd, h);
+            }
+        }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             super::tips::close();
             unsafe {
@@ -2498,7 +2767,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
@@ -2545,7 +2814,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
@@ -2574,6 +2843,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     }
                     super::place_bars();
                     super::desktop_changed();
+                }
+                TIMER_SIGN => {
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_SIGN);
+                    }
+                    gdi::invalidate(hwnd);
                 }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2876,6 +3151,25 @@ mod gesture_tests {
     }
 
     #[test]
+    fn a_notch_is_a_window_and_so_is_a_swipe() {
+        let mut n = Notches::default();
+        assert_eq!([n.turn(-120, 1.0), n.turn(-120, 1.01), n.turn(120, 1.02), n.turn(-240, 1.03), n.turn(0, 1.04)], [1, 1, -1, 2, 0]);
+        // A long swipe down, and its gliding on: two seconds of small steps.
+        let swipe = |n: &mut Notches, from: f64, d: i32| (0..200).map(|i| n.turn(d, from + i as f64 * 0.01)).sum::<i32>();
+        assert_eq!(swipe(&mut n, 5.0, -17), 1);
+        assert_eq!(swipe(&mut n, 7.1, -17), 0, "the same swipe still");
+        assert_eq!(swipe(&mut n, 9.5, -17), 1, "the next");
+        assert_eq!(swipe(&mut n, 11.5, 17), -1, "back at once");
+        assert_eq!([n.turn(-20, 20.0), n.turn(-20, 20.01)], [0, 0], "a finger that only rests there");
+    }
+
+    #[test]
+    fn the_wheel_goes_round_an_apps_windows() {
+        assert_eq!([step_on(3, Some(0), 1, 1), step_on(3, Some(2), 1, 1), step_on(3, Some(0), 1, -1), step_on(3, Some(1), 0, 5)], [1, 0, 2, 0]);
+        assert_eq!(step_on(3, None, 2, 1), 2, "none in front: first the one used last");
+    }
+
+    #[test]
     fn a_tile_stands_for_the_window_used_last() {
         let w = |n: usize| HWND(n as *mut _);
         assert_eq!(latest(&[w(1), w(2), w(3)], &[w(9), w(3), w(1)]), Some(w(3)));
@@ -2917,6 +3211,34 @@ mod gesture_tests {
         assert!(same_tiles(&was, &[t(1, "Song two", false), t(2, "Mail (1)", false)]));
         assert!(!same_tiles(&was, &[t(1, "Song one", true), t(2, "Mail", false)]));
         assert!(!same_tiles(&was, &was[..1]) && !same_tiles(&was, &[t(2, "Mail", false), t(1, "Song one", false)]));
+    }
+
+    #[test]
+    fn the_sign_of_a_start_becomes_the_bar() {
+        let sign = super::super::starting::Mark { off: 4.0, w: 5.0, seen: 1.0 };
+        let bar = (-3.0, 12.0, theme::accent());
+        let at = |k| landed(&sign, theme::muted(), Some(bar), k);
+        assert_eq!((at(0.0).0, at(0.0).1), (4.0, 5.0), "from where it was seen");
+        assert_eq!((at(1.0).0, at(1.0).1, at(1.0).2.3), (-3.0, 12.0, 1.0));
+        // Nothing came: it fades where it is.
+        let gone = landed(&sign, theme::muted(), None, 1.0);
+        assert_eq!((gone.0, gone.1, gone.2.3), (4.0, 5.0, 0.0));
+    }
+
+    #[test]
+    fn a_copy_fills_its_line_from_the_start() {
+        use sys::progress::{How, Progress};
+        let m = super::super::starting::Mark { off: 4.5, w: 5.0, seen: 1.0 };
+        let at = |how, part| worked(&Progress { how, part }, 40.0, m);
+        let ends = |(off, w, _): Line| (off - w / 2.0, off + w / 2.0);
+        let (way, half) = at(How::Going, Some(0.5));
+        assert_eq!((ends(way), ends(half)), ((-12.0, 12.0), (-12.0, 0.0)));
+        assert_eq!(ends(at(How::Going, Some(1.0)).1), (-12.0, 12.0));
+        assert_eq!(ends(at(How::Going, None).1), (-12.0, -9.0), "nothing yet, but there");
+        assert_eq!(ends(at(How::Failed, None).1), (-12.0, 12.0));
+        assert_eq!(ends(at(How::Unknown, None).1).1, 12.0, "to the end and no further");
+        let col = |how| { let c = at(how, Some(0.5)).1.2; (c.0, c.1, c.2) };
+        assert!(col(How::Going) != col(How::Paused) && col(How::Paused) != col(How::Failed));
     }
 
     #[test]

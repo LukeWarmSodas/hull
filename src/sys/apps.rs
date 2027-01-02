@@ -8,6 +8,7 @@
 //! Starting: a Store app through `IApplicationActivationManager` (works without Explorer; `shell:AppsFolder\...` does not,
 //! as RustyFiles measured), everything else through `ShellExecuteEx` on the real file.
 
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance, CoTaskMemFree};
@@ -223,6 +224,30 @@ pub fn search<'a>(entries: &'a [Entry], query: &str, max: usize) -> Vec<&'a Entr
     hits.into_iter().take(max).map(|(_, e)| e).collect()
 }
 
+thread_local! {
+    /// The program started last on this thread, while somebody wants to know it (see `watched`).
+    static STARTED: std::cell::RefCell<Option<Option<OwnedHandle>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, which starts something, and says which program that was, where Windows tells.
+pub fn watched<R>(f: impl FnOnce() -> R) -> (R, Option<OwnedHandle>) {
+    STARTED.set(Some(None));
+    let r = f();
+    (r, STARTED.take().flatten())
+}
+
+fn execute(info: &mut SHELLEXECUTEINFOW) -> windows::core::Result<()> {
+    let watched = STARTED.with_borrow(Option::is_some);
+    if watched {
+        info.fMask |= SEE_MASK_NOCLOSEPROCESS;
+    }
+    unsafe { ShellExecuteExW(info)? };
+    if watched && !info.hProcess.is_invalid() {
+        STARTED.set(Some(Some(unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) })));
+    }
+    Ok(())
+}
+
 /// Starts an entry: through its shortcut's program when known (works with or without Explorer), else by its target.
 pub fn launch_entry(e: &Entry) -> Result<(), String> {
     if let (Target::Shell(_), Some((program, args))) = (&e.target, &e.link) {
@@ -237,10 +262,16 @@ pub fn run_program(program: &str, args: &str) -> Result<(), String> {
 
 /// Starts a program; `admin`: Windows asks whether it may make changes to the PC first.
 pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
+    run_in(program, args, "", admin)
+}
+
+/// The same in the folder `dir` (none: the program's own).
+pub fn run_in(program: &str, args: &str, dir: &str, admin: bool) -> Result<(), String> {
     let verb = HSTRING::from("runas");
     let p = HSTRING::from(program);
     let a = HSTRING::from(args);
-    let dir = Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let own = || Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let dir = if dir.is_empty() { own() } else { HSTRING::from(dir) };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
@@ -251,7 +282,7 @@ pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not start {program}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not start {program}: {e}"))
 }
 
 /// Starts a target. Returns a short error text when Windows refused.
@@ -274,13 +305,18 @@ pub fn launch(target: &Target) -> Result<(), String> {
 }
 
 pub fn activate_packaged(aumid: &str) -> Result<(), String> {
+    activate_with(aumid, "")
+}
+
+/// Starts a Store app with what one of its own shortcuts tells it.
+pub fn activate_with(aumid: &str, args: &str) -> Result<(), String> {
     unsafe {
         let mgr: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
             .map_err(|e| format!("activation manager: {e}"))?;
         // It is another process, so it may bring the app to the front only when told so: else the app opens behind the
         // window in use.
         let _ = CoAllowSetForegroundWindow(&mgr, None);
-        mgr.ActivateApplication(&HSTRING::from(aumid), PCWSTR::null(), AO_NONE)
+        mgr.ActivateApplication(&HSTRING::from(aumid), &HSTRING::from(args), AO_NONE)
             .map(|_| ())
             .map_err(|e| format!("could not start {aumid}: {e}"))
     }
@@ -298,7 +334,7 @@ pub fn shell_execute(file: &str, verb: Option<&str>) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not open {file}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not open {file}: {e}"))
 }
 
 /// Opens a Settings page (`ms-settings:...`) or any URI.
