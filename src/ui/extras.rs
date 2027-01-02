@@ -131,6 +131,11 @@ pub fn percent(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
 }
 
+/// What is said, and below it which one that is of, when one was chosen. Pure.
+fn about(s: String, which: &Option<load::Device>) -> String {
+    which.iter().fold(s, |s, d| format!("{s}\n{}", d.name))
+}
+
 /// "12%, 3.42 GHz". Pure.
 fn cpu_said(l: &Load) -> String {
     l.mhz.map(|m| format!("{}, {}", percent(l.cpu), load::ghz(m))).unwrap_or_else(|| percent(l.cpu))
@@ -213,7 +218,7 @@ impl Extras {
         match id {
             "cpu" => Tell { level: Some(l.cpu), sub: cpu_said(l), warn: l.cpu > 0.92, graph: self.graphs[0].clone(), ..say(icon::CPU, percent(l.cpu)) },
             "gpu" => match l.gpu {
-                Some(g) => Tell { level: Some(g), sub: percent(g), warn: g > 0.92, graph: self.graphs[1].clone(), ..say(icon::GPU, percent(g)) },
+                Some(g) => Tell { level: Some(g), sub: about(percent(g), &l.card), warn: g > 0.92, graph: self.graphs[1].clone(), ..say(icon::GPU, percent(g)) },
                 None => Tell { sub: "Not known yet".into(), ..say(icon::GPU, "") },
             },
             "memory" => Tell {
@@ -224,10 +229,15 @@ impl Extras {
                 ..say(icon::MEMORY, percent(l.memory))
             },
             "disk" => {
-                let Some(d) = l.disks.iter().find(|d| d.letter == 'C').or(l.disks.first()) else { return Tell { sub: "None".into(), ..say(icon::DISK, "") } };
+                let Some(d) = l.disk(&config::get().disk_volume) else { return Tell { sub: "None".into(), ..say(icon::DISK, "") } };
                 Tell { level: Some(d.full()), full: format!("free on {}:", d.letter), sub: format!("{} free on {}:", load::size(d.free), d.letter), warn: d.full() > 0.93, ..say(icon::DISK, load::size(d.free)) }
             }
-            "network" => Tell { full: format!("↑ {}", load::speed(l.up)), sub: format!("↓ {}  ↑ {}", load::speed(l.down), load::speed(l.up)), graph: self.graphs[3].clone(), ..say(icon::TRAFFIC, format!("↓ {}", load::speed(l.down))) },
+            "network" => {
+                let bits = config::get().network_bits;
+                let (down, up) = (load::speed(l.down, bits), load::speed(l.up, bits));
+                let sub = format!("↓ {}  ↑ {}", load::speed_in_full(l.down, bits), load::speed_in_full(l.up, bits));
+                Tell { full: format!("↑ {up}"), sub: about(sub, &l.adapter), graph: self.graphs[3].clone(), ..say(icon::TRAFFIC, format!("↓ {down}")) }
+            }
             "weather" => match &self.weather {
                 Some(w) => {
                     let words = weather::sky(w.code).1;
@@ -550,17 +560,25 @@ fn differs(size: config::Size, was: &Tell, is: &Tell) -> bool {
     size == config::Size::Large && was.graph != is.graph || (&was.value, &was.full, was.warn) != (&is.value, &is.full, is.warn)
 }
 
-fn on_load(a: &mut App, c: &config::Config, l: Load) {
+fn on_load(a: &mut App, c: &config::Config, mut l: Load) {
     let placed: Vec<&str> = LOADS.into_iter().filter(|i| c.zone_of(i).is_some()).collect();
     let before: Vec<Tell> = placed.iter().map(|i| a.extras.tell(i, true)).collect();
+    if super::which::heard(&l) {
+        gdi::invalidate(a.settings.hwnd);
+    }
+    l.choose(&c.gpu_card, &c.network_adapter);
     keep_load(&mut a.extras, l);
     let new: Vec<&str> = placed.iter().zip(&before).filter(|(i, was)| differs(c.item_size(i), was, &a.extras.tell(i, true))).map(|(i, _)| *i).collect();
     redraw(a, &new);
 }
 
 fn keep_load(x: &mut Extras, l: Load) {
-    let speed = (l.down + l.up) as f32;
-    if l.gpu.is_none() {
+    let speed = l.down as f32 + l.up as f32;
+    // What was before is another one's.
+    if l.adapter != x.load.adapter {
+        x.graphs[3].clear();
+    }
+    if l.gpu.is_none() || l.card != x.load.card {
         // Not read for a while: what was before is not the last two minutes.
         x.graphs[1].clear();
     }
@@ -1017,7 +1035,7 @@ pub fn shot() {
     with_app(|a| {
         let x = &mut a.extras;
         let g = |k: f32| (0..READINGS).map(|i| ((i as f32 * k).sin() * 0.28 + 0.42 + (i as f32 * k * 2.7).cos() * 0.14).clamp(0.02, 1.0)).collect::<Vec<_>>();
-        x.load = Load { cpu: 0.37, mhz: Some(3420), gpu: Some(0.24), memory: 0.61, memory_used: 10 << 30, memory_total: 16 << 30, disks: vec![load::Disk { letter: 'C', free: 212 << 30, total: 475 << 30 }, load::Disk { letter: 'D', free: 60 << 30, total: 931 << 30 }], down: 3_400_000, up: 260_000 };
+        x.load = Load { cpu: 0.37, mhz: Some(3420), gpu: Some(0.24), memory: 0.61, memory_used: 10 << 30, memory_total: 16 << 30, disks: vec![load::Disk { letter: 'C', volume: String::new(), free: 212 << 30, total: 475 << 30 }, load::Disk { letter: 'D', volume: String::new(), free: 60 << 30, total: 931 << 30 }], down: 3_400_000, up: 260_000, ..Default::default() };
         x.graphs = [g(0.31), g(0.17).into_iter().map(|v| v * 0.6).collect(), g(0.07), g(0.23).into_iter().map(|v| v * 4e6).collect()];
         let day = |i: i64, code, high, low| weather::Day { day: today + i, code, high, low };
         x.weather = Some(Weather { degrees: 7, code: 2, daylight: true, days: vec![day(0, 2, 9, 3), day(1, 61, 8, 4), day(2, 3, 6, 1), day(3, 71, 1, -3), day(4, 0, 4, -2), day(5, 95, 5, 0)] });

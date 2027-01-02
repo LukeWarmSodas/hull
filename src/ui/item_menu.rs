@@ -18,6 +18,10 @@ pub fn across(zone: Option<usize>) -> usize {
     }
 }
 
+/// Where the numbers of these rows begin: MB/s or Mbit/s, and which one it is about (as many as there are).
+const UNITS: u32 = 20;
+const WHICH: u32 = 30;
+
 pub fn for_item(item: &str, at: Anchor) {
     let Some((id, label)) = config::BAR_ITEMS.iter().find(|b| b.0 == item).copied() else { return };
     let c = config::get();
@@ -53,6 +57,18 @@ pub fn for_item(item: &str, at: Anchor) {
                 _ => icon::SIZE_L,
             };
             e.push(Entry::choice(10 + i as u32, icon, config::size_word(&c, id, *s), c.item_size(id) == *s));
+        }
+        e.push(Entry::Sep);
+    }
+    // Which disk, adapter or card it is about, and how the network is told.
+    let (rows, which) = super::which::rows(&c, id, WHICH);
+    if !rows.is_empty() {
+        e.extend(rows);
+        e.push(Entry::Sep);
+    }
+    if id == "network" {
+        for (i, unit) in ["MB/s", "Mbit/s"].into_iter().enumerate() {
+            e.push(Entry::choice(UNITS + i as u32, icon::TRAFFIC, unit, c.network_bits == (i == 1)));
         }
         e.push(Entry::Sep);
     }
@@ -95,6 +111,16 @@ pub fn for_item(item: &str, at: Anchor) {
             super::apply_layout_change();
         }
         7 => super::bin::ask_to_empty(at),
+        n if n >= WHICH => {
+            if let Some(d) = which.into_iter().nth((n - WHICH) as usize) {
+                config::update(|c| super::which::set(c, id, d.id));
+                super::apply_layout_change();
+            }
+        }
+        n if n >= UNITS => {
+            config::update(|c| c.network_bits = n > UNITS);
+            super::apply_layout_change();
+        }
         n if n >= 10 => {
             if let Some(s) = config::sizes_offered(id).get(n as usize - 10) {
                 config::update(|c| c.set_item_size(id, *s));

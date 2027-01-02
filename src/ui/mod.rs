@@ -21,8 +21,8 @@
 pub mod anim;
 pub mod autohide;
 pub mod backdrop;
-pub mod calc;
 pub mod bin;
+pub mod calc;
 pub mod calendar;
 pub mod capture;
 pub mod clipboard;
@@ -61,6 +61,7 @@ pub mod trayhold;
 pub mod traysync;
 pub mod warm;
 pub mod welcome;
+mod which;
 pub mod quick;
 pub mod remote;
 pub mod quick_view;

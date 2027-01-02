@@ -37,6 +37,13 @@ pub struct Config {
     // [items]
     /// Items on the bar or the dock that are not in the size they come in: "cpu:l" (see `ITEM_SIZES`).
     pub item_sizes: Vec<String>,
+    /// Which disk, network adapter and graphics card their items are about, by a name that stays the same (see `which`). Empty:
+    /// the fullest drive, all adapters, the busiest card.
+    pub disk_volume: String,
+    pub network_adapter: String,
+    pub gpu_card: String,
+    /// The network is told in bits a second, not bytes.
+    pub network_bits: bool,
     // [island]
     /// What the island may show beside the clock (see `ISLAND_SHOWS`).
     pub island: Vec<String>,
@@ -581,6 +588,10 @@ impl Default for Config {
             glass: 0,
             wallpaper_colours: false,
             item_sizes: Vec::new(),
+            disk_volume: String::new(),
+            network_adapter: String::new(),
+            gpu_card: String::new(),
+            network_bits: false,
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
             search_position: "center".into(),
             search_everywhere: true,
@@ -740,6 +751,10 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.tray_hide = d.tray_hide;
             c.tray_order = d.tray_order;
             c.item_sizes = d.item_sizes;
+            c.disk_volume = d.disk_volume;
+            c.network_adapter = d.network_adapter;
+            c.gpu_card = d.gpu_card;
+            c.network_bits = d.network_bits;
         }
         "control" => {
             c.controls = d.controls;
@@ -963,6 +978,10 @@ impl Config {
         o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
         o += "\n[items]\n";
         o += &format!("sizes = {}   # items in another size than they come in: \"cpu:l\" (s, m, l)\n", l(&self.item_sizes));
+        o += &format!("disk_volume = {}   # which one the Disk item is about; empty: the fullest drive\n", q(&self.disk_volume));
+        o += &format!("network_adapter = {}   # empty: all hardware adapters\n", q(&self.network_adapter));
+        o += &format!("network_bits = {}   # true: Mbit/s, not MB/s\n", b(self.network_bits));
+        o += &format!("gpu_card = {}   # empty: the busiest card\n", q(&self.gpu_card));
         o += "\n[island]\n";
         o += &format!("shows = {}   # {}\n", l(&self.island), ISLAND_SHOWS.map(|i| i.0).join(", "));
         o += "\n[search]\n";
@@ -1163,6 +1182,10 @@ impl Config {
                 ("look", "reduce_motion") => c.reduce_motion = flag(),
                 ("look", "glass") => c.glass = v.parse::<u32>().unwrap_or(0).min(100),
                 ("look", "wallpaper_colours") => c.wallpaper_colours = flag(),
+                ("items", "disk_volume") => c.disk_volume = s,
+                ("items", "network_adapter") => c.network_adapter = s,
+                ("items", "network_bits") => c.network_bits = flag(),
+                ("items", "gpu_card") => c.gpu_card = s,
                 ("items", "sizes") => {
                     c.item_sizes.clear();
                     for e in arr() {
@@ -1583,6 +1606,10 @@ mod tests {
         (c.glass, c.wallpaper_colours, c.dock_attention) = (45, true, false);
         c.set_item_size("cpu", Size::Large);
         c.set_item_size("clock", Size::Medium);
+        c.disk_volume = r"\\?\Volume{volume-id}\".into();
+        c.network_adapter = "interface-guid".into();
+        c.gpu_card = r"PCI\VEN_1234&DEV_5678\1".into();
+        c.network_bits = true;
         c.island = vec!["media".into()];
         c.search_position = "icon".into();
         (c.search_everywhere, c.search_web) = (false, "off".into());

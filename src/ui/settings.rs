@@ -897,9 +897,12 @@ fn below(what: Ctl) -> Option<(i32, i32)> {
     .flatten()
 }
 
-/// What a gesture opens, from a menu under its button.
+/// What a gesture opens, or what an item is about, from a menu under its button.
 fn pick_menu(key: &'static str) {
     let Some((x, y)) = below(Ctl::Pick(key)) else { return };
+    if let Some(item) = super::which::item_of(key) {
+        return super::which::open(item, model::item_label(item), (x, y), move |id| apply(|c| super::which::set(c, item, id)));
+    }
     let now = model::pick_value(&config::get(), key);
     let e = GESTURES.iter().enumerate().map(|(i, g)| Entry::choice(i as u32 + 1, commands::find(g.0).map(|c| c.icon).unwrap_or(icon::CLOSE), g.1, g.0 == now)).collect();
     let swipe = config::SWIPES.iter().find(|s| s.key == key);

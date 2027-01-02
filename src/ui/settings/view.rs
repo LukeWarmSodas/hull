@@ -828,8 +828,14 @@ impl Page<'_> {
             Kind::Pick => {
                 let ctl = Ctl::Pick(key);
                 c.card(r, round::ROW, self.hot(ctl), 0.0);
-                let id = model::pick_value(cfg, key);
-                c.text(GESTURES.iter().find(|g| g.0 == id).map(|g| g.1).unwrap_or("Nothing"), r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
+                let now = match crate::ui::which::item_of(key) {
+                    Some(item) => crate::ui::which::said(cfg, item),
+                    None => {
+                        let id = model::pick_value(cfg, key);
+                        GESTURES.iter().find(|g| g.0 == id).map(|g| g.1).unwrap_or("Nothing").to_string()
+                    }
+                };
+                c.text(&now, r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
                 self.chevron(c, r, false);
                 self.add(r, ctl);
             }

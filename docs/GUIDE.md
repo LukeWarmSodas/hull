@@ -100,6 +100,10 @@ tray_order = []          # the order tray icons were dragged into
 
 [items]
 sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
+disk_volume = ""         # which drive the Disk item is about; empty: the fullest one (choose it in the item's menu)
+network_adapter = ""     # which adapter; empty: what goes through the PC's own adapters
+network_bits = false     # true: Mbit/s, not MB/s
+gpu_card = ""            # which graphics card; empty: the busiest
 
 [island]
 shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
@@ -289,7 +293,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
+| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's. Where there is more than one, a right click on the item, or Settings > Layout with it selected, chooses **which drive, adapter or card** it is about; a VPN or a USB stick can be chosen too. Nothing chosen: the fullest drive inside the PC, all of the PC's own adapters together, the busiest card. So it is as well while the one you chose is not there, and it comes back to that by itself. The network is told in MB/s or Mbit/s. A card that sleeps is not woken to be asked |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |

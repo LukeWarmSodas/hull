@@ -7,6 +7,7 @@ use crate::ui::config::{self, BAR_ITEMS, Config, EDGES};
 use crate::ui::picker::FORMATS;
 use crate::ui::draw::icon;
 use crate::ui::looks::{CORNERS, LOOKS};
+use crate::ui::which;
 use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
@@ -353,6 +354,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "search_web" => &["Off", "Google", "DuckDuckGo", "Bing", "Brave"],
         "search_pos" => &["Centre", "Follow icon"],
         "fahrenheit" => &["°C", "°F"],
+        "network_bits" => &["MB/s", "Mbit/s"],
         "remind" => &["Never", "5 min", "10 min", "15 min", "30 min"],
         "clipboard_days" => &["1 day", "1 week", "1 month", "1 year", "Always"],
         "updates" => &UPDATES,
@@ -412,6 +414,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "search_pos" => of(&c.search_position, &SEARCH_POS, 0),
         "search_pin_size" => of(&c.search_pinned_size, &DOCK_SIZE, 1),
         "fahrenheit" => c.fahrenheit as usize,
+        "network_bits" => c.network_bits as usize,
         "updates" => of(&c.updates, &config::UPDATES, 0),
         "remind" => nearest(c.remind, &REMIND),
         "clipboard_items" => nearest(c.clipboard_items, &CLIP_ITEMS),
@@ -448,6 +451,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
         "search_pin_size" => c.search_pinned_size = DOCK_SIZE[i.min(2)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
+        "network_bits" => c.network_bits = i == 1,
         "updates" => c.updates = config::UPDATES[i.min(2)].into(),
         "remind" => c.remind = REMIND[i.min(4)],
         "clipboard_items" => c.clipboard_items = CLIP_ITEMS[i.min(4)],
@@ -539,6 +543,9 @@ pub fn reset(c: &mut Config, what: What) {
         What::Key(i) => return c.keys.retain(|k| k.0 != COMMANDS[i].id),
         What::Setting(k) => k,
     };
+    if let Some(item) = which::item_of(key) {
+        return which::set(c, item, String::new());
+    }
     match key {
         "accent" => c.accent = d.accent,
         "background" => c.background = d.background,
@@ -604,6 +611,23 @@ fn calendar_name(p: &str) -> String {
         Some((_, rest)) => format!("From {}", rest.split('/').next().unwrap_or(rest)),
         None => util::file_name(p).to_string(),
     }
+}
+
+/// Which one an item is about, where there is more than one, and how the network is told.
+fn which_rows(c: &Config, id: &str) -> Vec<Row> {
+    let mut v = Vec::new();
+    if let Some(key) = which::key_of(id).filter(|_| !which::choices(c, id).is_empty()) {
+        let (title, info) = match id {
+            "disk" => ("Which drive", "While the one you choose is not plugged in, the item shows the fullest drive. It comes back to yours by itself."),
+            "network" => ("Which adapter", "Automatic counts what goes through the PC's own adapters, which a VPN's traffic does too. While the one you choose is not connected, the item is automatic."),
+            _ => ("Which card", "A card that sleeps is not woken to be asked. While the one you choose is not there, the item shows the busiest."),
+        };
+        v.push(set(Kind::Pick, key, title, info, ""));
+    }
+    if id == "network" {
+        v.push(seg("network_bits", "Told in", "Megabytes a second, or megabits as internet plans are sold in. 8 Mbit/s are 1 MB/s.", ""));
+    }
+    v
 }
 
 /// The dock's settings on the Layout page. A row that does nothing with the current choices is left out (how long an
@@ -713,6 +737,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 if config::sizes_of(id).len() > 1 {
                     v.push(set(Kind::Size, id, if id == "clock" { "How it shows" } else { "Its size" }, "", ""));
                 }
+                v.extend(which_rows(c, id));
             }
             v.push(Row::Adder);
             v.push(Row::Tabs);
@@ -970,8 +995,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 86] = [
-        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 87] = [
+        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "network_bits", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "keyboard_hints", "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
@@ -1014,6 +1039,20 @@ mod tests {
             assert!(!changed(&c, What::Setting(k)), "{k} put back");
         }
         assert_eq!(c, d, "nothing is left over");
+    }
+
+    #[test]
+    fn which_one_an_item_is_about_goes_back_too() {
+        let mut c = Config::default();
+        (c.disk_volume, c.network_adapter, c.gpu_card) = ("a".into(), "b".into(), "c".into());
+        for k in ["which_disk", "which_network", "which_gpu"] {
+            assert!(changed(&c, What::Setting(k)));
+            reset(&mut c, What::Setting(k));
+            assert!(!changed(&c, What::Setting(k)));
+        }
+        assert_eq!(c, Config::default());
+        // The unit is a matter of taste: it is offered with one adapter too.
+        assert_eq!((which_rows(&c, "network").len(), which_rows(&c, "disk").len(), which_rows(&c, "cpu").len()), (1, 0, 0));
     }
 
     #[test]

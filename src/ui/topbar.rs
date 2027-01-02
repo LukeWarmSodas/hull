@@ -969,6 +969,7 @@ fn steady(id: &str, t: &Tell) -> f32 {
     let w = draw::measure(&t.value, &word_t());
     let least = match id {
         "cpu" | "gpu" | "memory" | "limits" => "88%",
+        "network" if t.value.ends_with('b') => "↓ 88.8Mb",
         "network" => "↓ 88.8M",
         "timer" => "88:88",
         _ => return w,
@@ -998,7 +999,7 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     let full = draw::measure(&t.full, &more_t()).min(LONG);
     match id {
         "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
-        "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
+        "network" => head + draw::measure(if t.full.ends_with('b') { "↑ 88.8Mb" } else { "↑ 88.8M" }, &more_t()) + 6.0 + GRAPH + 4.0,
         "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0,
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
