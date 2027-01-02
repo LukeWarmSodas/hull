@@ -74,7 +74,25 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   what has one gets the clicks on it as well.)
 - Taskbar progress, overlay badges and thumbnail buttons (`ITaskbarList3`): in Shell mode Windows sends them to the task manager
   window as `WM_USER + 64` (progress value), `+65` (progress state), `+79` (overlay icon) and so on. ManagedShell's
-  `TasksService.cs` has the full table. Beside Explorer they go to Explorer only, and we do not get them.
+  `TasksService.cs` has the full table. Beside Explorer they go to the window that the first `Shell_TrayWnd` names in its property
+  `TaskbandHWND`. Hull's tray window is the first, and names Explorer's list there. It can name one of its own and pass all on,
+  which is what `[dock] progress` does (`sys/progress.rs`, issue 114). Tried on a desktop of its own, with a made-up list in
+  another process in Explorer's place, and 64- and 32-bit programs:
+  - Value and state are posted, and so are the tabs (`+67`, `+68`, `+71`, `+72`). `wParam` is the window; the value is done * 65535 / total,
+    the state 0 none, 1 unknown, 2 normal, 4 error, 8 paused. The badge (`+79`, an `HICON`), `+50` (active tab), `+60` (full screen)
+    and the registered `SHELLHOOK` with 1, 2 or 4 (tab added, deleted, active) are sent.
+  - Buttons (`+76`, `+77`), their pictures (`+78`), the tip (`+80`), the preview's part of the window (`+81`) and the badge's text (`+85`) are
+    sent with a global atom in `lParam`. Its name is 24 bytes in 32 characters (uuencode, ` for 0, the lowest six bits
+    first): `MARC`, `u32` 0, the handle of a file mapping as `u64`, the process it is for, `u32` 0. The mapping has the length of what
+    follows the head, `0xBAFF1AFF`, the sender's process, the receiver's, and then the data, the same for 32-bit programs.
+    The sender puts the handle into the receiver's process and takes it away after the answer.
+  - So passed on as it came, such a message names a handle that Explorer does not have. Hull makes the memory and the atom again
+    for Explorer's process, and the list behind it got the same as without Hull in between, but for the sender's process.
+  - A program keeps the window it found for as long as that exists, also when the property names another. When it is gone
+    the program looks again by itself. So a program that ran before Hull goes on telling Explorer, and nothing is lost when Hull stops.
+  - Without the property `HrInit` fails (`E_NOTIMPL`), and programs such as SourceTree do not start.
+  - **Not tried yet**: the real Explorer behind it, a copy in Explorer, a download in Edge, and SourceTree. Until then it is off
+    unless turned on, and with it off Hull names Explorer's list as before.
 - Reserving the screen edge: `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS)` beside Explorer. In Shell mode nobody answers
   those, so Hull sets the work area itself, and has to answer other programs' appbar messages (they arrive at our `Shell_TrayWnd` as
   `WM_COPYDATA` with `dwData = 0`).

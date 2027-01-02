@@ -363,9 +363,7 @@ pub fn start(notify: HWND, notify_msg: u32, relay: bool) -> windows::core::Resul
         // Some programs look for the notification area inside the tray window to place their pop-ups.
         let _ = CreateWindowExW(Default::default(), w!("TrayNotifyWnd"), w!(""), WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(hinst), None);
         HOST.with(|h| *h.borrow_mut() = Some(Host { hwnd, notify, notify_msg, relay }));
-        if relay {
-            lend_task_list(hwnd);
-        }
+        lend_task_list(hwnd, relay);
         crate::log!("tray: host window created, relay to Explorer: {relay}");
         announce_to_programs(hwnd);
         Ok(hwnd)
@@ -384,16 +382,20 @@ const TASKBAND: PCWSTR = w!("TaskbandHWND");
 /// failure (WPF ones, such as SourceTree) ended as they started. Explorer's own list is still there: ours names it, too.
 /// Asked again with every tick, as a new Explorer has a new one. Explorer's window is looked for again only once it has gone
 /// (or twice a minute): whose a window is takes longer to find out than all else done then.
-fn lend_task_list(ours: HWND) {
+/// When tiles show how far a copy or download is, it is Hull's own list that is named, which passes all on (see `progress`).
+/// Without `relay` there is no Explorer.
+fn lend_task_list(ours: HWND, relay: bool) {
     thread_local! {
         static REAL: std::cell::Cell<(Option<HWND>, u32)> = const { std::cell::Cell::new((None, 0)) };
     }
     let (known, n) = REAL.get();
-    let known = known.filter(|h| n % 30 != 0 && unsafe { IsWindow(Some(*h)) }.as_bool()).or_else(|| explorer_tray(Some(ours)));
+    let known = if !relay { None } else { known.filter(|h| n % 30 != 0 && unsafe { IsWindow(Some(*h)) }.as_bool()).or_else(|| explorer_tray(Some(ours))) };
     REAL.set((known, n.wrapping_add(1)));
     unsafe {
         let real = known.map(|e| GetPropW(e, TASKBAND)).unwrap_or_default();
+        let real = super::progress::instead_of(HWND(real.0)).map_or(real, |h| windows::Win32::Foundation::HANDLE(h.0));
         if real == GetPropW(ours, TASKBAND) {
+            super::progress::let_go();
             return;
         }
         if real.is_invalid() {
@@ -408,9 +410,7 @@ fn lend_task_list(ours: HWND) {
 /// Call about once a second. True when Explorer's had been in front: icons may have gone to it meanwhile.
 pub fn tick() -> bool {
     let Some((ours, relay)) = HOST.with(|h| h.borrow().as_ref().map(|h| (h.hwnd, h.relay))) else { return false };
-    if relay {
-        lend_task_list(ours);
-    }
+    lend_task_list(ours, relay);
     let mut behind = false;
     unsafe {
         // Raise ours again only when Explorer's new tray got in front (Explorer restarted). Another host in front (RustyFiles'
@@ -434,6 +434,7 @@ pub fn stop() {
         // What a window was given has to be taken from it before it goes.
         let _ = RemovePropW(host.hwnd, TASKBAND);
         let _ = DestroyWindow(host.hwnd);
+        super::progress::stop();
         let hinst = hinstance();
         let _ = UnregisterClassW(w!("TrayNotifyWnd"), Some(hinst));
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hinst));

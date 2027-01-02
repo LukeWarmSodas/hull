@@ -97,6 +97,8 @@ pub struct Config {
     pub dock_middle_click: String,
     /// The wheel over a tile goes through its app's windows.
     pub dock_wheel: bool,
+    /// A tile shows how far its app's copy or download is. Off, programs tell only Explorer, as without Hull.
+    pub dock_progress: bool,
     /// The shelf, where dragged files wait: "auto" (its tile shows while files are dragged to the dock and while it holds
     /// some), "always" or "off".
     pub dock_shelf: String,
@@ -607,6 +609,7 @@ impl Default for Config {
             dock_separate_windows: false,
             dock_middle_click: "new".into(),
             dock_wheel: false,
+            dock_progress: false,
             dock_two_rows: false,
             dock_shelf: "auto".into(),
             dock_shelf_keep: false,
@@ -711,6 +714,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.dock_separate_windows = d.dock_separate_windows;
             c.dock_middle_click = d.dock_middle_click;
             c.dock_wheel = d.dock_wheel;
+            c.dock_progress = d.dock_progress;
             c.dock_two_rows = d.dock_two_rows;
             c.dock_shelf = d.dock_shelf;
             c.dock_shelf_keep = d.dock_shelf_keep;
@@ -989,6 +993,7 @@ impl Config {
         o += &format!("hide_minimized = {}   # true: minimized windows are not on the dock\n", b(self.dock_hide_minimized));
         o += &format!("separate_windows = {}   # true: a tile for every window, not one for each app\n", b(self.dock_separate_windows));
         o += &format!("middle_click = {}   # on a tile: new (another window of the app), close (its window)\nwheel = {}   # true: the wheel over a tile goes through its app's windows\n", q(&self.dock_middle_click), b(self.dock_wheel));
+        o += &format!("progress = {}   # true: a tile shows how far its app's copy or download is\n", b(self.dock_progress));
         o += &format!("two_rows = {}   # true: processor, graphics card and memory above each other, tray icons in two rows (not with small tiles)\n", b(self.dock_two_rows));
         o += &format!("shelf = {}   # where dragged files wait: auto (there when needed), always, off\nshelf_keep = {}   # true: what is dragged out of it stays on it too\n", q(&self.dock_shelf), b(self.dock_shelf_keep));
         o += &format!("attention = {}   # a window that wants you lights its tile up\n", b(self.dock_attention));
@@ -1199,6 +1204,7 @@ impl Config {
                 ("dock", "separate_windows") => c.dock_separate_windows = flag(),
                 ("dock", "middle_click") if s == "new" || s == "close" => c.dock_middle_click = s,
                 ("dock", "wheel") => c.dock_wheel = flag(),
+                ("dock", "progress") => c.dock_progress = flag(),
                 ("dock", "two_rows") => c.dock_two_rows = flag(),
                 ("dock", "shelf") if ["auto", "always", "off"].contains(&s.as_str()) => c.dock_shelf = s,
                 ("dock", "shelf_keep") => c.dock_shelf_keep = flag(),
@@ -1571,7 +1577,7 @@ mod tests {
         c.dock_apps = false;
         (c.dock_hide_minimized, c.dock_preview_minimized) = (true, true);
         (c.dock_separate_windows, c.dock_two_rows) = (true, true);
-        (c.dock_middle_click, c.dock_wheel) = ("close".into(), true);
+        (c.dock_middle_click, c.dock_wheel, c.dock_progress) = ("close".into(), true, true);
         c.three_click = "control".into();
         c.swipes[3] = "volume-down".into();
         c.corners = "round".into();

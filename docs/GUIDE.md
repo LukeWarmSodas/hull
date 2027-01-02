@@ -65,6 +65,7 @@ hide_minimized = false   # true: minimized windows are not on the dock
 separate_windows = false # true: a tile for every window, not one for each app
 middle_click = "new"     # on a tile: new (another window of the app) | close (its window)
 wheel = false            # true: the wheel over a tile goes through its app's windows
+progress = false         # true: a tile shows how far its app's copy or download is
 preview_minimized = false # true: they show their last picture in previews and Alt+Tab
 size = "medium"          # small | medium | large
 two_rows = false         # true: processor, graphics card and memory above each other, tray icons in two rows (not with small tiles)
@@ -707,6 +708,11 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   for it, from the dock or from the search. It becomes the app's bar when its window comes. It goes when the app could not
   be started, when the program ends again or only puts an icon into the tray, and after 20 seconds. With Reduce motion it
   stands still.
+- **How far a copy or a download is** (`[dock] progress`, off by default; Settings > Layout > *Show copies and downloads*): a
+  line at the foot of the app's tile fills up, in the accent, yellow while it is paused and red when it failed. One that does
+  not say how far it is has a short line going to and fro. Of an app with several at work, the most urgent shows. A program
+  that was running before you turned it on, or before Hull started, may have to be started again first. It is off because it
+  puts Hull between programs and Windows' taskbar: if a program behaves oddly with it, turn it off, and please tell.
 - **Preview minimized windows** (`[dock] preview_minimized`, off by default): they show their last picture in the dock's
   previews and in Alt+Tab, where they otherwise say "Minimized". One never shown yet has a card with its icon.
 - **Magnification** (`[dock] magnify`, 0 to 100, a slider in Settings): tiles grow under the pointer and push their

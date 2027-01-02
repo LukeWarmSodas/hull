@@ -256,6 +256,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_hide_minimized" => c.dock_hide_minimized,
         "dock_separate_windows" => c.dock_separate_windows,
         "dock_wheel" => c.dock_wheel,
+        "dock_progress" => c.dock_progress,
         "dock_two_rows" => c.dock_two_rows,
         "dock_shelf_keep" => c.dock_shelf_keep,
         "dock_all_monitors" => c.dock_all_monitors,
@@ -295,6 +296,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_hide_minimized" => &mut c.dock_hide_minimized,
         "dock_separate_windows" => &mut c.dock_separate_windows,
         "dock_wheel" => &mut c.dock_wheel,
+        "dock_progress" => &mut c.dock_progress,
         "dock_two_rows" => &mut c.dock_two_rows,
         "dock_shelf_keep" => &mut c.dock_shelf_keep,
         "dock_all_monitors" => &mut c.dock_all_monitors,
@@ -635,6 +637,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
         v.push(toggle("dock_hide_minimized", "Hide minimized windows", "The dock shows only windows that are not minimized. Alt+Tab, Task View and a click on a pinned app bring the others back.", "minimised minimize taskbar windows shown"));
         v.push(seg("dock_middle", "Middle click on an app", "New window: another window of the app, as Shift+click opens one. Close window: the app's window you used last, or with a tile for every window that one. An app that is not running starts either way.", "middle mouse button wheel click tile new window close"));
         v.push(toggle("dock_wheel", "Scroll through an app's windows", "With the pointer on the tile of an app that has several windows, a notch of the wheel goes to its next one, and a swipe of two fingers on a trackpad too.", "mouse wheel scroll cycle switch windows tile trackpad touchpad"));
+        v.push(toggle("dock_progress", "Show copies and downloads", "A line under an app's tile shows how far its copy or download is: yellow when it is paused, red when it failed. A program that runs already may have to be started again first.", "progress bar percent taskbar button copy download explorer browser"));
     }
     v.push(seg("dock_size", "Tile size", "How big the tiles are.", "icons small large"));
     v.push(toggle("dock_two_rows", "Two rows of small items", "On the dock, tray icons are smaller and in two rows, and of the processor, the graphics card and the memory, two next to each other are one above the other. Small tiles have no room for it.", "two rows stack stacked compact tray icons cpu processor gpu graphics card memory ram narrow save space"));
@@ -974,10 +977,10 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 87] = [
+    const SETTINGS: [&str; 88] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
-        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_middle", "dock_wheel", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
+        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_middle", "dock_wheel", "dock_progress", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 

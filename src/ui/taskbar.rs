@@ -112,6 +112,27 @@ fn landed(sign: &super::starting::Mark, quiet: draw::Color, now: Option<Line>, k
     }
 }
 
+/// The line of an app at work under a tile this long: the whole way, and what is done of it, in the accent, yellow when it is
+/// paused and red when it failed. `to_and_fro` is where the line is for one that does not say how far it is. Pure.
+fn worked(p: &sys::progress::Progress, tile: f32, to_and_fro: super::starting::Mark) -> (Line, Line) {
+    use sys::progress::How;
+    let long = (tile * 0.6).round();
+    let col = match p.how {
+        How::Unknown | How::Going => theme::accent(),
+        How::Paused => theme::low(),
+        How::Failed => theme::empty(),
+    };
+    let way = (0.0, long, theme::text().alpha(0.16));
+    // A pause or failure that came before any number has the whole line.
+    let part = p.part.unwrap_or(if p.how >= How::Paused { 1.0 } else { 0.0 });
+    let w = long * part.clamp(0.0, 1.0);
+    match p.how {
+        How::Unknown => (way, (to_and_fro.off / 4.5 * (long - 8.0) / 2.0, 8.0, col)),
+        // Its beginning is as round as its end, so it is never shorter than that.
+        _ => (way, ((w.max(3.0) - long) / 2.0, w.max(3.0), col)),
+    }
+}
+
 /// How much of a tile's picture shows, dimmed this far (0 to 1). Pure.
 fn dimmed(by: f32) -> f32 {
     1.0 - 0.45 * by.clamp(0.0, 1.0)
@@ -1250,6 +1271,10 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         moving |= !dw.done();
     }
     let signs: Vec<Option<(super::starting::Mark, Option<f32>)>> = shown.iter().map(|t| v.signs.get(cfg.dock_pinned.get(t.pin?)?).map(|(m, k)| (*m, k.map(|k| k.value())))).collect();
+    let works: Vec<Option<sys::progress::Progress>> = shown.iter().map(|t| sys::progress::of(t.windows.iter().map(|w| w.hwnd))).collect();
+    // One that does not say how far it is goes to and fro, as the sign of a start does.
+    let steady = super::starting::mark(util::uptime(), anim::reduced());
+    let works_on = !anim::reduced() && works.iter().flatten().any(|p| p.how == sys::progress::How::Unknown);
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
@@ -1466,7 +1491,12 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 (_, true) => Some((if several { -3.0 } else { 0.0 }, 12.0, theme::accent())),
                 _ => None,
             };
-            if let Some((sign, lands)) = &signs[i] {
+            if let Some(p) = works[i].filter(|_| !asks) {
+                // How far its copy or download is, in place of the bar.
+                let (way, done) = worked(&p, tile, steady);
+                line(c, way);
+                line(c, done);
+            } else if let Some((sign, lands)) = &signs[i] {
                 // It is starting; or it has come, and the line becomes its bar in one movement (or its dot, when it opened
                 // behind another; or goes, when nothing came).
                 let now = bar.or_else(|| tl.task.is_some().then(|| (0.0, 3.2, theme::muted())));
@@ -1506,7 +1536,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
     }
     if moving {
         anim::frame(hwnd);
-    } else if sign_goes && !v.hidden_for_fullscreen && !super::idle::screen_off() {
+    } else if (sign_goes || works_on) && !v.hidden_for_fullscreen && !super::idle::screen_off() {
         // It is small and slow: half the pictures do, as the PC is busy enough with the app.
         unsafe {
             let _ = SetTimer(Some(tb.hwnd), TIMER_SIGN, 30, None);
@@ -3134,6 +3164,22 @@ mod gesture_tests {
         // Nothing came: it fades where it is.
         let gone = landed(&sign, theme::muted(), None, 1.0);
         assert_eq!((gone.0, gone.1, gone.2.3), (4.0, 5.0, 0.0));
+    }
+
+    #[test]
+    fn a_copy_fills_its_line_from_the_start() {
+        use sys::progress::{How, Progress};
+        let m = super::super::starting::Mark { off: 4.5, w: 5.0, seen: 1.0 };
+        let at = |how, part| worked(&Progress { how, part }, 40.0, m);
+        let ends = |(off, w, _): Line| (off - w / 2.0, off + w / 2.0);
+        let (way, half) = at(How::Going, Some(0.5));
+        assert_eq!((ends(way), ends(half)), ((-12.0, 12.0), (-12.0, 0.0)));
+        assert_eq!(ends(at(How::Going, Some(1.0)).1), (-12.0, 12.0));
+        assert_eq!(ends(at(How::Going, None).1), (-12.0, -9.0), "nothing yet, but there");
+        assert_eq!(ends(at(How::Failed, None).1), (-12.0, 12.0));
+        assert_eq!(ends(at(How::Unknown, None).1).1, 12.0, "to the end and no further");
+        let col = |how| { let c = at(how, Some(0.5)).1.2; (c.0, c.1, c.2) };
+        assert!(col(How::Going) != col(How::Paused) && col(How::Paused) != col(How::Failed));
     }
 
     #[test]
