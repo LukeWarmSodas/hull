@@ -213,7 +213,9 @@ pub fn release_osd() {
         }
         unsafe {
             if IsIconic(h).as_bool() && is_osd_host(h) {
-                let _ = ShowWindow(h, SW_RESTORE);
+                // Not SW_RESTORE: that gives it the front, which a hidden window then keeps. No window had the keyboard, and
+                // none could be brought forward, until one was clicked.
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
                 let _ = ShowWindow(h, SW_HIDE);
             }
         }
