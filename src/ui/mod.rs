@@ -69,6 +69,7 @@ pub mod picker;
 pub mod shots;
 pub mod snap_picker;
 pub mod start;
+pub mod steps;
 pub mod switcher;
 pub mod taskbar;
 pub mod tips;

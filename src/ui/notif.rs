@@ -12,6 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use super::anim::{self, Cascade, Presence};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
 use super::menu::{self, Entry, Mark};
+use super::steps::{self, Step};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
 use crate::sys::tray::Balloon;
@@ -48,6 +49,8 @@ pub struct Item {
     pub when: i64,
     /// The program of a tray balloon, which has no app ID.
     pub exe: String,
+    /// The one next step it offers (Hull's own only).
+    pub step: Option<Step>,
 }
 
 impl Item {
@@ -92,6 +95,15 @@ pub fn tile(c: &mut draw::Canvas, it: &Item, r: R) {
     }
 }
 
+/// A card in the list: where it is, its cross and its button (empty when it has none), and whose it is.
+#[derive(Clone, Copy)]
+struct Card {
+    r: R,
+    cross: R,
+    step: R,
+    id: u32,
+}
+
 pub struct Notif {
     pub panel: HWND,
     pub items: Vec<Item>,
@@ -109,8 +121,10 @@ pub struct Notif {
     /// The Do not disturb button.
     dnd: R,
     dnd_hover: bool,
-    cards: Vec<(R, R, u32)>,
+    cards: Vec<Card>,
     hover_card: Option<u32>,
+    /// The pointer is on that card's button.
+    hover_step: bool,
     scroll: f32,
     origin: (i32, i32),
     anchor: super::screens::Anchor,
@@ -141,6 +155,7 @@ impl Notif {
             dnd_hover: false,
             cards: Vec::new(),
             hover_card: None,
+            hover_step: false,
             scroll: 0.0,
             origin: (0, 0),
             anchor: Default::default(),
@@ -313,11 +328,12 @@ pub fn on_list(list: Vec<Toast>) {
         a.notif.first_poll = false;
         let ids: Vec<u32> = list.iter().map(|t| t.id).collect();
         // Polled every few seconds: nothing to draw when the list is the same.
-        let changed = a.notif.seen != ids || a.notif.items.is_empty() != list.is_empty();
+        let ours = steps::ours(&a.notif.items);
+        let changed = a.notif.seen != ids || (a.notif.items.len() == ours.len()) != list.is_empty();
         a.notif.seen = ids;
-        // Newest first, as Windows gives them; minus the ones dismissed here.
+        // Newest first, as Windows gives them; minus the ones dismissed here. Hull's own before them.
         let gone = &a.notif.dismissed;
-        a.notif.items = list.iter().filter(|t| !gone.contains(&t.id)).map(Item::from_toast).collect();
+        a.notif.items = ours.into_iter().chain(list.iter().filter(|t| !gone.contains(&t.id)).map(Item::from_toast)).collect();
         a.taskbar.toast_count = a.notif.items.len();
         if changed {
             super::taskbar::refresh_badges(a);
@@ -441,6 +457,7 @@ fn render(a: &mut App) {
     let k = n.pres.t.value();
     let hover = n.clear_hover;
     let hover_card = n.hover_card;
+    let hover_step = n.hover_step;
     let mut cards = Vec::new();
     let mut clear = R::default();
     let mut dnd = R::default();
@@ -501,7 +518,9 @@ fn render(a: &mut App) {
                     if y + CARD >= top && y <= top + view {
                         let r = R::new(x0, y, inner, CARD);
                         let over = hover_card == Some(it.id);
-                        let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
+                        let step = it.step.as_ref().map(|s| (s, steps::place(s, r, BUTTON)));
+                        let right = step.as_ref().map_or(r.right(), |s| s.1.x);
+                        let x = R::new(right - 30.0, r.cy() - 11.0, 22.0, 22.0);
                         c.with_transform(1.0, 0.0, 0.0, 0.0, (1.0 - come) * 14.0, |c| c.veiled(come, |c| {
                             c.card(r, round::CARD, over, 0.0);
                             let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
@@ -511,11 +530,14 @@ fn render(a: &mut App) {
                                 c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
                                 c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
                             }
+                            if let Some((s, b)) = &step {
+                                steps::draw(c, s, *b, over && hover_step);
+                            }
                             // Its title with the app's name at the end of that line, and under them one line of the rest.
                             let tx = pic.right() + 11.0;
-                            let end = if over { x.x - 6.0 } else { r.right() - 12.0 };
+                            let end = if over { x.x - 6.0 } else { right - 12.0 };
                             let at = Text::new(11.0, theme::muted());
-                            let aw = if over || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
+                            let aw = if over || step.is_some() || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
                             let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
                             c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
                             if aw > 0.0 {
@@ -524,7 +546,7 @@ fn render(a: &mut App) {
                             c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
                         }));
                         if y >= top - 1.0 {
-                            cards.push((r, x, it.id));
+                            cards.push(Card { r, cross: x, step: step.map(|s| s.1).unwrap_or_default(), id: it.id });
                         }
                     }
                     y += CARD + GAP;
@@ -604,8 +626,14 @@ pub fn what_opens(app_id: &str, app: &str, windows: &[(Option<String>, Option<St
 pub fn open(item: &Item) -> bool {
     // Hull's own.
     match item.app_id.as_str() {
-        "Hull.timer" | "Hull.agent" => return true,
+        // Seen: that is all there is to it.
+        "Hull.timer" | "Hull.agent" => {
+            take_out(item.id);
+            return true;
+        }
+        // Its call is still to be joined: it stays in the panel.
         "Hull.event" => {
+            close(false);
             super::calendar::open();
             return true;
         }
@@ -784,6 +812,13 @@ pub fn clear_all() {
     dismiss(None);
 }
 
+/// Takes one of Hull's own out of the panel (0: it is not in there).
+pub fn take_out(id: u32) {
+    if id != 0 {
+        dismiss(Some(id));
+    }
+}
+
 /// Dismisses one notification (`Some(id)`) or all: gone from the panel at once, and removed from Windows' list where it
 /// allows that.
 fn dismiss(one: Option<u32>) {
@@ -793,7 +828,7 @@ fn dismiss(one: Option<u32>) {
             Some(id) => vec![id],
             None => n.items.iter().map(|i| i.id).collect(),
         };
-        n.dismissed.extend(ids.iter().copied());
+        n.dismissed.extend(ids.iter().copied().filter(|id| !steps::is_ours(*id)));
         n.items.retain(|i| !ids.contains(&i.id));
         a.taskbar.toast_count = n.items.len();
         gdi::invalidate(n.panel);
@@ -802,7 +837,9 @@ fn dismiss(one: Option<u32>) {
         ids
     })
     .unwrap_or_default();
-    if SAMPLES.load(std::sync::atomic::Ordering::SeqCst) {
+    // Hull's own are nowhere else.
+    let ids: Vec<u32> = ids.into_iter().filter(|id| !steps::is_ours(*id)).collect();
+    if ids.is_empty() || SAMPLES.load(std::sync::atomic::Ordering::SeqCst) {
         return; // sample notifications: Windows' real list is never touched
     }
     super::spawn("hull-notify-clear", move || {
@@ -844,12 +881,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             let changed = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
                 let h = a.notif.clear.contains(dx, dy);
-                let card = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).map(|(_, _, id)| *id);
+                let on = a.notif.cards.iter().find(|c| c.r.contains(dx, dy)).copied();
+                let (card, step) = (on.map(|c| c.id), on.is_some_and(|c| c.step.contains(dx, dy)));
                 let d = a.notif.dnd.contains(dx, dy);
-                let c = h != a.notif.clear_hover || d != a.notif.dnd_hover || card != a.notif.hover_card;
+                let c = h != a.notif.clear_hover || d != a.notif.dnd_hover || (card, step) != (a.notif.hover_card, a.notif.hover_step);
                 a.notif.dnd_hover = d;
                 a.notif.clear_hover = h;
-                a.notif.hover_card = card;
+                (a.notif.hover_card, a.notif.hover_step) = (card, step);
                 c
             });
             if changed == Some(true) {
@@ -882,13 +920,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             if scrolled {
                 return LRESULT(0);
             }
-            let (on_clear, card_x, card) = with_app(|a| {
+            let (on_clear, on_cross, on_step, card) = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
-                let x = a.notif.cards.iter().find(|(_, x, _)| x.contains(dx, dy)).map(|(_, _, id)| *id);
-                let card = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).and_then(|(_, _, id)| a.notif.items.iter().find(|i| i.id == *id).cloned());
-                (a.notif.clear.contains(dx, dy), x, card)
+                let on = a.notif.cards.iter().find(|c| c.r.contains(dx, dy));
+                let card = on.and_then(|c| a.notif.items.iter().find(|i| i.id == c.id).cloned());
+                (a.notif.clear.contains(dx, dy), on.is_some_and(|c| c.cross.contains(dx, dy)), on.is_some_and(|c| c.step.contains(dx, dy)), card)
             })
-            .unwrap_or((false, None, None));
+            .unwrap_or((false, false, false, None));
             let on_dnd = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
                 a.notif.dnd.contains(dx, dy)
@@ -900,10 +938,14 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             }
             if on_clear {
                 dismiss(None);
-            } else if let Some(id) = card_x {
-                dismiss(Some(id));
             } else if let Some(it) = card {
-                open(&it);
+                if on_cross {
+                    dismiss(Some(it.id));
+                } else if on_step {
+                    steps::take(&it);
+                } else {
+                    open(&it);
+                }
             }
             LRESULT(0)
         }
@@ -911,7 +953,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             let (x, y) = util::lparam_point(lparam);
             let card = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
-                let id = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).map(|c| c.2)?;
+                let id = a.notif.cards.iter().find(|c| c.r.contains(dx, dy))?.id;
                 a.notif.items.iter().find(|i| i.id == id).cloned()
             })
             .flatten();

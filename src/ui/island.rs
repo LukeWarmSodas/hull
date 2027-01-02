@@ -422,9 +422,14 @@ pub fn level_at(line: R, x: f32) -> f32 {
     (((x - line.x - KNOB) / (line.w - KNOB * 2.0)).clamp(0.0, 1.0) * 100.0).round() / 100.0
 }
 
+/// Where the button of a notification is on its pop-up.
+pub fn note_step(s: &super::steps::Step, pill: R) -> R {
+    super::steps::place(s, pill, 30.0)
+}
+
 /// What a pop-up shows, drawn inside `pill`. `knob`: how far a level's knob is out (0: there is just the line; 1: it is out;
-/// a little more while it is held).
-pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f32) {
+/// a little more while it is held). `hot`: the pointer is on a notification's button.
+pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f32, hot: bool) {
     match show {
             Show::Level(kind, value) => {
                 let cy = pill.cy();
@@ -456,7 +461,11 @@ pub fn draw_content(c: &mut draw::Canvas, pill: R, show: &Show, lv: f32, knob: f
                 let tile = R::new(pill.x + 12.0, pill.y + (64.0 - side) / 2.0, side, side);
                 super::notif::tile(c, it, tile);
                 let tx = tile.right() + 12.0;
-                let tw = pill.right() - tx - 16.0;
+                let step = it.step.as_ref().map(|s| (s, note_step(s, pill)));
+                let tw = step.as_ref().map_or(pill.right() - 16.0, |s| s.1.x - 12.0) - tx;
+                if let Some((s, r)) = step {
+                    super::steps::draw(c, s, r, hot);
+                }
                 let head = if it.title.is_empty() { it.app.as_str() } else { it.title.as_str() };
                 c.text(head, tx, pill.y + 12.0, tw, 20.0, &Text::new(13.0, theme::text()).w(600));
                 let body = if it.body.is_empty() { it.app.as_str() } else { it.body.as_str() };

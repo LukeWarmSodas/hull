@@ -28,7 +28,7 @@ pub struct Own {
 
 impl Own {
     fn event(&self) -> Event {
-        Event { title: self.title.clone(), start: self.start, end: self.start + if self.length == 0 { DAY } else { self.length }, all_day: self.length == 0, from: 0 }
+        Event { title: self.title.clone(), start: self.start, end: self.start + if self.length == 0 { DAY } else { self.length }, all_day: self.length == 0, from: 0, call: None }
     }
 }
 

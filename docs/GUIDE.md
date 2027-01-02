@@ -293,14 +293,15 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 |---|---|
 | Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
-| Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
+| Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again. When it is over, a button gives it 5 more minutes |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
 | AI limits | How much of a plan is used (see below) |
 
 **Calendars** are only read, from an `.ics` file or an https address (Google Calendar: Settings, your calendar, "Secret address
-in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood.
+in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood, and so is the address of a video call in an event's place, its text or its
+link: the reminder has a button to join it. That address stays in memory and is never in the log.
 
 ## The island
 
@@ -792,6 +793,10 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   came from and dismisses it. Hull brings up the app's open window, or starts the app; with no app it can find, it
   says so and the notification stays. The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
   by its scroll bar, and with PgUp/PgDn/Home/End.
+- **One button**, where there is one obvious next step: *5 more minutes* when a timer is over (it keeps its name), and *Join*
+  on the reminder of an appointment that has a video call (Teams, Zoom, Google Meet or Webex; any other link is not one).
+  Joining opens the address in your browser or the call's own program, and only when you click. The button waits in the
+  notification centre as well: the timer's for half an hour or until another timer runs, the call's until the appointment is over.
 - **Right-click a notification**, in its pop-up or in the notification centre, for its menu. *Keep this app quiet*: from
   then on that app's notifications go straight to the panel, without a pop-up, and its tile still has the dot. It counts for
   the app by its ID (a program that only has a tray icon: by its path), also after an update of it. Settings >

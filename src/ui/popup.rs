@@ -56,8 +56,9 @@ pub struct Popup {
     /// A notification's menu is open: it waits for that.
     menu: bool,
     pill: R,
-    /// The pointer is on a level.
+    /// The pointer is on a level or a notification, and on the button of that.
     over: bool,
+    hot: bool,
     /// The knob is held: how far its middle is from the pointer, in DIPs.
     held: Option<f32>,
     /// How far the knob is out (see `island::draw_content`).
@@ -70,7 +71,7 @@ impl Popup {
     pub fn create(kind: Kind) -> Popup {
         let class = gdi::register_class(if kind == Kind::Osd { "HullOsd" } else { "HullToast" }, Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), due: Instant::now(), left: 0, screen: RECT::default(), menu: false, pill: R::default(), over: false, held: None, knob: Tween::new(0.0), rest: (0, 0) }
+        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), due: Instant::now(), left: 0, screen: RECT::default(), menu: false, pill: R::default(), over: false, hot: false, held: None, knob: Tween::new(0.0), rest: (0, 0) }
     }
 
     /// Whether its level is being dragged.
@@ -106,6 +107,12 @@ impl Popup {
         matches!(self.show, Some(Show::Note(_))) && self.t.target() > 0.5
     }
 
+    /// Whether this pixel is on the button of the notification that shows.
+    fn on_step(&self, x: i32, y: i32) -> bool {
+        let (dx, dy) = self.surf.dip(x, y);
+        matches!(&self.show, Some(Show::Note(it)) if it.step.as_ref().is_some_and(|s| island::note_step(s, self.pill).contains(dx, dy)))
+    }
+
     /// The level it shows and is not taking away.
     fn level(&self) -> Option<(Level, Option<f32>)> {
         match self.show {
@@ -122,7 +129,7 @@ impl Popup {
 
     /// It goes away: nothing is on it any more.
     fn let_go(&mut self) {
-        (self.over, self.held, self.menu) = (false, None, false);
+        (self.over, self.hot, self.held, self.menu) = (false, false, None, false);
         self.knob.set(0.0);
     }
 }
@@ -139,7 +146,7 @@ fn kind_of(a: &App, hwnd: HWND) -> Kind {
 fn size_of(s: &Show) -> (f32, f32) {
     match s {
         Show::Level(..) => (300.0, 36.0),
-        Show::Note(_) => (380.0, 64.0),
+        Show::Note(it) => (if it.step.is_some() { 420.0 } else { 380.0 }, 64.0),
         Show::Hint(_, text) => (draw::measure(text, &Text::new(12.5, theme::text()).w(500)) + 16.0 + 10.0 + 36.0, 34.0),
     }
 }
@@ -258,7 +265,7 @@ fn next_note() {
         island::MODE.store(2, std::sync::atomic::Ordering::SeqCst);
         a.toast.show = Some(Show::Note(item));
         // Under a pointer that rests where the last one was, it leaves by itself.
-        (a.toast.over, a.toast.rest) = (false, pointer());
+        (a.toast.over, a.toast.hot, a.toast.rest) = (false, false, pointer());
         let ms = stays(super::config::get().note_seconds * 1000, a.toast.queue.len());
         present_in(a, Kind::Toast, ms);
     });
@@ -356,7 +363,7 @@ fn present_in(a: &mut App, kind: Kind, ms: u32) {
 
 fn hide(a: &mut App, kind: Kind) {
     let p = of(a, kind);
-    (p.over, p.held) = (false, None);
+    (p.over, p.hot, p.held) = (false, false, None);
     if anim::reduced() {
         p.t.set(0.0);
     } else {
@@ -417,6 +424,7 @@ fn render(a: &mut App, kind: Kind) {
     let inset = [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom].map(|e| super::screens::inset_at_rest(e, &s));
     p.surf.go_to(&s);
     let (t, lv, knob) = (p.t.value(), p.level.value(), p.knob.value());
+    let hot = p.hot;
     let moving = !p.t.done() || !p.level.done() || !p.knob.done();
     let (w, h) = size_of(&show);
     let (cw, ch) = (w + M * 2.0, h + M * 2.0);
@@ -438,7 +446,7 @@ fn render(a: &mut App, kind: Kind) {
             c.shadow(now.x, now.y, now.w, now.h, r, 0.8);
             c.ground(now.x, now.y, now.w, now.h, r);
             c.rim(now.x, now.y, now.w, now.h, r);
-            c.with_clip(now.x, now.y, now.w, now.h, r, 1.0, |c| island::draw_content(c, pill, &show, lv, knob));
+            c.with_clip(now.x, now.y, now.w, now.h, r, 1.0, |c| island::draw_content(c, pill, &show, lv, knob, hot));
         });
     });
     // Its place on the screen, in pixels.
@@ -501,10 +509,25 @@ fn on_move(kind: Kind) {
     }
 }
 
+/// The pointer is on a notification's button, or not.
+fn on_button(x: i32, y: i32) {
+    with_app(|a| {
+        let p = &mut a.toast;
+        let hot = p.over && p.on_step(x, y);
+        if hot != p.hot {
+            p.hot = hot;
+            gdi::invalidate(p.hwnd);
+        }
+    });
+}
+
 /// The pointer left.
 fn on_leave(kind: Kind) {
     with_app(|a| {
         let p = of(a, kind);
+        if std::mem::take(&mut p.hot) {
+            gdi::invalidate(p.hwnd);
+        }
         if p.notes() {
             if std::mem::take(&mut p.over) {
                 p.resume_time();
@@ -619,12 +642,12 @@ fn on_click(kind: Kind, x: i32, y: i32, right: bool) {
         let p = of(a, kind);
         let (dx, dy) = p.surf.dip(x, y);
         match &p.show {
-            Some(Show::Note(it)) if p.pill.contains(dx, dy) => Some(it.clone()),
+            Some(Show::Note(it)) if p.pill.contains(dx, dy) => Some((it.clone(), p.on_step(x, y))),
             _ => None,
         }
     })
     .flatten();
-    let Some(it) = note else { return };
+    let Some((it, on_step)) = note else { return };
     if right {
         with_app(|a| {
             if !a.toast.over && !a.toast.menu {
@@ -636,6 +659,9 @@ fn on_click(kind: Kind, x: i32, y: i32, right: bool) {
         if !super::notif::menu(it, || go_on(Kind::Toast), menu_closed) {
             menu_closed();
         }
+    } else if on_step {
+        super::steps::take(&it);
+        go_on(kind);
     } else if super::notif::open(&it) {
         // Its app comes forward and the card goes (the next one waiting shows); one with no app to open stays as it is.
         go_on(kind);
@@ -674,6 +700,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             let (x, y) = util::lparam_point(lparam);
             if kind == Kind::Toast || !on_drag(x, y) {
                 on_move(kind);
+            }
+            if kind == Kind::Toast {
+                on_button(x, y);
             }
             LRESULT(0)
         }
