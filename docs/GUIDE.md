@@ -55,6 +55,11 @@ clock_24h = true
 reduce_motion = false
 glass = 0                # 0..100: how see-through panels and bars are
 wallpaper_colours = false # true: background, text and accent come from the wallpaper
+follow_windows = false   # true: one look while Windows is light and one while it is dark
+
+[other_look]             # with follow_windows: the look for the other mode. The two change places when Windows changes
+for = "light"            # light | dark
+accent = "#2c67e0"       # and background, foreground, font, mono_font, corners, glass and wallpaper_colours, as above
 
 [dock]
 auto_hide = false
@@ -245,6 +250,11 @@ corners and glass together; change any of them afterwards and the mix is your ow
 | Porcelain | Clean and light, with a clear blue |
 | Broadsheet | Newsprint and ink, set in a book face |
 | Sorbet | Pale rose and berry, soft all over |
+
+**Follow Windows** has two looks, one for while Windows is light and one for while it is dark: Broadsheet by day and Ember by
+night, each whole, with its own colours, fonts, corners and glass. They change as soon as Windows does, whether Hull's Dark
+switch, Windows' settings or a program that goes by the time of day changed it. What you change by hand, and a theme you put on,
+belongs to the one that shows at that moment. When you switch it on, the look you have stays for the Windows it goes with.
 
 **Glass** makes every panel and bar see-through: what is behind them shows, as it is at that moment. With Windows'
 "Transparency effects" on (Windows Settings > Personalisation > Colours) it is frosted: Windows' compositor blurs it live and Hull

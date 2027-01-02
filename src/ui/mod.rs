@@ -1235,7 +1235,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
         }
     }
     see_through();
-    if c.wallpaper_colours != config::has_wallpaper() {
+    if c.needs_wallpaper() != config::has_wallpaper() {
         wallpaper_changed();
     }
     quick::apply_state(c);
@@ -1330,7 +1330,21 @@ fn follow_kept() {
 /// Windows' look changed: light or dark, and what may be see-through.
 fn look_changed() {
     quick::look_changed();
+    mode_changed();
     see_through();
+}
+
+/// Windows may be dark now and was light, or the other way round: the look for it comes on, with all that is its own. In the file
+/// too, where the look that is on is the one that is changed by hand.
+fn mode_changed() {
+    let (c, dark) = (config::get(), sys::status::dark_mode());
+    if c.follow_windows && c.look_dark != dark {
+        apply_config(&config::update(|_| {}), false);
+    } else if c.wallpaper_colours {
+        config::colours_again();
+        redraw_all();
+        island::refit();
+    }
 }
 
 /// A contrast theme of Windows' came, went or is another one.
@@ -1357,7 +1371,7 @@ pub fn see_through() {
 /// The wallpaper is another one, or the settings ask for it for the first time: its colours are read.
 pub fn wallpaper_changed() {
     let c = config::get();
-    if !c.wallpaper_colours {
+    if !c.needs_wallpaper() {
         // Nothing needs it: nor is it kept.
         config::set_wallpaper(None);
         return;

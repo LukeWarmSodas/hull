@@ -34,6 +34,11 @@ pub struct Config {
     pub glass: u32,
     /// The background, text and accent come from the wallpaper (the three above are kept for when it is off).
     pub wallpaper_colours: bool,
+    /// One look while Windows is light and one while it is dark (see `looks::Mix`). The one for the other is kept here; `look_dark`:
+    /// the one above is for the dark.
+    pub follow_windows: bool,
+    pub look_dark: bool,
+    pub other_look: super::looks::Mix,
     // [items]
     /// Items on the bar or the dock that are not in the size they come in: "cpu:l" (see `ITEM_SIZES`).
     pub item_sizes: Vec<String>,
@@ -574,6 +579,9 @@ impl Default for Config {
             reduce_motion: false,
             glass: 0,
             wallpaper_colours: false,
+            follow_windows: false,
+            look_dark: true,
+            other_look: super::looks::Mix::first(false),
             item_sizes: Vec::new(),
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
             search_position: "center".into(),
@@ -686,6 +694,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.reduce_motion = d.reduce_motion;
             c.glass = d.glass;
             c.wallpaper_colours = d.wallpaper_colours;
+            (c.follow_windows, c.look_dark, c.other_look) = (d.follow_windows, d.look_dark, d.other_look);
         }
         "dock" => {
             c.dock_auto_hide = d.dock_auto_hide;
@@ -823,7 +832,15 @@ impl Config {
             let c = Config { keys: Vec::new(), ..c.clone() };
             c.to_toml().lines().map(str::to_string).collect::<Vec<_>>()
         };
-        let (b, a, now) = (lines(before), lines(after), lines(self));
+        // Windows changed meanwhile: what was changed is the look for the other mode now.
+        let here = |c: &Config| {
+            let mut c = c.clone();
+            if c.follow_windows && self.follow_windows {
+                c.turn_to(self.look_dark);
+            }
+            c
+        };
+        let (b, a, now) = (lines(&here(before)), lines(&here(after)), lines(self));
         let text: Vec<&str> = now.iter().zip(b.iter().zip(&a)).map(|(n, (b, a))| if b != a { b.as_str() } else { n.as_str() }).collect();
         let mut c = Config::parse(&text.join("\n"));
         c.keys = if before.keys != after.keys { before.keys.clone() } else { self.keys.clone() };
@@ -953,6 +970,12 @@ impl Config {
         o += &format!("text_size = {}   # percent, 80..130\n", self.text_size);
         o += &format!("clock_24h = {}\nshow_app_name = {}\nreduce_motion = {}\n", b(self.clock_24h), b(self.show_app_name), b(self.reduce_motion));
         o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
+        o += &format!("follow_windows = {}   # true: one look while Windows is light and one while it is dark\n", b(self.follow_windows));
+        let m = &self.other_look;
+        o += "\n[other_look]\n# While [look] follows Windows: the one for the other mode. They change places when Windows changes.\n";
+        o += &format!("for = {}   # light, dark\n", q(if self.look_dark { "light" } else { "dark" }));
+        o += &format!("accent = \"#{:06x}\"\nbackground = \"#{:06x}\"\nforeground = \"#{:06x}\"\n", m.accent, m.background, m.foreground);
+        o += &format!("font = {}\nmono_font = {}\ncorners = {}\nglass = {}\nwallpaper_colours = {}\n", q(&m.font), q(&m.mono_font), q(&m.corners), m.glass, b(m.wallpaper_colours));
         o += "\n[items]\n";
         o += &format!("sizes = {}   # items in another size than they come in: \"cpu:l\" (s, m, l)\n", l(&self.item_sizes));
         o += "\n[island]\n";
@@ -1119,6 +1142,7 @@ impl Config {
     pub fn parse(text: &str) -> Config {
         let mut c = Config::default();
         let mut section = String::new();
+        let mut sided = false;
         let hexv = |s: &str| u32::from_str_radix(s.trim().trim_start_matches('#'), 16).ok().filter(|_| s.trim().trim_start_matches('#').len() == 6);
         for line in text.lines() {
             let line = strip_comment(line).trim().to_string();
@@ -1154,6 +1178,19 @@ impl Config {
                 ("look", "reduce_motion") => c.reduce_motion = flag(),
                 ("look", "glass") => c.glass = v.parse::<u32>().unwrap_or(0).min(100),
                 ("look", "wallpaper_colours") => c.wallpaper_colours = flag(),
+                ("look", "follow_windows") => c.follow_windows = flag(),
+                ("other_look", "for") if s == "light" || s == "dark" => {
+                    c.look_dark = s == "light";
+                    sided = true;
+                }
+                ("other_look", "accent") => c.other_look.accent = hexv(&s).unwrap_or(c.other_look.accent),
+                ("other_look", "background") => c.other_look.background = hexv(&s).unwrap_or(c.other_look.background),
+                ("other_look", "foreground") => c.other_look.foreground = hexv(&s).unwrap_or(c.other_look.foreground),
+                ("other_look", "font") => c.other_look.font = s,
+                ("other_look", "mono_font") => c.other_look.mono_font = s,
+                ("other_look", "corners") if super::looks::CORNERS.iter().any(|k| k.0 == s) => c.other_look.corners = s,
+                ("other_look", "glass") => c.other_look.glass = v.parse::<u32>().unwrap_or(0).min(100),
+                ("other_look", "wallpaper_colours") => c.other_look.wallpaper_colours = flag(),
                 ("items", "sizes") => {
                     c.item_sizes.clear();
                     for e in arr() {
@@ -1263,6 +1300,10 @@ impl Config {
                 _ => {}
             }
         }
+        // Switched on by hand, without saying which of the two the look is.
+        if c.follow_windows && !sided {
+            c.take_sides(true);
+        }
         // Both on one edge (written by hand): the bar goes across.
         if c.dock_edge == c.bar_edge {
             c.bar_edge = c.dock_edge.opposite();
@@ -1355,7 +1396,10 @@ fn mtime() -> Option<std::time::SystemTime> {
 
 /// Reads the file (defaults when there is none).
 pub fn read_file() -> Config {
-    std::fs::read_to_string(path()).map(|t| Config::parse(&t)).unwrap_or_default()
+    let mut c = std::fs::read_to_string(path()).map(|t| Config::parse(&t)).unwrap_or_default();
+    // Windows may have changed since it was written.
+    c.follow_mode(crate::sys::status::dark_mode());
+    c
 }
 
 /// What was read of the wallpaper, while the settings ask for its colours.
@@ -1365,7 +1409,7 @@ static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// The wallpaper was read (None: it is not needed, or it has no picture). On the UI thread.
 pub fn set_wallpaper(w: Option<crate::sys::wallpaper::Wallpaper>) {
     let c = get();
-    ASKED.store(c.wallpaper_colours, Ordering::Relaxed);
+    ASKED.store(c.needs_wallpaper(), Ordering::Relaxed);
     if let Ok(mut now) = WALLPAPER.lock() {
         *now = w.as_ref().map(|w| (w.dark, w.light));
     }
@@ -1406,6 +1450,11 @@ pub fn read_contrast() -> bool {
         publish(&get());
     }
     was != now
+}
+
+/// The colours are another look's, or the wallpaper's for the other mode: they are drawn from now on.
+pub fn colours_again() {
+    publish(&get());
 }
 
 fn publish(c: &Config) {
@@ -1462,6 +1511,7 @@ fn put_on_disk(path: &Path, text: &str) -> std::io::Result<()> {
 pub fn update(f: impl FnOnce(&mut Config)) -> Config {
     let mut c = Config::clone(&get());
     f(&mut c);
+    c.follow_mode(crate::sys::status::dark_mode());
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -1588,6 +1638,8 @@ mod tests {
         c.settings_size = (1000, 800);
         c.keys = vec![("calendar".into(), vec!["Win+Shift+C".into()]), ("search".into(), vec![])];
         (c.glass, c.wallpaper_colours, c.dock_attention) = (45, true, false);
+        (c.follow_windows, c.look_dark) = (true, false);
+        c.other_look = super::super::looks::Mix { accent: 0x010203, font: "Inter".into(), glass: 7, ..super::super::looks::Mix::first(true) };
         c.set_item_size("cpu", Size::Large);
         c.set_item_size("clock", Size::Medium);
         c.island = vec!["media".into()];
@@ -1675,6 +1727,31 @@ mod tests {
         c.place_tray("steam", &list(&["drive", "epic", "new"]), None);
         assert_eq!(shows(&c, &["new", "steam", "epic", "drive"]), ["drive", "epic", "new", "steam"]);
         assert_eq!(Config::parse(&c.to_toml()), c);
+    }
+
+    #[test]
+    fn following_windows_can_be_switched_on_by_hand() {
+        let c = Config::parse("[look]\nfollow_windows = true\nbackground = \"#f5f0e6\"\n");
+        assert_eq!((c.look_dark, c.other_look.theme().map(|l| l.id)), (false, Some("studio")));
+        let c = Config::parse("[look]\nfollow_windows = true\n[other_look]\nbackground = \"#ffffff\"\n");
+        assert!(c.look_dark && c.other_look.background == 0xffffff);
+    }
+
+    #[test]
+    fn a_change_is_undone_in_the_look_it_was_made_in() {
+        let mut before = Config { follow_windows: true, ..Default::default() };
+        before.follow_mode(false);
+        let after = Config { accent: 0x123456, ..before.clone() };
+        // Windows went dark since.
+        let mut now = after.clone();
+        now.follow_mode(true);
+        let back = now.take_back(&before, &after);
+        assert_eq!((back.accent, back.look_for(false)), (0x7c8cff, before.look_for(false)));
+        // And taking back that they follow at all leaves the look there was.
+        let was = Config::default();
+        let mut on = Config { follow_windows: true, ..was.clone() };
+        on.follow_mode(false);
+        assert_eq!(on.take_back(&was, &on), was);
     }
 
     #[test]

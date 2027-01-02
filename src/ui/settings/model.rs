@@ -6,7 +6,7 @@ use crate::ui::commands::{self, COMMANDS};
 use crate::ui::config::{self, BAR_ITEMS, Config, EDGES};
 use crate::ui::picker::FORMATS;
 use crate::ui::draw::icon;
-use crate::ui::looks::{CORNERS, LOOKS};
+use crate::ui::looks::{CORNERS, LOOKS, Mix};
 use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
@@ -273,6 +273,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "desktop_menu" => c.desktop_menu,
         "dock_attention" => c.dock_attention,
         "wallpaper_colours" => c.wallpaper_colours,
+        "follow_windows" => c.follow_windows,
         "search_everywhere" => c.search_everywhere,
         "reverse_levels" => c.reverse_levels,
         k => k.strip_prefix("island_").is_some_and(|i| c.island_shows(i)),
@@ -309,6 +310,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "desktop_menu" => &mut c.desktop_menu,
         "dock_attention" => &mut c.dock_attention,
         "wallpaper_colours" => &mut c.wallpaper_colours,
+        "follow_windows" => &mut c.follow_windows,
         "search_everywhere" => &mut c.search_everywhere,
         "reverse_levels" => &mut c.reverse_levels,
         k => {
@@ -529,6 +531,24 @@ pub fn pick_value(c: &Config, key: &str) -> String {
     pick_mut(&mut c.clone(), key).clone()
 }
 
+/// Which of the two looks a choice is for, where it is for one: the dark Windows' or the light one's. Pure.
+pub fn look_side(key: &str) -> Option<bool> {
+    match key {
+        "look_light" => Some(false),
+        "look_dark" => Some(true),
+        _ => None,
+    }
+}
+
+/// What a choice from a menu is now, in words. Pure.
+pub fn pick_label(c: &Config, key: &str) -> &'static str {
+    if let Some(dark) = look_side(key) {
+        return c.look_for(dark).theme().map_or("Your own", |l| l.name);
+    }
+    let id = pick_value(c, key);
+    config::GESTURES.iter().find(|g| g.0 == id).map_or("Nothing", |g| g.1)
+}
+
 /// Puts one thing back as it came. Pure.
 pub fn reset(c: &mut Config, what: What) {
     let d = Config::default();
@@ -548,6 +568,7 @@ pub fn reset(c: &mut Config, what: What) {
         "bar_edge" => c.set_edge(false, d.bar_edge),
         "dock_magnify" => c.dock_magnify = d.dock_magnify,
         "glass" => c.glass = d.glass,
+        "look_light" | "look_dark" => c.set_look_for(key == "look_dark", Mix::first(key == "look_dark")),
         "weather_place" => (c.weather_place, c.weather_at) = (d.weather_place, d.weather_at),
         "remind" => c.remind = d.remind,
         k if k == "three_click" || k == "four_click" || config::SWIPES.iter().any(|s| s.key == k) => *pick_mut(c, k) = pick_value(&d, k),
@@ -736,6 +757,13 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles. Windows 11: the corners Windows itself has.", "radius round square sharp windows native"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
             ];
+            let mut two = vec![toggle("follow_windows", "Follow Windows", "One look while Windows is light and one while it is dark, each with its own colours, fonts, corners and glass. They change at once, also when another program changes Windows by the time of day. The theme above and what you change below belong to the one that shows now.", "dark light mode automatic day night schedule two looks themes")];
+            if c.follow_windows {
+                let now = |dark: bool| if c.look_dark == dark { ", as it is now" } else { "" };
+                two.push(set(Kind::Pick, "look_light", &format!("While Windows is light{}", now(false)), "", "light mode day look theme"));
+                two.push(set(Kind::Pick, "look_dark", &format!("While Windows is dark{}", now(true)), "", "dark mode night look theme"));
+            }
+            v.splice(1..1, two);
             let contrast = crate::ui::draw::theme::contrast();
             if contrast {
                 v.insert(0, Row::Warn("A contrast theme is on in Windows, and Hull takes its colours from it. What you choose here for colours and glass shows again when it is off.", "Open Windows settings", "contrast"));
@@ -971,8 +999,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
-        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 86] = [
+        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "follow_windows", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
@@ -1015,6 +1043,21 @@ mod tests {
             assert!(!changed(&c, What::Setting(k)), "{k} put back");
         }
         assert_eq!(c, d, "nothing is left over");
+    }
+
+    #[test]
+    fn the_two_looks_are_chosen_and_put_back() {
+        let mut c = Config { follow_windows: true, ..Default::default() };
+        assert_eq!((pick_label(&c, "look_light"), pick_label(&c, "look_dark"), pick_label(&c, "three_click")), ("Porcelain", "Studio", "Search"));
+        c.set_look_for(false, Mix::of(crate::ui::looks::find("sorbet").unwrap()));
+        c.accent = 0x123456;
+        assert_eq!((pick_label(&c, "look_light"), pick_label(&c, "look_dark")), ("Sorbet", "Your own"));
+        for k in ["look_light", "look_dark"] {
+            assert!(changed(&c, What::Setting(k)));
+            reset(&mut c, What::Setting(k));
+            assert!(!changed(&c, What::Setting(k)), "{k}");
+        }
+        assert_eq!(c, Config { follow_windows: true, ..Default::default() });
     }
 
     #[test]

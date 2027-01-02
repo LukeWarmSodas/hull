@@ -11,7 +11,7 @@ use super::picture::{self, Part, Picture, Strip};
 use super::{Ctl, HEAD, M, PAGES, SIDE, Settings, State, colour, place, what_of};
 use crate::ui::anim::{self, Curve, Tween};
 use crate::ui::commands::{self, COMMANDS};
-use crate::ui::config::{self, BAR_ITEMS, BarForm, CONTROLS, Config, Edge, GESTURES};
+use crate::ui::config::{self, BAR_ITEMS, BarForm, CONTROLS, Config, Edge};
 use crate::ui::draw::{self, Canvas, Color, R, Text, hex, icon, round, theme};
 use crate::ui::looks::{self, BACKDROPS, LOOKS};
 use crate::ui::quick::{self, Act};
@@ -831,8 +831,7 @@ impl Page<'_> {
             Kind::Pick => {
                 let ctl = Ctl::Pick(key);
                 c.card(r, round::ROW, self.hot(ctl), 0.0);
-                let id = model::pick_value(cfg, key);
-                c.text(GESTURES.iter().find(|g| g.0 == id).map(|g| g.1).unwrap_or("Nothing"), r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
+                c.text(model::pick_label(cfg, key), r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
                 self.chevron(c, r, false);
                 self.add(r, ctl);
             }
