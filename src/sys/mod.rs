@@ -31,6 +31,7 @@ pub mod pen;
 pub mod picture;
 pub mod plans;
 pub mod power;
+pub mod programs;
 pub mod rollback;
 pub mod shell_hide;
 pub mod eject;

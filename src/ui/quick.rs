@@ -122,6 +122,10 @@ pub enum Act {
     /// Whole addresses, or only how they begin.
     LimitsEmails,
     LimitsAnew,
+    /// This PC: a reading (opens its graph, and what uses the most of it); one of those programs, and the end of the one asked about.
+    Meter(usize),
+    Program(usize),
+    ProgramEnd,
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -279,6 +283,8 @@ pub struct Quick {
     power_open: bool,
     /// A power action pressed once, waiting for the second press (and until when).
     armed: Option<(Act, std::time::Instant)>,
+    /// The program somebody was asked about ending, by its path, while that is armed.
+    ending: Option<String>,
     toggles: [Tween; SWITCHES.len()],
     origin: (i32, i32),
     anchor: super::screens::Anchor,
@@ -363,6 +369,7 @@ impl Quick {
             drag: None,
             power_open: false,
             armed: None,
+            ending: None,
             toggles: [Tween::new(0.0); SWITCHES.len()],
             origin: (0, 0),
             anchor: Default::default(),
@@ -415,6 +422,12 @@ impl Quick {
     /// Whether the page that is open is this item's (it is followed then, wherever the item is).
     pub fn shows_page(&self, id: &str) -> bool {
         self.pres.open && self.detail.is_some() && self.detail == Detail::of(id)
+    }
+
+    /// Which reading's list of programs shows (see `view::METERS`).
+    pub fn list_shown(&self) -> Option<usize> {
+        let at = view::METERS.iter().position(|m| self.sel.as_deref() == Some(m))?;
+        (self.pres.open && self.detail == Some(Detail::Load) && at < 3).then_some(at)
     }
 }
 
@@ -1497,6 +1510,21 @@ pub fn act(which: Act) {
                 });
             });
         }
+        Act::Meter(i) => {
+            with_app(|x| {
+                x.quick.armed = None;
+                open_row(&mut x.quick, view::METERS.get(i).map(|m| m.to_string()));
+            });
+            super::extras::follow_programs();
+        }
+        // Only a right click has something for it.
+        Act::Program(_) => {}
+        Act::ProgramEnd => {
+            let path = with_app(|x| x.quick.armed.take().filter(|(w, t)| *w == which && std::time::Instant::now() < *t).and_then(|_| x.quick.ending.take())).flatten();
+            if let Some(path) = path {
+                end_program(path);
+            }
+        }
         Act::Dev(i) => {
             if with_app(|x| x.quick.detail).flatten().is_none() {
                 show_detail(Some(Detail::Bluetooth), true);
@@ -1808,6 +1836,27 @@ fn done(id: String, r: Result<(), String>) {
     });
 }
 
+/// Asks in its row whether a program is to end: the button there does it, for four seconds.
+fn ask_to_end(path: String) {
+    with_app(|a| {
+        let q = &mut a.quick;
+        q.armed = Some((Act::ProgramEnd, std::time::Instant::now() + std::time::Duration::from_secs(4)));
+        q.ending = Some(path);
+        unsafe {
+            let _ = SetTimer(Some(q.hwnd), TIMER_ARMED, 4100, None);
+        }
+        gdi::invalidate(q.hwnd);
+    });
+}
+
+fn end_program(path: String) {
+    spawn("hull-program-end", move || {
+        if let Err(e) = sys::programs::end(&path) {
+            super::ui_call(move || super::island::hint(icon::WARN, e));
+        }
+    });
+}
+
 /// Opens a row of a list, or closes the one that is open.
 fn open_row(q: &mut Quick, id: Option<String>) {
     q.sel = if q.sel == id { None } else { id };
@@ -2075,6 +2124,7 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         Act::AddPage => ("Add a page", ""),
         Act::Hint => ("Drag a control to move it, onto the bar or the dock too.\nHeld at a side, it goes to the next page.\nRight-click one for its sizes.", ""),
         Act::Remove(_) => ("Remove", ""),
+        Act::Program(_) => ("Right-click to end it", ""),
         _ => return None,
     };
     let at = with_app(|a| {
@@ -2490,6 +2540,9 @@ fn view_of(a: &App) -> View {
         tells: super::extras::ITEMS.iter().map(|i| (*i, a.extras.tell(i, config::get().clock_24h))).collect(),
         load: a.extras.load.clone(),
         graphs: a.extras.graphs.clone(),
+        programs: a.extras.programs.clone(),
+        program_pics: q.list_shown().map(|i| a.extras.programs[i].iter().map(|p| if p.picture.is_empty() { super::icons::Icon::None } else { super::icons::get(&p.picture, 32) }).collect()).unwrap_or_default(),
+        ending: q.ending.clone().filter(|_| q.armed.is_some_and(|a| a.0 == Act::ProgramEnd)),
         weather: a.extras.weather.clone(),
         timer: a.extras.timer.is_some(),
         todos: a.extras.plans.todos.clone(),
@@ -2787,6 +2840,11 @@ fn context_menu(x: i32, y: i32) {
                 2 => act(Act::DevForget(i)),
                 _ => act(Act::WindowsSettings(Detail::Bluetooth)),
             }, back);
+        }
+        Some(Act::Program(i)) => {
+            let Some(p) = with_app(|a| a.extras.programs.get(a.quick.list_shown()?)?.get(i).cloned()).flatten().filter(|p| p.ends) else { return };
+            let e = vec![Entry::item(1, icon::CLOSE, format!("End {}", p.name))];
+            menu::open((p.name.clone(), "What it has not saved is lost".into(), Some(Mark::Icon(icon::WINDOW))), e, at, move |_| ask_to_end(p.path.clone()), back);
         }
         Some(Act::Todo(i) | Act::TodoEdit(i) | Act::TodoDrop(i)) => {
             let e = vec![Entry::item(1, icon::PENCIL, "Edit"), Entry::item(2, icon::TRASH, "Remove")];

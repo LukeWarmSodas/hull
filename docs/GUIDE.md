@@ -287,7 +287,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
+| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's. A click on a reading opens it: a larger graph, and for the processor, the graphics card and the memory the five programs that use the most (see below) |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else. Its page has the next 16 hours by the town's own clock, two to a column, each with the chance of rain when there is one, and six days, each a line from its lowest to its highest on one scale |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
@@ -300,6 +300,11 @@ the cover in the small size and at a side of the screen. The large size adds but
 one. A click anywhere else on it pauses and plays; the sign for that lies over the cover under the pointer, and while it is
 paused. A title too long for its place runs to its end once. A song without a cover has a plain picture. When a program still
 shows the cover of the song before, Hull waits a moment and shows the plain one until then.
+
+**Which programs use the most** is read only while one of those lists is open: every two seconds, all processes of a program
+together, counted as Task Manager does. Two that use about the same keep their places. Right-click one to end it: a button in
+its row asks once more, for four seconds. What it has not saved is lost. It is not offered for Hull, for what lies in Windows'
+folder (Explorer, the command prompt), for services and for other users' programs, and an app that runs as administrator says no.
 
 **Calendars** are only read, from an `.ics` file or an https address (Google Calendar: Settings, your calendar, "Secret address
 in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood.

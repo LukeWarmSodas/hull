@@ -114,6 +114,10 @@ pub struct View {
     pub tells: Vec<(&'static str, Tell)>,
     pub load: sys::load::Load,
     pub graphs: [Vec<f32>; 4],
+    /// The programs that use the most, the pictures of the list that shows, and the one somebody is asked about ending.
+    pub programs: sys::programs::Lists,
+    pub program_pics: Vec<super::icons::Icon>,
+    pub ending: Option<String>,
     pub weather: Option<sys::weather::Weather>,
     /// A timer is there (running or held).
     pub timer: bool,
@@ -697,6 +701,66 @@ pub fn todo_click(l: &mut Line, f: R, x: f32) {
     l.click(x - w.x, w.w, &todo_t());
 }
 
+/// Two minutes of a reading: a line over its ground, the newest at the right.
+fn graph(c: &mut draw::Canvas, r: R, g: &[f32]) {
+    for k in [0.0, 0.5, 1.0] {
+        c.rect(r.x, r.y + (r.h * k).round(), r.w, 1.0, theme::border());
+    }
+    let step = r.w / (extras::READINGS - 1) as f32;
+    let line: Vec<(f32, f32)> = g.iter().rev().enumerate().map(|(i, v)| (r.right() - i as f32 * step, r.bottom() - v.clamp(0.0, 1.0) * r.h)).collect();
+    if line.len() > 1 {
+        for two in line.windows(2) {
+            let ((x1, y1), (x0, y0)) = (two[0], two[1]);
+            let n = (x1 - x0).ceil().max(1.0);
+            for i in 0..n as usize {
+                let y = y0 + (y1 - y0) * (i as f32 + 0.5) / n;
+                c.rect(x0 + (x1 - x0) * i as f32 / n, y, (x1 - x0) / n, r.bottom() - y, theme::accent().alpha(0.10));
+            }
+        }
+        c.polyline(&line, theme::accent(), 1.5);
+    }
+}
+
+/// One of the programs that use the most: its picture, its name and how much. Somebody was asked whether it is to end: a button that
+/// does.
+fn program_row(c: &mut draw::Canvas, v: &View, list: usize, k: usize, r: R, hits: &mut Vec<(R, Act)>) {
+    use super::icons::Icon;
+    let all = &v.programs[list];
+    let Some(p) = all.get(k) else {
+        if k == 0 {
+            let said = if all.is_empty() && v.programs[2].is_empty() { "Reading…" } else { "Nothing uses it now" };
+            c.text(said, r.x + 12.0, r.y, r.w - 20.0, r.h, &Text::new(12.0, theme::muted()));
+        }
+        return;
+    };
+    let act = Act::Program(k);
+    let asked = v.ending.as_deref() == Some(p.path.as_str());
+    row_bg(c, r, v.hot(act), false);
+    let at = R::new(r.x + 9.0, r.cy() - 8.0, 16.0, 16.0);
+    match v.program_pics.get(k).cloned().unwrap_or(Icon::None) {
+        Icon::Ready(i) => c.picture(&i, at.x, at.y, at.w, 1.0),
+        Icon::Coming => c.rrect(at.x, at.y, at.w, at.h, 4.0, theme::fill()),
+        Icon::None => c.icon(icon::WINDOW, at.cx(), at.cy(), 14.0, theme::muted(), 1.7),
+    }
+    let b = R::new(r.right() - 76.0, r.cy() - 11.0, 70.0, 22.0);
+    let name = if asked { format!("End {}?", p.name) } else { p.name.clone() };
+    c.text(&name, r.x + 34.0, r.y, b.x - r.x - 40.0, r.h, &Text::new(12.0, theme::text()));
+    if asked {
+        pill(c, v, Act::ProgramEnd, "End it", b, false, true);
+        hits.push((b, Act::ProgramEnd));
+    } else {
+        let much = match list {
+            0 => format!("{:.1}%", p.cpu * 100.0),
+            1 => format!("{:.1}%", p.gpu * 100.0),
+            _ => sys::load::size(p.memory),
+        };
+        c.text(&much, b.x - 10.0, r.y, r.right() - 8.0 - b.x + 10.0, r.h, &Text::new(12.0, theme::text_2()).num().right());
+    }
+    if p.ends {
+        hits.push((r, act));
+    }
+}
+
 fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     let day = extras::day_said(e.start.div_euclid(sys::when::DAY), extras::now().div_euclid(sys::when::DAY));
     let when = if e.all_day { day } else { format!("{day} {}", sys::ics::time_said(e.start, config::get().clock_24h)) };
@@ -1234,6 +1298,9 @@ enum Row {
     Screen(usize),
     /// A reading: processor, graphics card, memory, network, then the disks.
     Meter(usize),
+    /// Two minutes of the one that is open, and the programs that use the most of it.
+    Graph(usize),
+    Program(usize, usize),
     /// The weather now, the next hours, and a day of it.
     Sky,
     Hours,
@@ -1249,6 +1316,9 @@ enum Row {
     /// Which limit of an account will not last.
     Lasts(usize),
 }
+
+/// The readings that open, as `View::sel` names them: the first three have a list of programs.
+pub const METERS: [&str; 4] = ["cpu", "gpu", "memory", "network"];
 
 /// The next hours: so many columns, each of so many hours.
 const HOURS: usize = 8;
@@ -1275,6 +1345,8 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Button(..) | Row::TodoDo => 36.0,
         Row::Screen(_) => 62.0,
         Row::Meter(_) => 32.0,
+        Row::Graph(_) => 66.0,
+        Row::Program(..) => 27.0,
         Row::Sky => 56.0,
         Row::Hours => 86.0,
         Row::Day(_) => 28.0,
@@ -1376,7 +1448,16 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.push(Row::Note("No screen here lets a program change its brightness. Some monitors have it switched off: look for DDC/CI in the monitor's own menu.".into()));
             }
         }
-        Detail::Load => out.extend((0..4 + v.load.disks.len()).map(Row::Meter)),
+        Detail::Load => {
+            for i in 0..4 + v.load.disks.len() {
+                out.push(Row::Meter(i));
+                if METERS.get(i).is_some_and(|m| v.sel.as_deref() == Some(m)) {
+                    out.push(Row::Graph(i));
+                    // Room for all of them from the start: nothing below moves as they come and go.
+                    out.extend((0..if i < 3 { sys::programs::MOST } else { 0 }).map(|k| Row::Program(i, k)));
+                }
+            }
+        }
         Detail::Weather => match &v.weather {
             Some(w) => {
                 out.push(Row::Sky);
@@ -1719,6 +1800,11 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             };
             let warn = part > 0.92;
             let col = if warn { theme::low() } else { theme::accent() };
+            let open = METERS.get(*i).is_some_and(|m| v.sel.as_deref() == Some(m));
+            if *i < METERS.len() {
+                row_bg(c, r, v.hot(Act::Meter(*i)), open);
+                hits.push((r, Act::Meter(*i)));
+            }
             // All on one line: what it is, how much, its last minute, and the share.
             c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
             c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
@@ -1726,10 +1812,17 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
+                // It is under it, larger.
+                Some(_) if open => {}
                 Some(g) => c.bars(m, &g, col.alpha(0.85)),
                 None => meter(c, R::new(m.x, r.cy() - 3.0, m.w, 6.0), part, col),
             }
         }
+        Row::Graph(i) => {
+            let g = if *i == 3 { extras::scaled(&v.graphs[3]) } else { v.graphs[*i].clone() };
+            graph(c, R::new(r.x + 8.0, r.y + 6.0, r.w - 16.0, r.h - 14.0), &g);
+        }
+        Row::Program(list, k) => program_row(c, v, *list, *k, r, hits),
         Row::Sky => {
             let Some(w) = &v.weather else { return };
             // Now, where, and a pencil for another place: one line.
@@ -2155,6 +2248,9 @@ mod tests {
             tells: Vec::new(),
             load: Default::default(),
             graphs: Default::default(),
+            programs: Default::default(),
+            program_pics: Vec::new(),
+            ending: None,
             weather: None,
             timer: false,
             todos: Vec::new(),
@@ -2259,5 +2355,13 @@ mod tests {
         // A drop: before the control it is left of, or at the page's end.
         assert_eq!(place_for(&p, 4, 0.0, 10.0), 2);
         assert_eq!(place_for(&p, 4, 300.0, 10.0), 4);
+    }
+
+    #[test]
+    fn a_reading_that_is_open_has_room_for_its_programs() {
+        let v = |sel: &str| View { sel: Some(sel.into()), ..bare() };
+        let of = |sel: &str| rows(&v(sel), Detail::Load).iter().filter(|r| matches!(r, Row::Graph(_) | Row::Program(..))).count();
+        // Also before there is one, so that nothing moves as they come. The network has its graph alone, a disk nothing.
+        assert_eq!(["cpu", "gpu", "memory", "network", "disk", ""].map(of), [6, 6, 6, 1, 0, 0]);
     }
 }

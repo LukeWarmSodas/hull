@@ -485,6 +485,11 @@ the safe assumption.
   does; added up over the parts it would go beyond 100%. Opening it takes 0.3 s once and 3.5 MB while it is open, a reading of
   322 such counters 1.7 ms. The kernel says the same without the counters (`D3DKMTQueryStatistics`, the running time of each
   part; both agreed to a hundredth of a percent), but that took 5.5 ms here. Only read while its item or page shows.
+- **What each program uses** comes from one call, `NtQuerySystemInformation(SystemProcessInformation)`: for every process its name,
+  session, processor time and `WorkingSetPrivateSize`, which is the memory Task Manager shows. Read with the graphics card's
+  counters above (whose names begin with the process) and added up by program, 8 to 10 ms for some 300 processes here. Compared
+  with `\Process V2(*)` at the same time (2 Jan 2027, build 26300): memory the same to the megabyte, the processor within one
+  percent. `MemCompression` is a process with the memory Windows pressed together; Task Manager leaves it out of its list.
 - **Free memory** is `ullAvailPhys`, the same as the counter `\Memory\Available Bytes` and Task Manager's "Available": what
   Windows keeps of files there counts as free.
 

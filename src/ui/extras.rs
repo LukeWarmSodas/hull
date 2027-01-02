@@ -15,13 +15,14 @@ use crate::sys::{
     limits::{self, Account},
     load::{self, Load, Meter, Want},
     plans::{self, Own, Plans, Todo},
+    programs,
     weather::{self, Place, Sky, Weather},
     when::{self, DAY},
     zones,
 };
 
 /// Readings kept for the graphs: two minutes of them.
-const READINGS: usize = 60;
+pub const READINGS: usize = 60;
 const EVERY: Duration = Duration::from_secs(2);
 /// How often the weather and the calendars are asked for, and how soon again when one was not reached.
 const OFTEN: Duration = Duration::from_secs(30 * 60);
@@ -59,6 +60,8 @@ pub struct Extras {
     pub load: Load,
     /// The last readings: processor, graphics card, memory, network.
     pub graphs: [Vec<f32>; 4],
+    /// The programs that use the most, while their page shows one of these lists.
+    pub programs: programs::Lists,
     pub weather: Option<Weather>,
     pub weather_trouble: Option<String>,
     pub plans: Plans,
@@ -540,6 +543,10 @@ pub fn tick() {
     if load && !quiet {
         follow_load(with_app(|a| want(|i| wanted(a, &c, i))).unwrap_or_default());
     }
+    // The screen was off, or the page closed and opened again before the thread had ended.
+    if !quiet && with_app(|a| a.quick.list_shown().is_some()) == Some(true) {
+        follow_programs();
+    }
     let now = Instant::now();
     let due = |on: bool, at: &mut Option<Instant>, every: Duration| {
         let go = on && at.is_none_or(|t| now >= t);
@@ -617,6 +624,47 @@ fn follow_load(first: Want) {
         }
         RUNS.store(false, Ordering::SeqCst);
     });
+}
+
+/// Reads which programs use the most while the page shows one of those lists, on a thread that ends with that.
+pub fn follow_programs() {
+    static RUNS: AtomicBool = AtomicBool::new(false);
+    if super::shots::active() || super::film::on() || RUNS.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-programs", || {
+        let mut p = programs::Programs::default();
+        let mut first = true;
+        // Asked before each reading, so that nothing is read for a page that is closed.
+        while let Some(what) = list_shown() {
+            let l = p.read(what == 1);
+            ui_call(move || {
+                with_app(|a| {
+                    a.extras.programs = l;
+                    gdi::invalidate(a.quick.hwnd);
+                });
+            });
+            // The first reading has nothing to be compared with: soon a second one.
+            std::thread::sleep(if std::mem::take(&mut first) { Duration::from_millis(500) } else { EVERY });
+        }
+        RUNS.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Which list of programs the page shows now: 0 processor, 1 graphics card, 2 memory. None: none, and what was there is let go.
+fn list_shown() -> Option<usize> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    ui_call(move || {
+        let what = with_app(|a| {
+            let what = a.quick.list_shown().filter(|_| !super::idle::screen_off());
+            if what.is_none() {
+                a.extras.programs = Default::default();
+            }
+            what
+        });
+        let _ = tx.send(what.flatten());
+    });
+    rx.recv_timeout(Duration::from_secs(20)).ok().flatten()
 }
 
 /// Whether an item on the bar or the dock looks different now: a graph moves with each reading, a number seldom. Pure.
