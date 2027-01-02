@@ -156,11 +156,13 @@ pub struct Config {
     /// A right click on the empty desktop opens Hull's own menu; false: Windows'.
     pub desktop_menu: bool,
     // [clipboard]
-    /// Keep what is copied (texts and pictures), to paste again from Win+V.
+    /// Keep what is copied (texts, pictures, where files are), to paste again from Win+V.
     pub clipboard_history: bool,
     /// The most entries kept, and for how many days (0: always). Pinned ones stay and do not count.
     pub clipboard_items: u32,
     pub clipboard_days: u32,
+    /// Keys and tokens are left out of it (`sys::secrets`).
+    pub clipboard_skip_keys: bool,
     // [picker]
     /// How a picked colour is copied, and shown while picking: "hex", "rgba", "oklch" or "hsl".
     pub picker_format: String,
@@ -644,6 +646,7 @@ impl Default for Config {
             clipboard_history: true,
             clipboard_items: 200,
             clipboard_days: 30,
+            clipboard_skip_keys: true,
             picker_format: "hex".into(),
             picker_left: "copy".into(),
             picker_right: "values".into(),
@@ -770,6 +773,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.clipboard_history = d.clipboard_history;
             c.clipboard_items = d.clipboard_items;
             c.clipboard_days = d.clipboard_days;
+            c.clipboard_skip_keys = d.clipboard_skip_keys;
             c.picker_format = d.picker_format;
             c.picker_left = d.picker_left;
             c.picker_right = d.picker_right;
@@ -1032,6 +1036,7 @@ impl Config {
         o += "\n[clipboard]\n";
         o += &format!("history = {}   # Win+V lists what was copied\n", b(self.clipboard_history));
         o += &format!("max_entries = {}   # 10 to 1000; pinned ones do not count\nkeep_days = {}   # 0: always; pinned ones stay\n", self.clipboard_items, self.clipboard_days);
+        o += &format!("skip_keys = {}   # a copied key or token of a well-known service is not kept\n", b(self.clipboard_skip_keys));
         o += "\n[picker]\n";
         o += &format!("format = {}   # how the colour picker writes a colour: hex, rgba, oklch, hsl\n", q(&self.picker_format));
         o += &format!("left_click = {}   # copy (in that format), values (shows every format), both\nright_click = {}   # values, copy, cancel\n", q(&self.picker_left), q(&self.picker_right));
@@ -1260,6 +1265,7 @@ impl Config {
                 ("picker", "left_click") if ["copy", "values", "both"].contains(&s.as_str()) => c.picker_left = s,
                 ("picker", "right_click") if ["values", "copy", "cancel"].contains(&s.as_str()) => c.picker_right = s,
                 ("clipboard", "keep_days") => c.clipboard_days = v.parse().unwrap_or(c.clipboard_days).min(3650),
+                ("clipboard", "skip_keys") => c.clipboard_skip_keys = flag(),
                 ("updates", "automatic") if UPDATES.contains(&s.as_str()) => c.updates = s,
                 // As it was written when it was a switch.
                 ("updates", "automatic") => c.updates = if flag() { "install" } else { "off" }.into(),
@@ -1574,7 +1580,7 @@ mod tests {
         c.takeover = false;
         c.take_banners = false;
         c.updates = "tell".into();
-        (c.clipboard_items, c.clipboard_days) = (500, 0);
+        (c.clipboard_items, c.clipboard_days, c.clipboard_skip_keys) = (500, 0, false);
         (c.picker_format, c.picker_left, c.picker_right) = ("oklch".into(), "both".into(), "cancel".into());
         c.dnd = true;
         (c.note_pos, c.note_seconds, c.popup_screen) = ("bottom-left".into(), 20, "pointer".into());

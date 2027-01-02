@@ -831,6 +831,8 @@ pub mod icon {
     pub const MINIMIZE: &str = "M6.5 12h11";
     pub const RESTORE: &str = "M8 9.5h4.5a2.5 2.5 0 0 1 2.5 2.5v4.5a2.5 2.5 0 0 1-2.5 2.5H8a2.5 2.5 0 0 1-2.5-2.5V12a2.5 2.5 0 0 1 2.5-2.5zM9.5 5.5H16a3 3 0 0 1 3 3V15";
     pub const CLIPBOARD: &str = "M9 4.5h6v2.5H9z M9 5.5H7a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V7A1.5 1.5 0 0 0 17 5.5h-2 M9 12h6M9 15.5h4";
+    /// A copied file whose own icon is not known.
+    pub const FILE: &str = "M7.5 3.5h6L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z M13.5 3.5V8H18";
     /// Copied text, a link, code.
     pub const TEXT: &str = "M5 7h14M5 12h14M5 17h8";
     pub const LINK: &str = "M10 14a4 4 0 0 0 5.700 0l3.100-3.100a4 4 0 0 0-5.700-5.700L12 6.300 M14 10a4 4 0 0 0-5.700 0l-3.100 3.100a4 4 0 0 0 5.700 5.700L12 17.700";

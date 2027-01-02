@@ -1,7 +1,11 @@
-//! Clipboard history (Win+V): what was copied, texts and pictures, in two panes: the list on the left (pinned ones first,
-//! then newest first), and all of the chosen one on the right. Type to search. Click an entry, or Enter, and it is pasted
-//! into the window you were typing in, with its formatting; Shift pastes the text alone, Ctrl+C only copies it. Arrows
-//! choose (with Ctrl they scroll the right pane), Ctrl+P pins, Delete removes after asking, Esc closes.
+//! Clipboard history (Win+V): what was copied, texts, pictures and files, in two panes: the list on the left (pinned ones
+//! first, then newest first), and all of the chosen one on the right. Type to search; Left and Right show one kind alone. Click
+//! an entry, or Enter, and it is pasted into the window you were typing in, with its formatting; Shift pastes the text alone, or
+//! where the files are; Ctrl+C only copies it. Up and Down choose (with Ctrl they scroll the right pane), Ctrl+P pins, Ctrl+T
+//! copies the text in a picture, Delete removes after asking, Esc closes.
+//!
+//! Files are not kept, only where they are: whether they are still there is asked when they show and when they are pasted, on a
+//! thread of its own, as their disk may be far away.
 //!
 //! What a text is (a colour, a link, code) and what of it shows is worked out in `look`; the entries and their files are
 //! `sys::clip_store`. The list is the UI thread's; pictures are read and prepared on a thread of their own.
@@ -16,12 +20,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Curve, Tween};
 use super::draw::{self, Block, Canvas, Color, R, Surface, Text, hex, icon, round, theme};
+use super::icons::{self, Icon};
 use super::{App, config, gdi, with_app};
 use crate::sys::clip;
 use crate::sys::clip_store::{self as store, Body, Entry, Rich};
 use crate::sys::image::{self, Image};
+use crate::sys::secrets::is_secret;
+use crate::sys::{files, ocr};
 use crate::util;
-use look::Kind;
+use look::{Kind, Only};
 
 /// As big as it gets; smaller on a small screen.
 const W: f32 = 820.0;
@@ -37,6 +44,9 @@ const TITLE: f32 = 26.0;
 const PAD: f32 = 8.0;
 /// From the panel's sides to the rows and to the right pane.
 const EDGE: f32 = 12.0;
+/// A copied file in the right pane, and how many of them it shows at most.
+const FILE: f32 = 46.0;
+const FILES: usize = 200;
 /// Below the right pane: what the entry is.
 const ABOUT: f32 = 40.0;
 const M: f32 = 28.0;
@@ -59,6 +69,10 @@ enum Hit {
     Delete(u64),
     Clear,
     Link,
+    /// Copies the text in a picture.
+    Read,
+    /// One kind alone, or all.
+    Kind(Only),
     Yes,
     No,
     /// Around the question.
@@ -92,6 +106,7 @@ pub struct Clip {
     /// What was saved is here: from now on the files follow the list.
     loaded: bool,
     query: String,
+    only: Only,
     /// What shows, as places in `items`: the pinned ones first, `pins` of them.
     view: Vec<usize>,
     pins: usize,
@@ -114,6 +129,8 @@ pub struct Clip {
     pictures: Vec<(u64, Arc<Image>)>,
     /// The picture being read.
     reading: Option<u64>,
+    /// Which of an entry's files are there (None: being asked).
+    there: Vec<(u64, Option<Vec<bool>>)>,
 }
 
 impl Clip {
@@ -128,6 +145,7 @@ impl Clip {
             items: Vec::new(),
             loaded: false,
             query: String::new(),
+            only: Only::All,
             view: Vec::new(),
             pins: 0,
             sel: None,
@@ -145,6 +163,7 @@ impl Clip {
             shown: None,
             pictures: Vec::new(),
             reading: None,
+            there: Vec::new(),
         }
     }
 
@@ -171,7 +190,7 @@ impl Clip {
 
     /// Looks again for what shows: the entries or the search changed. What was chosen stays, if it still shows.
     fn refresh(&mut self) {
-        (self.view, self.pins) = view(&self.items, &self.query);
+        (self.view, self.pins) = view(&self.items, &self.query, self.only);
         if self.sel.is_none_or(|s| !self.view.iter().any(|i| self.items[*i].id == s)) {
             self.sel = self.view.first().map(|i| self.items[*i].id);
             self.text_scroll.set(0.0);
@@ -180,6 +199,16 @@ impl Clip {
         if self.scroll.target() > most {
             self.scroll.set(most);
         }
+    }
+
+    /// The search or the kind changed: the first one found is chosen, or with nothing typed what was copied last.
+    fn again(&mut self) {
+        self.refresh();
+        let first = if self.query.trim().is_empty() { self.view.iter().min() } else { self.view.first() };
+        self.sel = first.map(|i| self.items[*i].id);
+        self.scroll.set(0.0);
+        self.text_scroll.set(0.0);
+        self.follow();
     }
 
     fn choose(&mut self, id: u64) {
@@ -231,9 +260,9 @@ impl Clip {
 
 /// What shows for a search, as places in `items`: the pinned entries, by when they were first copied (they hold still), then
 /// the others, newest first; and how many are pinned. Pure.
-fn view(items: &[Entry], query: &str) -> (Vec<usize>, usize) {
+fn view(items: &[Entry], query: &str, only: Only) -> (Vec<usize>, usize) {
     let q = look::lower(query.trim());
-    let (mut all, rest): (Vec<usize>, Vec<usize>) = (0..items.len()).filter(|i| look::matches(&items[*i], &q)).partition(|i| items[*i].pinned);
+    let (mut all, rest): (Vec<usize>, Vec<usize>) = (0..items.len()).filter(|i| only.has(&items[*i].body) && look::matches(&items[*i], &q)).partition(|i| items[*i].pinned);
     all.sort_by_key(|i| std::cmp::Reverse(items[*i].id));
     let pins = all.len();
     all.extend(rest);
@@ -292,8 +321,13 @@ pub fn on_update() {
 }
 
 fn add(b: Body) {
-    if !config::get().clipboard_history {
+    let cfg = config::get();
+    if !cfg.clipboard_history {
         return;
+    }
+    // It stays on the clipboard. Said, so that nobody looks for it here in vain.
+    if cfg.clipboard_skip_keys && b.text().is_some_and(|t| is_secret(t)) {
+        return super::island::hint(icon::KEY, "A key. It is not kept in the history");
     }
     with_app(|a| {
         let c = &mut a.clip;
@@ -320,7 +354,7 @@ pub fn find(query: &str) -> Vec<Entry> {
         let c = &mut a.clip;
         c.tidy();
         c.refresh();
-        view(&c.items, query).0.into_iter().map(|i| c.items[i].clone()).collect()
+        view(&c.items, query, Only::All).0.into_iter().map(|i| c.items[i].clone()).collect()
     })
     .unwrap_or_default()
 }
@@ -383,23 +417,71 @@ fn toggle_pin(id: u64) {
 
 // ------------------------------------------------------------------------------------------------------- copy and paste
 
-/// Puts an entry on the clipboard, then runs `then`. `plain`: the text alone. A picture takes a moment, on another thread.
+/// Files that take longer than this to answer for are not pasted: somebody is doing something else by then.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What is said of files that are not there any more: `gone` of `all`. Pure.
+fn missing(gone: usize, all: usize) -> String {
+    let of = look::thousands(gone);
+    match all {
+        1 => "It is not there any more".into(),
+        _ if gone == all => "They are not there any more".into(),
+        _ => format!("{of} of {} {} not there any more", look::thousands(all), if gone == 1 { "is" } else { "are" }),
+    }
+}
+
+/// Puts the files that are still there on the clipboard, then runs `then`, and says how many are not.
+fn put_files(id: u64, paths: Arc<[String]>, then: impl FnOnce() + Send + 'static) {
+    super::spawn("hull-clip-files", move || {
+        let asked = std::time::Instant::now();
+        let here: Vec<String> = paths.iter().filter(|p| files::is_there(p)).cloned().collect();
+        let (late, gone) = (asked.elapsed() > PATIENCE, paths.len() - here.len());
+        super::ui_call(move || {
+            if here.is_empty() {
+                return super::island::hint(icon::WARN, missing(gone, paths.len()));
+            }
+            if late {
+                return super::island::hint(icon::WARN, "Their disk took too long to answer. Try again");
+            }
+            let Some(hwnd) = with_app(|a| {
+                a.clip.touch(id);
+                a.clip.hwnd
+            }) else {
+                return;
+            };
+            written(clip::write_files(hwnd, &here), then);
+            if gone > 0 {
+                super::island::hint(icon::WARN, missing(gone, paths.len()));
+            }
+        });
+    });
+}
+
+/// Goes on when the clipboard was written to, and says so when it was not.
+fn written(ok: bool, then: impl FnOnce()) {
+    if ok {
+        then();
+    } else {
+        crate::log!("clipboard: could not put the entry on the clipboard");
+        super::island::hint(icon::WARN, "The clipboard is busy. Try again");
+    }
+}
+
+/// Puts an entry on the clipboard, then runs `then`. `plain`: the text alone, or where files are. A picture takes a moment, on
+/// another thread, and so does looking for files.
 fn put(e: &Entry, plain: bool, then: impl FnOnce() + Send + 'static) {
+    if let (Body::Files(paths), false) = (&e.body, plain) {
+        return put_files(e.id, paths.clone(), then);
+    }
     let Some(hwnd) = with_app(|a| {
         a.clip.touch(e.id);
         a.clip.hwnd
     }) else {
         return;
     };
-    let done = move |ok: bool| {
-        if ok {
-            then();
-        } else {
-            crate::log!("clipboard: could not put the entry on the clipboard");
-            super::island::hint(icon::WARN, "The clipboard is busy. Try again");
-        }
-    };
+    let done = move |ok: bool| written(ok, then);
     match &e.body {
+        Body::Files(paths) => done(clip::write(hwnd, &paths.join("\r\n"))),
         Body::Text { text, .. } if plain => done(clip::write(hwnd, text)),
         Body::Text { text, rich: Rich::None } => done(clip::write(hwnd, text)),
         Body::Text { text, rich: Rich::Here(f) } => done(clip::write_rich(hwnd, text, f.html.as_deref(), f.rtf.as_deref())),
@@ -423,7 +505,7 @@ fn put(e: &Entry, plain: bool, then: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Puts an entry on the clipboard and pastes it into a window. `plain`: without its formatting.
+/// Puts an entry on the clipboard and pastes it into a window. `plain`: without its formatting, or the paths of files as text.
 pub fn paste_into(target: HWND, e: &Entry, plain: bool) {
     let to = target.0 as isize;
     put(e, plain, move || {
@@ -439,7 +521,7 @@ pub fn paste_into(target: HWND, e: &Entry, plain: bool) {
 
 /// Puts an entry on the clipboard and leaves it there.
 pub fn copy(e: &Entry) {
-    let say = if e.body.text().is_some() { "Copied" } else { "Picture copied" };
+    let say = if matches!(e.body, Body::Picture { .. }) { "Picture copied" } else { "Copied" };
     put(e, false, move || super::island::hint(icon::CLIPBOARD, say));
 }
 
@@ -474,6 +556,16 @@ fn copy_chosen() {
     copy(&e);
 }
 
+/// Copies the text in the chosen picture, as Screenshot to text does.
+fn copy_text_in_it() {
+    let Some(e) = with_app(|a| a.clip.chosen().filter(|e| matches!(e.body, Body::Picture { .. })).cloned()).flatten() else { return };
+    close();
+    super::spawn("hull-text", move || {
+        let t = store::png_of(&e).ok_or("This picture could not be read".to_string()).and_then(|png| ocr::read_picture(&png));
+        super::ui_call(move || super::grab::take(t));
+    });
+}
+
 fn open_link() {
     let Some(url) = with_app(|a| a.clip.chosen().and_then(|e| look::link(e.body.text()?).map(str::to_string))).flatten() else { return };
     close();
@@ -499,6 +591,7 @@ pub fn open() {
         c.open = true;
         c.target = target;
         c.query.clear();
+        c.only = Only::All;
         (c.hover, c.pressed, c.ask, c.caret) = (None, None, None, true);
         c.pointer = gdi::pointer();
         // In the middle, as the search palette: beside the text cursor it would cover what is typed.
@@ -585,8 +678,42 @@ fn got_picture(c: &mut Clip, e: Entry, big: Option<Arc<Image>>) {
     gdi::invalidate(c.hwnd);
 }
 
-/// Lays the chosen text out for the right pane, `w` wide, once for each entry and search.
+/// Asks which of the chosen files are still there, once while the panel is open.
+fn look_for_files(c: &mut Clip) {
+    let Some((id, paths)) = c.chosen().and_then(|e| if let Body::Files(p) = &e.body { Some((e.id, p.clone())) } else { None }) else { return };
+    if c.there.iter().any(|t| t.0 == id) {
+        return;
+    }
+    c.there.push((id, None));
+    super::spawn("hull-clip-files", move || {
+        let there = paths.iter().take(FILES).map(|p| files::is_there(p)).collect();
+        super::ui_call(move || {
+            with_app(|a| {
+                if let Some(t) = a.clip.there.iter_mut().find(|t| t.0 == id) {
+                    t.1 = Some(there);
+                    gdi::invalidate(a.clip.hwnd);
+                }
+            });
+        });
+    });
+}
+
+/// How high the chosen files are in the right pane, with a line for those that do not show. Pure.
+fn files_height(n: usize) -> f32 {
+    n.min(FILES) as f32 * FILE + if n > FILES { FILE } else { 0.0 }
+}
+
+/// Lays the chosen text out for the right pane, `w` wide, once for each entry and search. Files take their rows.
 fn lay_out(c: &mut Clip, w: f32) {
+    if let Some((id, paths)) = c.chosen().and_then(|e| if let Body::Files(p) = &e.body { Some((e.id, p.clone())) } else { None }) {
+        if c.shown.as_ref().is_none_or(|s| s.id != id || s.query != c.query) {
+            let q = look::lower(c.query.trim());
+            let first = paths.iter().take(FILES).position(|p| !q.is_empty() && look::names(p, &q)).unwrap_or(0);
+            c.shown = Some(Shown { id, query: c.query.clone(), blocks: Vec::new(), h: files_height(paths.len()) });
+            c.text_scroll.set((first as f32 * FILE - FILE).clamp(0.0, c.text_most()));
+        }
+        return;
+    }
     let Some((id, text, kind)) = c.chosen().and_then(|e| Some((e.id, e.body.text()?.clone(), look::kind(&e.body)))) else {
         c.shown = None;
         return;
@@ -608,8 +735,24 @@ fn lay_out(c: &mut Clip, w: f32) {
     c.text_scroll.set(first.map_or(0.0, |f: f32| (f - 80.0).clamp(0.0, most)));
 }
 
-/// A picture of an entry for a list, in `b`: the picture itself, the colour, or a sign of what it is.
+/// The icon of a copied file, in `b`. One across the network has a plain sheet: the thread that fetches icons is everybody's, and
+/// would wait for a server that is not there.
+fn file_icon(c: &mut Canvas, b: R, path: &str) {
+    let there = if path.starts_with(r"\\") { Icon::None } else { icons::get(path, 48) };
+    if let Icon::Ready(p) = &there {
+        return c.picture(p, b.cx() - 12.0, b.cy() - 12.0, 24.0, 1.0);
+    }
+    c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::fill());
+    if let Icon::None = there {
+        c.icon(icon::FILE, b.cx(), b.cy(), 15.0, theme::text_2(), 1.7);
+    }
+}
+
+/// A picture of an entry for a list, in `b`: the icon of its first file, the picture itself, the colour, or a sign of what it is.
 pub fn tile(c: &mut Canvas, b: R, e: &Entry) {
+    if let Body::Files(paths) = &e.body {
+        return file_icon(c, b, paths.first().map_or("", |p| p));
+    }
     let k = look::kind(&e.body);
     if let Kind::Colour(v) = k {
         return super::picker::swatch(c, b, round::CHIP, v);
@@ -619,7 +762,7 @@ pub fn tile(c: &mut Canvas, b: R, e: &Entry) {
         Kind::Link => Some(icon::LINK),
         Kind::Code => Some(icon::CODE),
         Kind::Text => Some(icon::TEXT),
-        Kind::Colour(_) | Kind::Picture => None,
+        Kind::Colour(_) | Kind::Picture | Kind::Files => None,
     };
     if let Body::Picture { thumb, .. } = &e.body {
         c.image(thumb, b, round::CHIP, 1.0);
@@ -661,6 +804,7 @@ fn render(a: &mut App) {
         gdi::hide(c.hwnd);
         (c.shown, c.ask) = (None, None);
         c.pictures.clear();
+        c.there.clear();
         if c.surf.w > 0 {
             c.surf.rest();
         }
@@ -673,13 +817,14 @@ fn render(a: &mut App) {
     if c.open {
         lay_out(c, side.w - 44.0);
         read_picture(c);
+        look_for_files(c);
     }
     let reduced = anim::reduced();
     let (sc, tsc) = (c.scroll.value(), c.text_scroll.value());
     let moving = !c.scroll.done() || !c.text_scroll.done();
     let chosen = c.chosen().cloned();
-    let (pins, sel, hover, pressed, ask, caret) = (c.pins, c.sel, c.hover, c.pressed, c.ask, c.caret);
-    let Clip { surf, items, view, query, shown, pictures, .. } = &mut *c;
+    let (pins, sel, hover, pressed, ask, caret, only) = (c.pins, c.sel, c.hover, c.pressed, c.ask, c.caret, c.only);
+    let Clip { surf, items, view, query, shown, pictures, there, .. } = &mut *c;
     let q = look::lower(query.trim());
     // What is drawn later is on top.
     let mut hits = vec![(R::new(M, M, w, h), Hit::Panel)];
@@ -702,18 +847,28 @@ fn render(a: &mut App) {
                 }
             });
             scroll_bar(cv, list.right() - 6.5, list.y, list.h, rows_height(view.len(), pins), sc);
-            head(cv, w, query, caret, items.iter().any(|e| !e.pinned), hover, &mut hits);
+            // All of them, whatever shows: not offered beside one kind alone.
+            if only == Only::All && items.iter().any(|e| !e.pinned) {
+                clear_button(cv, w, hover, &mut hits);
+            }
+            let end = if on && !items.is_empty() { kinds(cv, M + w - EDGE - 74.0, only, hover, &mut hits) } else { M + w - EDGE };
+            head(cv, query, caret, end - 12.0);
             let pane = R::new(side.x, side.y, side.w, list.h);
             // Text that is scrolled fades into the panel's own colour, so what makes it a card goes over it. Nothing else can
             // have a veil on it: a colour has to be the one it is.
-            let over = chosen.as_ref().is_some_and(|e| matches!(e.body, Body::Text { .. }) && !matches!(look::kind(&e.body), Kind::Colour(_)));
+            let over = chosen.as_ref().is_some_and(|e| !matches!(look::kind(&e.body), Kind::Colour(_) | Kind::Picture));
             let ground = |cv: &mut Canvas| cv.rrect(pane.x, pane.y, pane.w, pane.h, round::CARD, theme::fill().alpha(0.6));
             if !over {
                 ground(cv);
             }
             match &chosen {
                 Some(e) => {
-                    preview(cv, side, e, shown.as_ref(), pictures, tsc);
+                    if let Body::Files(paths) = &e.body {
+                        let known = there.iter().find(|t| t.0 == e.id).and_then(|t| t.1.as_deref());
+                        files_shown(cv, side, paths, known, &q, tsc);
+                    } else {
+                        preview(cv, side, e, shown.as_ref(), pictures, tsc);
+                    }
                     if over {
                         ground(cv);
                     }
@@ -723,7 +878,11 @@ fn render(a: &mut App) {
                     let (say, more) = if !on {
                         ("Clipboard history is off", "Turn it on in Settings, System.")
                     } else if items.is_empty() {
-                        ("Nothing copied yet", "Copy some text or a picture and it shows here.")
+                        ("Nothing copied yet", "Copy some text, a picture or a file and it shows here.")
+                    } else if only != Only::All && q.is_empty() {
+                        ("None of these yet", "The left arrow goes back to all you copied.")
+                    } else if only != Only::All {
+                        ("Nothing found", "The left arrow looks in all you copied.")
                     } else {
                         ("Nothing found", "Try other words, or \"picture\" for pictures.")
                     };
@@ -747,12 +906,13 @@ fn render(a: &mut App) {
     }
 }
 
-/// The search, and Clear.
-fn head(cv: &mut Canvas, w: f32, query: &str, caret: bool, can_clear: bool, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
+/// The search, as far as `end`.
+fn head(cv: &mut Canvas, query: &str, caret: bool, end: f32) {
     let cy = M + HEAD / 2.0;
     cv.icon(icon::CLIPBOARD, M + EDGE + 21.0, cy, 18.0, theme::muted(), 1.7);
     let t = Text::new(15.0, theme::text());
-    let (tx, tw) = (M + EDGE + 44.0, w - 150.0);
+    let tx = M + EDGE + 44.0;
+    let tw = (end - tx).max(0.0);
     if query.is_empty() {
         cv.text("Search what you copied", tx + 5.0, M, tw, HEAD, &t.color(theme::dim()));
     } else {
@@ -762,15 +922,37 @@ fn head(cv: &mut Canvas, w: f32, query: &str, caret: bool, can_clear: bool, hove
         let cx = if query.is_empty() { tx } else { tx + draw::measure(query, &t).min(tw) + 1.0 };
         cv.rrect(cx, cy - 10.0, 2.0, 20.0, 1.0, theme::accent());
     }
-    if can_clear {
-        let r = R::new(M + w - EDGE - 62.0, cy - 14.0, 62.0, 28.0);
-        let on = hover == Some(Hit::Clear);
-        if on {
-            cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
-        }
-        cv.text("Clear", r.x, r.y, r.w, r.h, &Text::new(12.5, if on { theme::text() } else { theme::muted() }).center().w(500));
-        hits.push((r, Hit::Clear));
+}
+
+/// Clear, at the right end of the search.
+fn clear_button(cv: &mut Canvas, w: f32, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
+    let r = R::new(M + w - EDGE - 62.0, M + HEAD / 2.0 - 14.0, 62.0, 28.0);
+    let on = hover == Some(Hit::Clear);
+    if on {
+        cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
     }
+    cv.text("Clear", r.x, r.y, r.w, r.h, &Text::new(12.5, if on { theme::text() } else { theme::muted() }).center().w(500));
+    hits.push((r, Hit::Clear));
+}
+
+/// All, or one kind alone, in a row that ends at `right`. Returns where it begins.
+fn kinds(cv: &mut Canvas, right: f32, only: Only, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) -> f32 {
+    let t = Text::new(12.0, theme::muted()).center();
+    let wide = Only::EACH.map(|o| draw::measure(o.name(), &t.w(600)) + 20.0);
+    let all = R::new(right - wide.iter().sum::<f32>() - 6.0, M + HEAD / 2.0 - 15.0, wide.iter().sum::<f32>() + 6.0, 30.0);
+    cv.card(all, round::ROW, false, 0.0);
+    let mut x = all.x + 3.0;
+    for (o, w) in Only::EACH.into_iter().zip(wide) {
+        let r = R::new(x, all.y + 3.0, w, all.h - 6.0);
+        let (on, hot) = (o == only, hover == Some(Hit::Kind(o)));
+        if on || hot {
+            cv.rrect(r.x, r.y, r.w, r.h, round::CHIP, if on { theme::fill_sel().alpha(1.5) } else { theme::fill() });
+        }
+        cv.text(o.name(), r.x, r.y, r.w, r.h, &t.color(if on || hot { theme::text() } else { theme::muted() }).w(if on { 600 } else { 500 }));
+        hits.push((r, Hit::Kind(o)));
+        x += w;
+    }
+    all.x
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -804,7 +986,33 @@ fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, 
     small(r.right() - 34.0, Hit::Delete(e.id), icon::TRASH, Ink { rest: theme::muted(), hot: theme::DANGER, under: theme::DANGER.alpha(0.18) });
 }
 
-/// All of the chosen entry.
+/// The chosen files: each one's icon, its name, the folder it is in, and whether it is gone (`there`: when that is known).
+fn files_shown(cv: &mut Canvas, side: R, paths: &[String], there: Option<&[bool]>, q: &str, sc: f32) {
+    let all = files_height(paths.len()) + PAD * 4.0;
+    cv.scrolled(side, sc, all - side.h - sc, |cv| {
+        for (i, p) in paths.iter().take(FILES).enumerate() {
+            let r = R::new(side.x + 20.0, side.y + PAD * 2.0 + i as f32 * FILE - sc, side.w - 40.0, FILE);
+            if r.bottom() < side.y || r.y > side.bottom() {
+                continue;
+            }
+            let gone = there.and_then(|t| t.get(i)) == Some(&false);
+            let (name, folder) = look::name_and_folder(p);
+            let b = R::new(r.x, r.cy() - 13.0, 26.0, 26.0);
+            cv.veiled(if gone { 0.5 } else { 1.0 }, |cv| file_icon(cv, b, p));
+            let (x, w) = (b.right() + 12.0, r.right() - b.right() - 12.0);
+            let marks = if q.contains('\\') { Vec::new() } else { look::found(name, q) };
+            cv.text_marked(name, x, r.y + 5.0, w, 20.0, &Text::new(13.0, if gone { theme::muted() } else { theme::text() }), &marks);
+            cv.text(if gone { "Not there any more" } else { folder }, x, r.y + 23.0, w, 17.0, &Text::new(11.5, theme::muted()));
+        }
+        if paths.len() > FILES {
+            let y = side.y + PAD * 2.0 + FILES as f32 * FILE - sc;
+            cv.text(&format!("and {} more", look::thousands(paths.len() - FILES)), side.x + 58.0, y, side.w - 78.0, FILE, &Text::new(12.5, theme::muted()));
+        }
+    });
+    scroll_bar(cv, side.right() - 7.5, side.y + 12.0, side.h - 12.0, all - 12.0, sc);
+}
+
+/// All of the chosen entry (files: `files_shown`).
 fn preview(cv: &mut Canvas, side: R, e: &Entry, shown: Option<&Shown>, pictures: &[(u64, Arc<Image>)], sc: f32) {
     match &e.body {
         Body::Picture { w, h, thumb, .. } => {
@@ -837,17 +1045,23 @@ fn preview(cv: &mut Canvas, side: R, e: &Entry, shown: Option<&Shown>, pictures:
                 scroll_bar(cv, side.right() - 7.5, side.y + 12.0, side.h - 12.0, s.h + PAD * 4.0 - 12.0, sc);
             }
         }
+        Body::Files(_) => {}
     }
 }
 
-/// Under the right pane: what the entry is, and for a link a way to open it.
+/// Under the right pane: what the entry is, for a link a way to open it, and for a picture to copy the text in it.
 fn about(cv: &mut Canvas, r: R, e: &Entry, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) {
     let k = look::kind(&e.body);
     let mut right = r.right() - 16.0;
-    if k == Kind::Link {
+    let more = match k {
+        Kind::Link => Some(("Open link", Hit::Link)),
+        Kind::Picture => Some(("Copy text", Hit::Read)),
+        _ => None,
+    };
+    if let Some((label, hit)) = more {
         let b = R::new(r.right() - 88.0, r.bottom() - 36.0, 80.0, 28.0);
-        button(cv, "Open link", b, hover == Some(Hit::Link), false);
-        hits.push((b, Hit::Link));
+        button(cv, label, b, hover == Some(hit), false);
+        hits.push((b, hit));
         right = b.x - 10.0;
     }
     cv.text(&look::about(e, k), r.x + 20.0, r.y, right - r.x - 20.0, r.h, &Text::new(12.0, theme::muted()).num());
@@ -859,12 +1073,18 @@ fn foot(cv: &mut Canvas, h: f32, e: Option<&Entry>) {
     let mut keys = Vec::new();
     if let Some(e) = e {
         keys.push(("↵", "Paste"));
-        if e.body.is_rich() {
-            keys.push(("Shift ↵", "Paste as plain text"));
+        match &e.body {
+            Body::Files(p) => keys.push(("Shift ↵", if p.len() == 1 { "Paste its path" } else { "Paste their paths" })),
+            Body::Picture { .. } => keys.push(("Ctrl T", "Copy its text")),
+            Body::Text { .. } if e.body.is_rich() => keys.push(("Shift ↵", "Paste as plain text")),
+            Body::Text { .. } => {}
         }
         keys.extend([("Ctrl C", "Copy"), ("Ctrl P", if e.pinned { "Unpin" } else { "Pin" }), ("Del", "Delete")]);
     }
     keys.push(("Esc", "Close"));
+    if e.is_some() {
+        keys.push(("← →", "Kind"));
+    }
     super::launcher::keys_row(cv, M + EDGE + 8.0, y, &keys);
 }
 
@@ -956,13 +1176,21 @@ fn edit(f: impl FnOnce(&mut String)) {
         let c = &mut a.clip;
         f(&mut c.query);
         c.caret = true;
-        c.refresh();
-        // The first one found; with nothing typed, what was copied last.
-        c.sel = if c.query.trim().is_empty() { c.items.first().map(|e| e.id) } else { c.view.first().map(|i| c.items[*i].id) };
-        c.scroll.set(0.0);
-        c.text_scroll.set(0.0);
-        c.follow();
+        c.again();
         gdi::invalidate(c.hwnd);
+    });
+}
+
+/// Shows one kind alone, or all.
+fn show_only(f: impl FnOnce(Only) -> Only) {
+    with_app(|a| {
+        let c = &mut a.clip;
+        let only = f(c.only);
+        if only != c.only {
+            c.only = only;
+            c.again();
+            gdi::invalidate(c.hwnd);
+        }
     });
 }
 
@@ -997,11 +1225,14 @@ fn key(vk: usize) {
         0x28 if ctrl => scroll_text(60.0),
         0x26 => step(-1),
         0x28 => step(1),
+        0x25 => show_only(|o| o.next(-1)),
+        0x27 => show_only(|o| o.next(1)),
         0x09 => step(if shift { -1 } else { 1 }),
         0x21 => step(-10),
         0x22 => step(10),
         0x0D => paste_chosen(shift),
         0x43 if ctrl => copy_chosen(),
+        0x54 if ctrl => copy_text_in_it(),
         0x56 if ctrl => {
             let text = crate::sys::apps::clipboard_text().unwrap_or_default();
             let line: String = text.lines().next().unwrap_or("").chars().take(200).collect();
@@ -1117,6 +1348,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 Some(Hit::Delete(id)) => set_ask(Some(Ask::Delete(id))),
                 Some(Hit::Clear) => set_ask(Some(Ask::Clear)),
                 Some(Hit::Link) => open_link(),
+                Some(Hit::Read) => copy_text_in_it(),
+                Some(Hit::Kind(o)) => show_only(|_| o),
                 Some(Hit::Yes) => answer(true),
                 Some(Hit::No | Hit::Veil) => answer(false),
                 Some(Hit::Panel) | None => {}
@@ -1174,11 +1407,12 @@ pub fn shot_items() {
         text("42 Harbour Street, second floor", false),
         text("Studio is here: a sample entry for the picture.", true),
     ];
+    let files = Body::Files([r"C:\Windows\notepad.exe", r"C:\Windows\Web", r"C:\Reports\June.pdf"].map(String::from).into());
     let picture = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "\\docs\\screenshots\\themes.webp")).ok().and_then(store::picture);
     with_app(|a| {
         let items = &mut a.clip.items;
         items.clear();
-        for b in bodies.into_iter().chain(picture) {
+        for b in bodies.into_iter().chain([files]).chain(picture) {
             store::remember(items, store::entry(b));
         }
         for e in items.iter_mut() {
@@ -1202,7 +1436,7 @@ pub fn try_out() {
         with_app(|a| {
             let l = &a.clip.items;
             let texts: Vec<String> = l.iter().filter_map(|e| e.body.text().map(|t| format!("{}{}{}", if e.pinned { "*" } else { "" }, if e.body.is_rich() { "+" } else { "" }, t))).collect();
-            let pictures: Vec<_> = l.iter().filter(|e| e.body.text().is_none()).map(|e| (look::line(e, ""), store::png_of(e).is_some_and(|p| p.starts_with(b"\x89PNG")))).collect();
+            let pictures: Vec<_> = l.iter().filter(|e| matches!(e.body, Body::Picture { .. })).map(|e| (look::line(e, ""), store::png_of(e).is_some_and(|p| p.starts_with(b"\x89PNG")))).collect();
             (a.clip.loaded, texts, pictures)
         })
     };
@@ -1234,11 +1468,11 @@ pub fn shot_search(q: &str) {
     edit(|x| *x = q.into());
 }
 
-/// Chooses the entry that begins with this ("": the picture), and asks whether to delete it.
+/// Chooses the entry whose line begins with this, and asks whether to delete it.
 pub fn shot_choose(starts: &str, ask: bool) {
     with_app(|a| {
         let c = &mut a.clip;
-        let Some(id) = c.items.iter().find(|e| e.body.text().map_or(starts.is_empty(), |t| !starts.is_empty() && t.starts_with(starts))).map(|e| e.id) else { return };
+        let Some(id) = c.items.iter().find(|e| look::line(e, "").starts_with(starts)).map(|e| e.id) else { return };
         c.choose(id);
         c.follow();
         c.ask = ask.then_some(Ask::Delete(id));
@@ -1249,20 +1483,39 @@ pub fn shot_choose(starts: &str, ask: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use store::tests::text;
+    use store::tests::{files, text};
 
     #[test]
     fn pinned_first_and_they_hold_still() {
         let mut l = vec![text(5, 90, "new"), text(2, 80, "pinned one"), text(4, 70, "old"), text(3, 60, "pinned two")];
         (l[1].pinned, l[3].pinned) = (true, true);
-        assert_eq!(view(&l, ""), (vec![3, 1, 0, 2], 2));
+        assert_eq!(view(&l, "", Only::All), (vec![3, 1, 0, 2], 2));
         // Pasted again: the newest, in the same place in the panel.
         let e = l.remove(1);
         l.insert(0, e);
-        let shown: Vec<u64> = view(&l, "").0.into_iter().map(|i| l[i].id).collect();
+        let shown: Vec<u64> = view(&l, "", Only::All).0.into_iter().map(|i| l[i].id).collect();
         assert_eq!(shown, [3, 2, 5, 4]);
-        assert_eq!(view(&l, " ONE "), (vec![0], 1));
-        assert_eq!(view(&l, "zzz"), (vec![], 0));
+        assert_eq!(view(&l, " ONE ", Only::All), (vec![0], 1));
+        assert_eq!(view(&l, "zzz", Only::All), (vec![], 0));
+    }
+
+    #[test]
+    fn one_kind_alone_keeps_its_places() {
+        let mut l = vec![text(9, 90, "june"), files(8, 80, &["C:\\June.pdf"]), text(7, 70, "x"), files(6, 60, &["C:\\b", "C:\\june"])];
+        l[3].pinned = true;
+        assert_eq!(view(&l, "", Only::Files), (vec![3, 1], 1));
+        assert_eq!(view(&l, "june", Only::Files), (vec![3, 1], 1));
+        assert_eq!(view(&l, "june", Only::Texts), (vec![0], 0));
+        assert_eq!(view(&l, "", Only::Pictures), (vec![], 0));
+    }
+
+    #[test]
+    fn files_that_are_gone_are_said() {
+        assert_eq!(missing(1, 1), "It is not there any more");
+        assert_eq!(missing(3, 3), "They are not there any more");
+        assert_eq!(missing(1, 3), "1 of 3 is not there any more");
+        assert_eq!(missing(2, 1200), "2 of 1,200 are not there any more");
+        assert_eq!((files_height(3), files_height(FILES), files_height(5000)), (FILE * 3.0, FILE * FILES as f32, FILE * (FILES + 1) as f32));
     }
 
     #[test]

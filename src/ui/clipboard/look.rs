@@ -11,10 +11,52 @@ pub enum Kind {
     /// 0xrrggbb
     Colour(u32),
     Picture,
+    Files,
+}
+
+/// The kinds that can be looked at by themselves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Only {
+    All,
+    Texts,
+    Pictures,
+    Files,
+}
+
+impl Only {
+    pub const EACH: [Only; 4] = [Only::All, Only::Texts, Only::Pictures, Only::Files];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Only::All => "All",
+            Only::Texts => "Texts",
+            Only::Pictures => "Pictures",
+            Only::Files => "Files",
+        }
+    }
+
+    pub fn has(self, b: &Body) -> bool {
+        match self {
+            Only::All => true,
+            Only::Texts => matches!(b, Body::Text { .. }),
+            Only::Pictures => matches!(b, Body::Picture { .. }),
+            Only::Files => matches!(b, Body::Files(_)),
+        }
+    }
+
+    /// The one beside it, and not past the ends.
+    pub fn next(self, d: isize) -> Only {
+        let i = Only::EACH.iter().position(|o| *o == self).unwrap_or(0);
+        Only::EACH[i.saturating_add_signed(d).min(Only::EACH.len() - 1)]
+    }
 }
 
 pub fn kind(b: &Body) -> Kind {
-    let Some(t) = b.text() else { return Kind::Picture };
+    let t = match b {
+        Body::Text { text, .. } => text,
+        Body::Picture { .. } => return Kind::Picture,
+        Body::Files(_) => return Kind::Files,
+    };
     if let Some(c) = colour(t) {
         Kind::Colour(c)
     } else if link(t).is_some() {
@@ -88,12 +130,28 @@ pub fn lower(s: &str) -> String {
     s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
 }
 
-/// Whether a search (in small letters) finds an entry: in its text, or for a picture by what it is.
+/// A copied file's name, and the folder it is in. A whole drive has no name but its path.
+pub fn name_and_folder(path: &str) -> (&str, &str) {
+    let p = path.trim_end_matches('\\');
+    match p.rsplit_once('\\') {
+        Some((folder, name)) => (name, folder),
+        None => (path, ""),
+    }
+}
+
+/// Whether a search (in small letters) finds a copied file: by its name, or by its path when a part of one is typed.
+pub fn names(path: &str, q: &str) -> bool {
+    let s = if q.contains('\\') { path } else { name_and_folder(path).0 };
+    lower(s).contains(q)
+}
+
+/// Whether a search (in small letters) finds an entry: in its text, in the names of its files, or by what it is.
 pub fn matches(e: &Entry, q: &str) -> bool {
     q.is_empty()
         || match &e.body {
             Body::Text { text, .. } => lower(text).contains(q),
             Body::Picture { w, h, .. } => format!("picture image screenshot photo {w} × {h} {w}x{h}").contains(q),
+            Body::Files(paths) => "files folders".contains(q) || paths.iter().any(|p| names(p, q)),
         }
 }
 
@@ -124,6 +182,10 @@ pub fn line(e: &Entry, q: &str) -> String {
     let t = match &e.body {
         Body::Text { text, .. } => text,
         Body::Picture { w, h, .. } => return format!("Picture, {w} × {h}"),
+        Body::Files(paths) => {
+            let first = paths.first().map_or("", |p| name_and_folder(p).0);
+            return if paths.len() > 1 { format!("{first} and {} more", thousands(paths.len() - 1)) } else { first.into() };
+        }
     };
     let mut rest: &str = t;
     let mut cut = false;
@@ -213,6 +275,7 @@ pub fn about(e: &Entry, k: Kind) -> String {
             v.push(format!("{w} × {h}"));
             v.push(if *bytes >= 1 << 20 { format!("{:.1} MB", *bytes as f64 / (1 << 20) as f64) } else { format!("{} KB", bytes.div_ceil(1024)) });
         }
+        Body::Files(paths) => v.push(some(paths.len(), "item")),
     }
     v.join("  ·  ")
 }
@@ -220,7 +283,7 @@ pub fn about(e: &Entry, k: Kind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sys::clip_store::tests::text;
+    use crate::sys::clip_store::tests::{files, text};
 
     fn kind_of(s: &str) -> Kind {
         kind(&text(1, 1, s).body)
@@ -268,6 +331,27 @@ mod tests {
         let l = line(&text(1, 1, &long), "needle");
         assert!(l.starts_with('…') && l.ends_with("needle here"), "{l}");
         assert!(line(&text(1, 1, &"x".repeat(9000)), "").len() < 200);
+    }
+
+    #[test]
+    fn files_by_their_names() {
+        let one = files(1, 1, &[r"C:\Reports\June 2026.pdf"]);
+        let more = files(2, 1, &[r"C:\Trip", r"D:\Photos\Lake.JPG", r"D:\"]);
+        assert_eq!((kind(&one.body), line(&one, ""), line(&more, "lake")), (Kind::Files, "June 2026.pdf".into(), "Trip and 2 more".into()));
+        assert_eq!((about(&one, Kind::Files), about(&more, Kind::Files)), ("1 item".into(), "3 items".into()));
+        assert_eq!([r"C:\Trip", r"D:\Photos\Lake.JPG", r"D:\", r"\\nas\share\a b\"].map(name_and_folder), [("Trip", "C:"), ("Lake.JPG", r"D:\Photos"), (r"D:\", ""), ("a b", r"\\nas\share")]);
+        // By any of the names, by what they are, and by the folder only when a path is typed.
+        assert!(matches(&more, "lake") && matches(&one, "june") && matches(&one, "files"));
+        assert!(!matches(&one, "reports") && matches(&one, r"reports\") && !matches(&one, "lake"));
+    }
+
+    #[test]
+    fn one_kind_by_itself() {
+        let (t, f) = (text(1, 1, "a").body, files(2, 1, &["C:\\a"]).body);
+        assert_eq!(Only::EACH.map(|o| (o.has(&t), o.has(&f))), [(true, true), (true, false), (false, false), (false, true)]);
+        assert_eq!((Only::All.next(-1), Only::All.next(1), Only::Files.next(1)), (Only::All, Only::Texts, Only::Files));
+        // Every entry has one of them, and every one its name.
+        assert!(Only::EACH.iter().all(|o| !o.name().is_empty()));
     }
 
     #[test]

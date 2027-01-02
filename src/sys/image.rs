@@ -42,7 +42,13 @@ fn from_source(wic: &IWICImagingFactory, frame: &IWICBitmapSource, max: u32) -> 
         if w == 0 || h == 0 {
             return None;
         }
-        let k = (max as f32 / w.max(h) as f32).min(1.0);
+        scaled(wic, frame, (w, h), (max as f32 / w.max(h) as f32).min(1.0))
+    }
+}
+
+/// A picture that is `w` by `h`, `k` times as large.
+fn scaled(wic: &IWICImagingFactory, frame: &IWICBitmapSource, (w, h): (u32, u32), k: f32) -> Option<Arc<Image>> {
+    unsafe {
         let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
         let scaler = wic.CreateBitmapScaler().ok()?;
         scaler.Initialize(frame, tw, th, WICBitmapInterpolationModeFant).ok()?;
@@ -122,6 +128,15 @@ pub fn decode(bytes: &[u8], max: u32) -> Option<Arc<Image>> {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
         let frame = frame_of(&wic, bytes)?;
         from_source(&wic, &frame.into(), max)
+    }
+}
+
+/// The same with the longer side `side` pixels long, also where that makes it larger.
+pub fn decode_to(bytes: &[u8], side: u32) -> Option<Arc<Image>> {
+    let (w, h) = size(bytes)?;
+    unsafe {
+        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        scaled(&wic, &frame_of(&wic, bytes)?.into(), (w, h), side as f32 / w.max(h) as f32)
     }
 }
 

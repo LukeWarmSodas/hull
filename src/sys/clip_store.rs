@@ -4,7 +4,8 @@
 //! `%LOCALAPPDATA%\Hull\clipboard`, encrypted for this Windows account (DPAPI), as what is copied can be anything. A
 //! picture's own bytes are a second file beside it, read only when the picture is looked at or pasted: in memory there is a
 //! small one for the list. So is a text's formatting when there is much of it (a few cells of a spreadsheet are 50 KB),
-//! encrypted and deleted the same. Nothing here is ever logged.
+//! encrypted and deleted the same. Of copied files only the paths are kept, in the entry itself; the files are never read, copied
+//! or deleted. Nothing here is ever logged.
 //!
 //! One thread reads the clipboard and writes the files, in the order it is asked to, so neither makes the UI wait.
 
@@ -72,6 +73,8 @@ pub enum Body {
         /// The PNG, until it is in its file.
         png: Option<Arc<[u8]>>,
     },
+    /// Where copied files and folders are; at least one.
+    Files(Arc<[String]>),
 }
 
 impl Body {
@@ -80,6 +83,7 @@ impl Body {
         match (self, o) {
             (Body::Text { text: a, .. }, Body::Text { text: b, .. }) => a == b,
             (Body::Picture { w, h, bytes, hash, .. }, Body::Picture { w: w2, h: h2, bytes: b2, hash: h3, .. }) => (w, h, bytes, hash) == (w2, h2, b2, h3),
+            (Body::Files(a), Body::Files(b)) => a == b,
             _ => false,
         }
     }
@@ -93,7 +97,7 @@ impl Body {
         match self {
             Body::Picture { png, .. } => *png = None,
             Body::Text { rich, .. } if rich.much().is_some() => *rich = Rich::Filed,
-            Body::Text { .. } => {}
+            Body::Text { .. } | Body::Files(_) => {}
         }
     }
 
@@ -255,6 +259,11 @@ fn to_bytes(e: &Entry) -> Vec<u8> {
             o.extend(hash.to_le_bytes());
             part(&mut o, Some(&thumb.px));
         }
+        Body::Files(paths) => {
+            o.push(2);
+            // No path has a NUL in it.
+            part(&mut o, Some(paths.join("\0").as_bytes()));
+        }
     }
     o
 }
@@ -301,6 +310,13 @@ fn from_bytes(id: u64, b: &[u8]) -> Option<Entry> {
                 return None;
             }
             Body::Picture { w, h, bytes, hash, thumb: image::new(tw, th, px.to_vec()), png: None }
+        }
+        2 => {
+            let all = std::str::from_utf8(i.part()??).ok()?;
+            if all.split('\0').any(str::is_empty) {
+                return None;
+            }
+            Body::Files(all.split('\0').map(String::from).collect())
         }
         _ => return None,
     };
@@ -366,7 +382,7 @@ pub fn png_of(e: &Entry) -> Option<Arc<[u8]>> {
     match &e.body {
         Body::Picture { png: Some(p), .. } => Some(p.clone()),
         Body::Picture { .. } => read_file(&file(&folder(), e.id, "pic")).map(Arc::from),
-        Body::Text { .. } => None,
+        Body::Text { .. } | Body::Files(_) => None,
     }
 }
 
@@ -477,6 +493,7 @@ fn read_new() -> Option<Body> {
     match clip::read()? {
         Copied::Text { text, html, rtf } => Some(Body::Text { text: text.into(), rich: Rich::new(html, rtf) }),
         Copied::Picture(b) => picture(b),
+        Copied::Files(paths) => Some(Body::Files(paths.into())),
     }
 }
 
@@ -505,6 +522,10 @@ pub mod tests {
         Entry { id, at, pinned: false, body: Body::Picture { w: 10, h: 10, bytes, hash: id, thumb: image::new(1, 1, vec![1, 2, 3, 4]), png: None } }
     }
 
+    pub fn files(id: u64, at: u64, paths: &[&str]) -> Entry {
+        Entry { id, at, pinned: false, body: Body::Files(paths.iter().map(|p| p.to_string()).collect()) }
+    }
+
     fn ids(l: &[Entry]) -> Vec<u64> {
         l.iter().map(|e| e.id).collect()
     }
@@ -521,6 +542,8 @@ pub mod tests {
         assert_eq!(ids(&l), [1, 2], "the one that was there moves up");
         assert!(l[0].pinned && l[0].at == 30 && l[0].body.is_rich());
         assert!(remember(&mut l, shot(4, 40, 5)) && !remember(&mut l, shot(4, 50, 5)));
+        assert!(remember(&mut l, files(5, 60, &["C:\\a", "C:\\b"])) && remember(&mut l, files(6, 70, &["C:\\a"])));
+        assert!(!remember(&mut l, files(7, 80, &["C:\\a", "C:\\b"])) && l[0].id == 5, "the same files");
     }
 
     #[test]
@@ -553,8 +576,12 @@ pub mod tests {
         assert!(matches!(&r.body, Body::Text { rich: Rich::Here(f), .. } if **f == Formats { html: Some(b"<i>x</i>".to_vec()), rtf: None }));
         let p = to_bytes(&shot(8, 5, 99));
         assert!(from_bytes(8, &p).unwrap().body.same(&shot(8, 5, 99).body));
+        let list = files(9, 6, &[r"C:\Reports\naïve ✓.pdf", r"\\server\share\Trip"]);
+        let f = to_bytes(&list);
+        assert!(from_bytes(9, &f).unwrap().body.same(&list.body));
+        assert!(from_bytes(9, &to_bytes(&files(9, 6, &[""]))).is_none());
         // Cut anywhere, or something else: not an entry, and no harm.
-        for (n, all) in [(b.len(), &b), (p.len(), &p)] {
+        for (n, all) in [(b.len(), &b), (p.len(), &p), (f.len(), &f)] {
             assert!((0..n).all(|i| from_bytes(1, &all[..i]).is_none()));
         }
         assert!(from_bytes(1, b"something else entirely").is_none());
@@ -574,6 +601,14 @@ pub mod tests {
         let raw = std::fs::read(file(&dir, 1, "clip")).unwrap();
         assert!(!raw.windows(7).any(|w| w == b"hunter2"), "not readable on the disk");
         assert_eq!(read_file(&file(&dir, 2, "pic")).unwrap(), b"\x89PNG");
+        // Nor where copied files are; and the files stay, whatever becomes of the entry.
+        let kept = dir.join("report.pdf");
+        std::fs::write(&kept, b"x").unwrap();
+        save(&dir, &files(4, 50, &[kept.to_str().unwrap()])).unwrap();
+        let raw = std::fs::read(file(&dir, 4, "clip")).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"report") && matches!(&load(&dir)[3].body, Body::Files(p) if p[0] == kept.to_str().unwrap()));
+        delete(&dir, 4);
+        assert!(kept.exists() && !file(&dir, 4, "clip").exists());
         // Left half done, and one that cannot be read.
         std::fs::write(file(&dir, 9, "pic"), b"x").unwrap();
         std::fs::write(file(&dir, 9, "new"), b"x").unwrap();

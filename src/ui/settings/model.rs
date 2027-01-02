@@ -268,6 +268,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "cli_path" => crate::cli::on_path(),
         "dnd" => c.dnd,
         "clipboard_history" => c.clipboard_history,
+        "clipboard_skip_keys" => c.clipboard_skip_keys,
         "take_alt_tab" => c.take_alt_tab,
         "take_win_keys" => c.take_win_keys,
         "take_banners" => c.take_banners,
@@ -305,6 +306,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "takeover" => &mut c.takeover,
         "dnd" => &mut c.dnd,
         "clipboard_history" => &mut c.clipboard_history,
+        "clipboard_skip_keys" => &mut c.clipboard_skip_keys,
         "take_alt_tab" => &mut c.take_alt_tab,
         "take_win_keys" => &mut c.take_win_keys,
         "take_banners" => &mut c.take_banners,
@@ -833,7 +835,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 toggle("search_remember", "Put what I choose first", "What you chose a few times for the same letters is the first result for them. Only for apps, commands and settings pages. What you typed for them is saved on this PC, encrypted for your Windows account. Off: nothing new is kept, and the order is always the same.", "search remember learn history order rank private privacy"),
                 seg("search_pin_size", "Pinned app size", "How big the apps pinned to the search are. To pin one, right-click it in the search.", "search pinned pin apps tiles icons size small large"),
                 Row::Head("Clipboard"),
-                toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
+                toggle("clipboard_history", "Clipboard history", "Win+V lists the texts, pictures and files you copied (of files, where they are). They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
             // Under its switch: what there is to forget.
             if st.chosen > 0
@@ -845,6 +847,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             if c.clipboard_history {
                 v.push(seg("clipboard_items", "Keep at most", "How many copies are kept; the oldest go first. Pinned ones stay and do not count.", "clipboard history entries limit number copies"));
                 v.push(seg("clipboard_days", "Keep for", "Copies you have not used for this long are deleted. Pinned ones stay.", "clipboard history time days limit delete expire"));
+                v.push(toggle("clipboard_skip_keys", "Leave out keys and tokens", "A private key, or a single word that is clearly a key of GitHub, AWS, Stripe, OpenAI and other well-known services, is not kept, and a short message says so. You can paste it as always until you copy something else.", "clipboard history secret api key token password private skip"));
             }
             let (kept, pinned) = st.copies;
             if kept > 0 {
@@ -998,7 +1001,7 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 89] = [
+    const SETTINGS: [&str; 90] = [
         "search_remember", "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web",
         "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes",
         "island_shots", "island_agents", "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size",
@@ -1008,7 +1011,7 @@ mod tests {
         "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos", "osd_pos", "three_click",
         "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down",
         "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format",
-        "picker_left", "picker_right", "updates", "sign_in", "cli_path", "note_seconds", "popup_screen", "island_downloads",
+        "picker_left", "picker_right", "updates", "sign_in", "cli_path", "note_seconds", "popup_screen", "island_downloads", "clipboard_skip_keys",
     ];
 
     /// Every setting as it is not when it comes.
