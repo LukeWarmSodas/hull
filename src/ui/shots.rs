@@ -936,6 +936,11 @@ fn extra_steps() -> Vec<Step> {
         super::capture::shot(false);
     }));
     v.push(step_(&[(Win::Capture, "extras-screenshot-card")], || {}));
+    v.push(step_(&[], || {
+        super::capture::close();
+        super::capture::shot_file();
+    }));
+    v.push(step_(&[(Win::Capture, "extras-download-card")], || {}));
     v.push(step_(&[], || super::capture::shot(true)));
     v.push(step_(&[(Win::CaptureEdit, "extras-screenshot-edit")], || {}));
     v.push(step_(&[], super::capture::close_edit));

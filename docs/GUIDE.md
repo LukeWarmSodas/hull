@@ -102,7 +102,7 @@ tray_order = []          # the order tray icons were dragged into
 sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
 
 [island]
-shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media"
+shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media", "downloads"
 
 [search]
 position = "center"      # where it opens: center (the middle of the screen) | icon (at the icon that opens it)
@@ -312,6 +312,10 @@ each can be switched off (Settings > Island). It can sit on the dock too: drag i
 - **Sign-in codes** are found in notifications on this PC, kept in memory for a minute, and written nowhere. A copied one is kept out of every clipboard history.
 - **Screenshots** taken with Win+Shift+S or Print Screen wait on a card under the bar for seven seconds. Drag it into any
   window that takes a file, click it to draw (pen, marker, arrow, box; Ctrl+Z, Enter copies), or save it.
+- **Downloads** (off until you switch it on) wait on the same card: a file that is whole in your Downloads folder, from any
+  browser or copied there. Drag it out, click it to open it (Windows still asks about files from the internet), or show it in
+  its folder. Several at once are one card. None comes in Do not disturb or over a full-screen app, and only the folder
+  Windows has for downloads is followed, not the folders in it.
 
 ## AI plan limits and coding agents
 

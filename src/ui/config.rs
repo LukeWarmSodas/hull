@@ -392,13 +392,14 @@ pub fn sizes_of(item: &str) -> &'static [Size] {
 }
 
 /// What the island can show beside the date and time: id, name, and what it is.
-pub const ISLAND_SHOWS: [(&str, &str, &str); 7] = [
+pub const ISLAND_SHOWS: [(&str, &str, &str); 8] = [
     ("timer", "A running timer", "What is left of it, beside the time. A click opens it."),
     ("event", "The next event", "Today's or tomorrow's: when it begins, by the minute in the last hour."),
     ("in-use", "Microphone and camera", "A dot while a program uses one of them. Rest on it to see which."),
     ("media", "What is playing", "The title of it, beside the time."),
     ("codes", "Sign-in codes", "A code that arrives in a notification waits in the island: a click copies it. It is found on this PC and written nowhere."),
     ("shots", "Screenshots", "A screenshot waits under the island for a few seconds: drag it into any window, draw on it, or let it go."),
+    ("downloads", "Downloads", "A file that has just arrived in the Downloads folder waits there the same way: drag it into any window, click it to open it, or show it in its folder."),
     ("agents", "Coding agents", "When Claude Code or Codex is done or waits for you, once their hooks run hull agent (see the guide)."),
 ];
 
