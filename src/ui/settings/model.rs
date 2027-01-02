@@ -255,6 +255,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_apps" => c.dock_apps,
         "dock_hide_minimized" => c.dock_hide_minimized,
         "dock_separate_windows" => c.dock_separate_windows,
+        "dock_wheel" => c.dock_wheel,
         "dock_two_rows" => c.dock_two_rows,
         "dock_shelf_keep" => c.dock_shelf_keep,
         "dock_all_monitors" => c.dock_all_monitors,
@@ -293,6 +294,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_apps" => &mut c.dock_apps,
         "dock_hide_minimized" => &mut c.dock_hide_minimized,
         "dock_separate_windows" => &mut c.dock_separate_windows,
+        "dock_wheel" => &mut c.dock_wheel,
         "dock_two_rows" => &mut c.dock_two_rows,
         "dock_shelf_keep" => &mut c.dock_shelf_keep,
         "dock_all_monitors" => &mut c.dock_all_monitors,
@@ -336,6 +338,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "dock_align" => &["Start", "Centre", "End"],
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
         "dock_windows" => &["All windows", "This screen's"],
+        "dock_middle" => &["New window", "Close window"],
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top middle", "Top right", "Bottom right"],
         "dock_delay" | "bar_delay" => &["Instant", "0.2 s", "0.5 s", "1 s", "2 s"],
@@ -394,6 +397,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "dock_align" => of(&c.dock_align, &ALIGN, 1),
         "corners" => CORNERS.iter().position(|x| x.0 == c.corners).unwrap_or(1),
         "dock_windows" => (c.dock_windows == "here") as usize,
+        "dock_middle" => (c.dock_middle_click == "close") as usize,
         "osd_pos" => (c.osd_pos == "bottom") as usize,
         "note_pos" => of(&c.note_pos, &NOTE_POS, 0),
         "dock_delay" => delay_value(c.dock_instant, c.dock_hide_delay),
@@ -430,6 +434,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "dock_align" => c.dock_align = ALIGN[i.min(2)].into(),
         "corners" => c.corners = CORNERS[i.min(CORNERS.len() - 1)].0.into(),
         "dock_windows" => c.dock_windows = if i == 1 { "here" } else { "all" }.into(),
+        "dock_middle" => c.dock_middle_click = if i == 1 { "close" } else { "new" }.into(),
         "osd_pos" => c.osd_pos = if i == 1 { "bottom" } else { "top" }.into(),
         "note_pos" => c.note_pos = NOTE_POS[i.min(2)].into(),
         "dock_delay" => set_delay(&mut c.dock_instant, &mut c.dock_hide_delay, i),
@@ -628,6 +633,8 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     if c.dock_apps {
         v.push(toggle("dock_separate_windows", "A tile for every window", "An app with several windows has a tile for each, side by side. Off: one tile for each app.", "ungroup group combine never combine separate taskbar buttons individual"));
         v.push(toggle("dock_hide_minimized", "Hide minimized windows", "The dock shows only windows that are not minimized. Alt+Tab, Task View and a click on a pinned app bring the others back.", "minimised minimize taskbar windows shown"));
+        v.push(seg("dock_middle", "Middle click on an app", "New window: another window of the app, as Shift+click opens one. Close window: the app's window you used last, or with a tile for every window that one. An app that is not running starts either way.", "middle mouse button wheel click tile new window close"));
+        v.push(toggle("dock_wheel", "Scroll through an app's windows", "With the pointer on the tile of an app that has several windows, a notch of the wheel goes to its next one, and a swipe of two fingers on a trackpad too.", "mouse wheel scroll cycle switch windows tile trackpad touchpad"));
     }
     v.push(seg("dock_size", "Tile size", "How big the tiles are.", "icons small large"));
     v.push(toggle("dock_two_rows", "Two rows of small items", "On the dock, tray icons are smaller and in two rows, and of the processor, the graphics card and the memory, two next to each other are one above the other. Small tiles have no room for it.", "two rows stack stacked compact tray icons cpu processor gpu graphics card memory ram narrow save space"));
@@ -967,10 +974,10 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
+    const SETTINGS: [&str; 87] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
-        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
+        "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_middle", "dock_wheel", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 

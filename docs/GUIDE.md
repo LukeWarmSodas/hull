@@ -63,6 +63,8 @@ hide_delay = 500         # ms it stays after the pointer leaves
 instant = false          # auto-hidden, it comes and goes at once: no slide, no hide_delay
 hide_minimized = false   # true: minimized windows are not on the dock
 separate_windows = false # true: a tile for every window, not one for each app
+middle_click = "new"     # on a tile: new (another window of the app) | close (its window)
+wheel = false            # true: the wheel over a tile goes through its app's windows
 preview_minimized = false # true: they show their last picture in previews and Alt+Tab
 size = "medium"          # small | medium | large
 two_rows = false         # true: processor, graphics card and memory above each other, tray icons in two rows (not with small tiles)
@@ -676,6 +678,12 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   no titles: rest on one to see which it is. They shrink when there are many. Win+1…9 and 0 still count apps and go
   through an app's windows, as on Windows' taskbar. Drag a tile among its app's others to order them; dragged further,
   they all go. Hidden minimized windows have no tile then: Alt+Tab, Task View or their app's pin brings them back.
+- **A middle click on a tile** opens another window of its app, as *New window* in its menu does; so does Shift+click. An app
+  that is not running starts. `[dock] middle_click = "close"` (Settings > Layout > *Middle click on an app*) makes it close
+  the app's window instead: the one used last, or with a tile for every window that tile's alone.
+- **The wheel over a tile** (`[dock] wheel`, off by default; Settings > Layout > *Scroll through an app's windows*) goes
+  through the windows of an app that has several: one notch is one window, down the next and up the one before. On a
+  trackpad one swipe is one window, however long it is.
 - **Push the pointer against the screen's edge** and click: what is in line with it is pressed, whether a tile, the start button,
   the shelf or an item, in both shapes. A right click, dragging and resting work there too. Between two islands you still
   reach the window below.

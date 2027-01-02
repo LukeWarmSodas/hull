@@ -1568,17 +1568,128 @@ fn drop_zone(u: f32, len: f32, pill: Option<(f32, f32)>) -> usize {
     }
 }
 
-/// The wheel on the dock: over its volume or brightness item it turns them.
+/// How the wheel, or two fingers, go through an app's windows: a notch is one window, and so is a swipe, however long.
+#[derive(Default)]
+struct Notches {
+    /// How far the fingers have gone since the last step, and when they last moved (seconds).
+    off: i32,
+    last: f64,
+    /// This swipe had its window: the rest of it, and the gliding on after it, count for nothing.
+    done: bool,
+}
+
+impl Notches {
+    /// `delta` at `now` (120 is a notch of a wheel, and up is positive): how many windows on. Pure.
+    fn turn(&mut self, delta: i32, now: f64) -> i32 {
+        /// Fingers that rest this long begin another swipe.
+        const REST: f64 = 0.2;
+        if delta == 0 {
+            return 0;
+        }
+        if delta % 120 == 0 {
+            *self = Notches { last: now, ..Default::default() };
+            return -delta / 120;
+        }
+        if now - self.last > REST || self.off != 0 && self.off.signum() != delta.signum() {
+            (self.off, self.done) = (0, false);
+        }
+        self.last = now;
+        self.off = self.off.saturating_add(delta);
+        if self.done || self.off.abs() < 60 {
+            return 0;
+        }
+        self.done = true;
+        -self.off.signum()
+    }
+}
+
+/// The window `by` places on from the one `at` (none of them: the one used last, `latest`), among `n`. Pure.
+fn step_on(n: usize, at: Option<usize>, latest: usize, by: i32) -> usize {
+    at.map_or(latest, |i| (i as i32 + by).rem_euclid(n.max(1) as i32) as usize)
+}
+
+/// The wheel over a tile: through the windows of its app.
+fn wheel_windows(dock: HWND, hit: Hit, delta: i32) {
+    thread_local! {
+        static NOTCHES: std::cell::RefCell<Notches> = std::cell::RefCell::new(Notches::default());
+        /// Where the wheel went last, and when: a window that is brought back takes a moment to be in front.
+        static WENT: std::cell::Cell<(isize, f64)> = const { std::cell::Cell::new((0, 0.0)) };
+    }
+    let now = util::uptime();
+    let by = NOTCHES.with_borrow_mut(|n| n.turn(delta, now));
+    if by == 0 {
+        return;
+    }
+    let Some((windows, last)) = with_app(|a| {
+        let w = windows_in(a, dock, hit, true);
+        let last = latest(&w, &a.mru).and_then(|l| w.iter().position(|x| *x == l)).unwrap_or(0);
+        (w, last)
+    }) else {
+        return;
+    };
+    if windows.len() < 2 {
+        return;
+    }
+    let (went, when) = WENT.get();
+    let at = windows.iter().position(|w| now - when < 0.5 && w.0 as isize == went).or_else(|| windows.iter().position(|w| sys::tasks::in_front(*w)));
+    let to = windows[step_on(windows.len(), at, last, by)];
+    WENT.set((to.0 as isize, now));
+    sys::tasks::activate(to);
+}
+
+/// Another window of a tile's app; one that is not running starts.
+fn new_window(hit: Hit) {
+    let pins = super::config::get().dock_pinned.clone();
+    let key = match hit {
+        Hit::Pin(i) => pins.get(i).cloned(),
+        Hit::Task(_) => with_app(|a| {
+            let tile = all_tiles(&a.taskbar, &pins, |_| true).into_iter().find(|t| t.is(hit))?;
+            key_of(&a.taskbar, &tile, &pins)
+        })
+        .flatten(),
+        _ => None,
+    };
+    if let Some(k) = key {
+        super::pins::launch(&k, &[]);
+    }
+}
+
+/// What a pin of this tile's app keeps (see `pins::key_of`).
+fn key_of(tb: &Taskbar, tile: &Tile, pins: &[String]) -> Option<String> {
+    tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| {
+        let t = tile.task.as_ref()?;
+        let id = tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
+        super::pins::key_of(t.exe.as_deref(), id.as_deref(), &super::pins::own_exe())
+    })
+}
+
+/// The middle button on a tile: another window, or its window closes (the one used last, as the tile stands for it).
+fn middle_click(dock: HWND, hit: Hit) {
+    super::peek::close();
+    let close = super::config::get().dock_middle_click == "close";
+    match hit {
+        Hit::Task(_) if close => {
+            if let Some(w) = with_app(|a| latest(&windows_of(a, dock, hit), &a.mru)).flatten() {
+                sys::tasks::close(w);
+            }
+        }
+        _ => new_window(hit),
+    }
+}
+
+/// The wheel on the dock: over its volume or brightness item it turns them, over a tile it goes through the windows.
 fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     let mut pt = windows::Win32::Foundation::POINT { x: util::loword(lparam.0 as usize) as i16 as i32, y: util::hiword(lparam.0 as usize) as i16 as i32 };
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = super::config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
+    let delta = util::hiword(wparam.0) as i16 as i32;
+    let up = super::config::get().turn(delta) > 0;
     use super::topbar::Hit as B;
     match hit_at(hwnd, pt.x, pt.y) {
         Some(Hit::Item(B::Ctl("volume") | B::Slide("volume") | B::Sound)) => super::quick::nudge("volume", up),
         Some(Hit::Item(B::Ctl("brightness") | B::Slide("brightness"))) => super::quick::nudge("brightness", up),
+        Some(hit @ Hit::Task(_)) if super::config::get().dock_wheel => wheel_windows(hwnd, hit, delta),
         _ => {}
     }
 }
@@ -1742,6 +1853,12 @@ pub fn tray_rect(i: usize) -> Option<RECT> {
 
 fn on_click(hwnd: HWND, x: i32, y: i32, right: bool) {
     let Some(hit) = hit_at(hwnd, x, y) else { return };
+    // The dock never has the keyboard: it is asked for the key itself.
+    let shift = || unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) } < 0;
+    if !right && matches!(hit, Hit::Task(_) | Hit::Pin(_)) && shift() {
+        super::peek::close();
+        return new_window(hit);
+    }
     if let Hit::Task(h) = hit {
         let w = with_app(|a| windows_of(a, hwnd, hit)).unwrap_or_default();
         if !right && w.len() > 1 {
@@ -2344,6 +2461,24 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             }
             gdi::invalidate(hwnd);
         }
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => {
+            super::tips::close();
+            let hit = hit_at(hwnd, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_)));
+            // With a tile in the hand it does nothing.
+            with_app(|a| {
+                if let Some(v) = a.taskbar.view(hwnd).filter(|v| v.drag.is_none()) {
+                    v.pressed = hit;
+                }
+            });
+            gdi::invalidate(hwnd);
+        }
+        WM_MBUTTONUP => {
+            let pressed = with_app(|a| a.taskbar.view(hwnd).filter(|v| v.drag.is_none()).and_then(|v| v.pressed.take())).flatten();
+            gdi::invalidate(hwnd);
+            if let Some(h @ (Hit::Task(_) | Hit::Pin(_))) = pressed.filter(|p| hit_at(hwnd, x, y) == Some(*p)) {
+                middle_click(hwnd, h);
+            }
+        }
         WM_LBUTTONUP | WM_RBUTTONUP => {
             super::tips::close();
             unsafe {
@@ -2517,7 +2652,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(render);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
@@ -2565,7 +2700,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             with_app(render);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
@@ -2887,6 +3022,25 @@ mod gesture_tests {
         assert_eq!(drop_zone(590.0, 1000.0, pill), 4);
         assert_eq!(drop_zone(900.0, 1000.0, pill), 6);
         assert_eq!(drop_zone(500.0, 1000.0, None), 3);
+    }
+
+    #[test]
+    fn a_notch_is_a_window_and_so_is_a_swipe() {
+        let mut n = Notches::default();
+        assert_eq!([n.turn(-120, 1.0), n.turn(-120, 1.01), n.turn(120, 1.02), n.turn(-240, 1.03), n.turn(0, 1.04)], [1, 1, -1, 2, 0]);
+        // A long swipe down, and its gliding on: two seconds of small steps.
+        let swipe = |n: &mut Notches, from: f64, d: i32| (0..200).map(|i| n.turn(d, from + i as f64 * 0.01)).sum::<i32>();
+        assert_eq!(swipe(&mut n, 5.0, -17), 1);
+        assert_eq!(swipe(&mut n, 7.1, -17), 0, "the same swipe still");
+        assert_eq!(swipe(&mut n, 9.5, -17), 1, "the next");
+        assert_eq!(swipe(&mut n, 11.5, 17), -1, "back at once");
+        assert_eq!([n.turn(-20, 20.0), n.turn(-20, 20.01)], [0, 0], "a finger that only rests there");
+    }
+
+    #[test]
+    fn the_wheel_goes_round_an_apps_windows() {
+        assert_eq!([step_on(3, Some(0), 1, 1), step_on(3, Some(2), 1, 1), step_on(3, Some(0), 1, -1), step_on(3, Some(1), 0, 5)], [1, 0, 2, 0]);
+        assert_eq!(step_on(3, None, 2, 1), 2, "none in front: first the one used last");
     }
 
     #[test]
