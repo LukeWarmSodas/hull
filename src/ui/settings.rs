@@ -967,7 +967,7 @@ fn below(what: Ctl) -> Option<(i32, i32)> {
     .flatten()
 }
 
-/// What a gesture opens, from a menu under its button.
+/// What a gesture opens, or what an item is about, from a menu under its button.
 fn pick_menu(key: &'static str) {
     let Some((x, y)) = below(Ctl::Pick(key)) else { return };
     if let Some(dark) = model::look_side(key) {
@@ -978,6 +978,9 @@ fn pick_menu(key: &'static str) {
             apply(|c| c.set_look_for(dark, looks::Mix::of(l)));
         };
         return menu::open((if dark { "While Windows is dark" } else { "While Windows is light" }.into(), "A theme".into(), None), e, menu::At::Point(x, y), pick, || {});
+    }
+    if let Some(item) = super::which::item_of(key) {
+        return super::which::open(item, model::item_label(item), (x, y), move |id| apply(|c| super::which::set(c, item, id)));
     }
     let now = model::pick_value(&config::get(), key);
     let e = GESTURES.iter().enumerate().map(|(i, g)| Entry::choice(i as u32 + 1, commands::find(g.0).map(|c| c.icon).unwrap_or(icon::CLOSE), g.1, g.0 == now)).collect();

@@ -1,5 +1,6 @@
-//! Files dragged onto the dock, or the bar when the shelf is there. Held over a window's tile for a moment, that window comes forward (so they can be dropped into
-//! it); let go on a tile, the files open in that app; let go on the shelf (`shelf`), they wait there.
+//! Files dragged onto the dock, or the bar when the shelf or the Recycle Bin is there. Held over a window's tile for a moment, that window comes forward (so they can be dropped into
+//! it); let go on a tile, the files open in that app; let go on the shelf (`shelf`), they wait there; on the
+//! Recycle Bin (`bin`), they are deleted to it.
 
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -7,7 +8,7 @@ use std::time::Instant;
 use windows::Win32::Foundation::{HWND, POINT, POINTL};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject};
-use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop};
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{CLSID_DragDropHelper, IDropTargetHelper, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -24,7 +25,7 @@ const RAISE_MS: u128 = 600;
 struct Target {
     /// The dock's `HWND`, as a number: the object may hold nothing that belongs to one thread.
     dock: isize,
-    /// It is a bar, not a dock: only the shelf takes anything there.
+    /// It is a bar, not a dock: only the shelf and the Recycle Bin take anything there.
     bar: bool,
 }
 
@@ -68,25 +69,31 @@ fn is_shelf(t: Hit) -> bool {
     matches!(t, Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf))
 }
 
+fn is_bin(t: Hit) -> bool {
+    t == Hit::Item(super::topbar::Hit::Bin)
+}
+
 impl Target {
     fn dock(&self) -> HWND {
         HWND(self.dock as _)
     }
 
-    /// The app tile (a window's or a pinned app's) or the shelf under the screen point.
+    /// The app tile (a window's or a pinned app's), the shelf or the Recycle Bin under the screen point.
     fn tile_at(&self, pt: &POINTL) -> Option<Hit> {
         let mut p = POINT { x: pt.x, y: pt.y };
         unsafe {
             let _ = ScreenToClient(self.dock(), &mut p);
         }
         let at = if self.bar { super::topbar::drop_at(self.dock(), p.x, p.y).map(Hit::Item) } else { super::taskbar::drop_at(self.dock(), p.x, p.y) };
-        at.filter(|t| !is_shelf(*t) || SHELF.get())
+        at.filter(|t| (!is_shelf(*t) || SHELF.get()) && (!is_bin(*t) || FILES.get()))
     }
 
     /// What a drop on a tile would do, from what the program allows.
     fn effect(&self, tile: Option<Hit>, allowed: DROPEFFECT) -> DROPEFFECT {
         match tile {
             Some(t) if is_shelf(t) => files::answer(allowed),
+            // Only what its program lets go of.
+            Some(t) if is_bin(t) => allowed & DROPEFFECT_MOVE,
             Some(_) if FILES.get() => DROPEFFECT_COPY,
             // A picture or a text is for the window, not for its tile: that comes forward to take it.
             _ => DROPEFFECT_NONE,
@@ -114,7 +121,7 @@ impl Target {
 
     fn light(&self, tile: Option<Hit>) {
         if self.bar {
-            super::topbar::drop_hover(self.dock(), tile.map(|_| super::topbar::Hit::Shelf));
+            super::topbar::drop_hover(self.dock(), tile.and_then(|t| if let Hit::Item(h) = t { Some(h) } else { None }));
         } else {
             super::taskbar::drop_hover(self.dock(), tile);
         }
@@ -191,6 +198,11 @@ impl IDropTarget_Impl for Target_Impl {
         }
         let done = match tile {
             Some(t) if is_shelf(t) => super::shelf::take(files::take(d)),
+            // Answered with "nothing", or the program they come from would delete them too, and for good.
+            Some(t) if is_bin(t) => {
+                super::bin::put(files::files_of(d));
+                false
+            }
             Some(t) => open_in(t, &files::files_of(d)),
             None => false,
         };
@@ -265,5 +277,19 @@ impl IDropTarget_Impl for Strip_Impl {
             *effect = DROPEFFECT_NONE;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_move_can_go_to_the_bin() {
+        let t = Target { dock: 0, bar: false };
+        let bin = Some(Hit::Item(super::super::topbar::Hit::Bin));
+        assert_eq!(t.effect(bin, DROPEFFECT_COPY), DROPEFFECT_NONE);
+        assert_eq!(t.effect(bin, DROPEFFECT_COPY | DROPEFFECT_MOVE), DROPEFFECT_MOVE);
+        assert!(!is_bin(Hit::Pin(0)));
     }
 }

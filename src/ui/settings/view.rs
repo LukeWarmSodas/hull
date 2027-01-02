@@ -845,7 +845,11 @@ impl Page<'_> {
             Kind::Pick => {
                 let ctl = Ctl::Pick(key);
                 c.card(r, round::ROW, self.hot(ctl), 0.0);
-                c.text(model::pick_label(cfg, key), r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
+                let now = match crate::ui::which::item_of(key) {
+                    Some(item) => crate::ui::which::said(cfg, item),
+                    None => model::pick_label(cfg, key).to_string(),
+                };
+                c.text(&now, r.x + 14.0, r.y, r.w - 40.0, r.h, &chip_text());
                 self.chevron(c, r, false);
                 self.add(r, ctl);
             }

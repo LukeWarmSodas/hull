@@ -48,6 +48,13 @@ pub struct Config {
     // [items]
     /// Items on the bar or the dock that are not in the size they come in: "cpu:l" (see `ITEM_SIZES`).
     pub item_sizes: Vec<String>,
+    /// Which disk, network adapter and graphics card their items are about, by a name that stays the same (see `which`). Empty:
+    /// the fullest drive, all adapters, the busiest card.
+    pub disk_volume: String,
+    pub network_adapter: String,
+    pub gpu_card: String,
+    /// The network is told in bits a second, not bytes.
+    pub network_bits: bool,
     // [island]
     /// What the island may show beside the clock (see `ISLAND_SHOWS`).
     pub island: Vec<String>,
@@ -168,6 +175,8 @@ pub struct Config {
     pub quiet: Vec<String>,
     /// Do not disturb: notifications go quietly to the panel, no banner.
     pub dnd: bool,
+    /// Briefly say what changed with a lock key or a keyboard shortcut for the language.
+    pub keyboard_hints: bool,
     // [dock]
     /// Apps kept on the dock, in order: a program's path, or a Store app's ID (`Publisher.App_hash!App`).
     pub dock_pinned: Vec<String>,
@@ -315,7 +324,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 43] = [
+pub const BAR_ITEMS: [(&str, &str); 45] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -323,12 +332,14 @@ pub const BAR_ITEMS: [(&str, &str); 43] = [
     ("search", "Search button"),
     // Beside the apps on the dock unless it is put somewhere (as the shelf).
     ("start", "Start button"),
+    ("desktop", "Show desktop"),
     ("media", "Now playing"),
     ("tray", "Tray icons"),
     ("awake", "Keep-awake cup"),
     ("status", "Control centre"),
     ("bell", "Notifications"),
     ("shelf", "Shelf"),
+    ("bin", "Recycle Bin"),
     ("wifi", "Wi-Fi"),
     ("bluetooth", "Bluetooth"),
     ("airplane", "Airplane mode"),
@@ -364,7 +375,7 @@ pub const BAR_ITEMS: [(&str, &str); 43] = [
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 35] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 37] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -388,6 +399,8 @@ pub const ITEM_SIZES: [(&str, &[Size]); 35] = [
     ("battery", MS),
     ("awake", SM),
     ("search", SM),
+    ("desktop", SM),
+    ("bin", SM),
     ("cpu", MSL),
     ("gpu", MSL),
     ("memory", MSL),
@@ -613,6 +626,10 @@ impl Default for Config {
             look_dark: true,
             other_look: super::looks::Mix::first(false),
             item_sizes: Vec::new(),
+            disk_volume: String::new(),
+            network_adapter: String::new(),
+            gpu_card: String::new(),
+            network_bits: false,
             island: list(&["timer", "event", "in-use", "codes", "shots", "agents"]),
             search_position: "center".into(),
             search_remember: true,
@@ -673,6 +690,7 @@ impl Default for Config {
             popup_screen: "main".into(),
             quiet: Vec::new(),
             dnd: false,
+            keyboard_hints: false,
             dock_pinned: Vec::new(),
             clipboard_history: true,
             clipboard_items: 200,
@@ -785,6 +803,10 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.tray_hide = d.tray_hide;
             c.tray_order = d.tray_order;
             c.item_sizes = d.item_sizes;
+            c.disk_volume = d.disk_volume;
+            c.network_adapter = d.network_adapter;
+            c.gpu_card = d.gpu_card;
+            c.network_bits = d.network_bits;
         }
         "control" => {
             c.controls = d.controls;
@@ -822,6 +844,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         }
         "notifications" => {
             c.dnd = d.dnd;
+            c.keyboard_hints = d.keyboard_hints;
             c.osd_pos = d.osd_pos;
             c.note_pos = d.note_pos;
             c.note_seconds = d.note_seconds;
@@ -1035,6 +1058,10 @@ impl Config {
         o += &format!("font = {}\nmono_font = {}\ncorners = {}\nglass = {}\nwallpaper_colours = {}\n", q(&m.font), q(&m.mono_font), q(&m.corners), m.glass, b(m.wallpaper_colours));
         o += "\n[items]\n";
         o += &format!("sizes = {}   # items in another size than they come in: \"cpu:l\" (s, m, l)\n", l(&self.item_sizes));
+        o += &format!("disk_volume = {}   # which one the Disk item is about; empty: the fullest drive\n", q(&self.disk_volume));
+        o += &format!("network_adapter = {}   # empty: all hardware adapters\n", q(&self.network_adapter));
+        o += &format!("network_bits = {}   # true: Mbit/s, not MB/s\n", b(self.network_bits));
+        o += &format!("gpu_card = {}   # empty: the busiest card\n", q(&self.gpu_card));
         o += "\n[island]\n";
         o += &format!("shows = {}   # {}\n", l(&self.island), ISLAND_SHOWS.map(|i| i.0).join(", "));
         o += "\n[search]\n";
@@ -1088,6 +1115,7 @@ impl Config {
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
         o += &format!("notifications = {}   # top (the middle, below the bar), top-left, top-right, bottom-left, bottom-right\n", q(&self.note_pos));
         o += &format!("seconds = {}   # how long a notification stays\nscreen = {}   # where all of these come: main, pointer (the screen it is on)\n", self.note_seconds, q(&self.popup_screen));
+        o += &format!("keyboard_hints = {}   # Caps Lock, Num Lock and the keyboard language\n", b(self.keyboard_hints));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
         o += &format!("quiet = {}   # the same for some apps only: \"ID|name\", from a right click on a notification\n", l(&self.quiet));
         o += "\n[desktop]\n";
@@ -1268,6 +1296,10 @@ impl Config {
                 ("other_look", "corners") if super::looks::CORNERS.iter().any(|k| k.0 == s) => c.other_look.corners = s,
                 ("other_look", "glass") => c.other_look.glass = v.parse::<u32>().unwrap_or(0).min(100),
                 ("other_look", "wallpaper_colours") => c.other_look.wallpaper_colours = flag(),
+                ("items", "disk_volume") => c.disk_volume = s,
+                ("items", "network_adapter") => c.network_adapter = s,
+                ("items", "network_bits") => c.network_bits = flag(),
+                ("items", "gpu_card") => c.gpu_card = s,
                 ("items", "sizes") => {
                     c.item_sizes.clear();
                     for e in arr() {
@@ -1341,6 +1373,7 @@ impl Config {
                 ("takeover", "banners") => c.take_banners = flag(),
                 ("takeover", "osd") => c.take_osd = flag(),
                 ("dock", "pinned") => c.dock_pinned = arr(),
+                ("popups", "keyboard_hints") => c.keyboard_hints = flag(),
                 ("popups", "dnd") => c.dnd = flag(),
                 ("popups", "quiet") => c.quiet = arr(),
                 ("state", "keep_awake") => c.keep_awake = flag(),
@@ -1708,6 +1741,7 @@ mod tests {
         (c.dock_instant, c.bar_instant) = (true, true);
         c.center = vec![];
         c.takeover = false;
+        c.keyboard_hints = true;
         c.take_banners = false;
         c.updates = "tell".into();
         (c.clipboard_items, c.clipboard_days, c.clipboard_skip_keys) = (500, 0, false);
@@ -1740,6 +1774,10 @@ mod tests {
         c.other_look = super::super::looks::Mix { accent: 0x010203, font: "Inter".into(), glass: 7, ..super::super::looks::Mix::first(true) };
         c.set_item_size("cpu", Size::Large);
         c.set_item_size("clock", Size::Medium);
+        c.disk_volume = r"\\?\Volume{volume-id}\".into();
+        c.network_adapter = "interface-guid".into();
+        c.gpu_card = r"PCI\VEN_1234&DEV_5678\1".into();
+        c.network_bits = true;
         c.island = vec!["media".into()];
         c.search_position = "icon".into();
         c.search_remember = false;

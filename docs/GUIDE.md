@@ -97,8 +97,8 @@ instant = false
 style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
-# Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, gpu, memory,
-# disk, network, battery, weather, timer, event, todo, in-use, limits, usb, and most of the control centre's controls
+# Items: desktops, app, island, clock, search, desktop (Show desktop), bin (Recycle Bin), media, tray, awake, control (the control centre), bell,
+# cpu, gpu, memory, disk, network, battery, weather, timer, event, todo, in-use, limits, usb, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -109,6 +109,10 @@ tray_order = []          # the order tray icons were dragged into
 
 [items]
 sizes = ["cpu:l", "bell:s"]  # items in another size than they come in (s, m, l)
+disk_volume = ""         # which drive the Disk item is about; empty: the fullest one (choose it in the item's menu)
+network_adapter = ""     # which adapter; empty: what goes through the PC's own adapters
+network_bits = false     # true: Mbit/s, not MB/s
+gpu_card = ""            # which graphics card; empty: the busiest
 
 [island]
 shows = ["timer", "event", "in-use", "codes", "shots", "agents"]  # and "media", "downloads"
@@ -301,6 +305,9 @@ the theme's corners too.
   `hull items add start topbar.left`) makes it one of the items: on the top bar's left, centre or right, or at a side
   or a far end of the dock. There it does what it did: a click opens the search, a right click the power menu. Taken
   off (`hull items remove start`), it is back beside the apps.
+- **Show desktop** (Settings > Layout, among the parts of Hull, or `hull items add desktop dock.far_right`) minimizes every
+  window, and the next click brings them back, as Win+D does. As the last item at a far end of the dock, or at the left or the
+  right of the top bar, it is pressed in the corner of the screen too: push the pointer into it and click.
 - A window that is **minimized** flies to its app's tile, and comes back from it, with the dock at any edge. (Beside
   Explorer, its hidden taskbar would have it fly to the middle of the screen's bottom.)
 - A dock or bar with **nothing on it** is hidden, and Settings says so. It comes out while something is dragged, with a
@@ -328,7 +335,7 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's. A click on a reading opens it: a larger graph, and for the processor, the graphics card and the memory the five programs that use the most (see below) |
+| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's. Where there is more than one, a right click on the item, or Settings > Layout with it selected, chooses **which drive, adapter or card** it is about; a VPN or a USB stick can be chosen too. Nothing chosen: the fullest drive inside the PC, all of the PC's own adapters together, the busiest card. So it is as well while the one you chose is not there, and it comes back to that by itself. The network is told in MB/s or Mbit/s. A card that sleeps is not woken to be asked. A click on a reading opens it: a larger graph, and for the processor, the graphics card and the memory the five programs that use the most (see below) |
 | Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else. Its page has the next 16 hours by the town's own clock, two to a column, each with the chance of rain when there is one, and six days, each a line from its lowest to its highest on one scale |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again. When it is over, a button gives it 5 more minutes |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
@@ -740,6 +747,10 @@ dock or bar on every screen each looks for windows in its own way only.
 
 ## Pop-ups
 
+Turn on **Keyboard messages** in Settings > Notifications (`[popups] keyboard_hints = true`) for a short message
+after Caps Lock or Num Lock, or when Win+Space, Alt+Shift or Ctrl+Shift changes the keyboard language or layout.
+Moving to a window with a different language shows nothing. The messages stay out of full-screen apps.
+
 Volume, brightness and Hull's confirmations show in a pill of their own a little apart from the bar (or the dock,
 `[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
 below the bar (`notifications = "top"`) or in a corner (`"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`).
@@ -816,6 +827,15 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   rows. Small tiles have no room for two rows, nor has the top bar: there everything stays in one.
 - **Drag a tile** to reorder. **Drag files onto a tile**: held there a moment, its window comes forward; dropped, the
   files open in that app. A hidden dock comes out when something is dragged to its edge.
+
+## The Recycle Bin
+
+Add **Recycle Bin** in Settings > Layout, or with `hull items add bin dock.far_right`. A piece of paper sticks out
+when there is something in it. The medium size says how many. Click to open it or right-click and choose **Empty**,
+then **Delete for good** to confirm.
+
+Drop files or folders on it to put them in the bin. Ctrl+Z in Explorer undoes that. Windows asks before deleting
+something for good if it cannot go in the bin. Dragging a pinned tile here leaves it pinned.
 
 ## The shelf
 

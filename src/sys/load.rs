@@ -4,10 +4,13 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::FILETIME;
+use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::Devices::Display::{DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME, DisplayConfigGetDeviceInfo};
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_InstanceId};
+use windows::Win32::Foundation::{FILETIME, LUID};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeNameForVolumeMountPointW};
 use windows::Win32::System::Performance::{PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryW};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
@@ -16,11 +19,38 @@ use windows::core::{HSTRING, PCWSTR, w};
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
     pub letter: char,
+    /// The volume name stays with the drive even if another takes its letter.
+    pub volume: String,
     pub free: u64,
     pub total: u64,
 }
 
+/// A name to show and an identity to keep, independent of the name and of this boot.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
 impl Load {
+    /// The drive with this volume name, or the fullest one inside the PC when there is none such: a full stick is no news.
+    pub fn disk(&self, volume: &str) -> Option<&Disk> {
+        let chosen = self.disks.iter().chain(&self.sticks).find(|d| !volume.is_empty() && d.volume == volume);
+        chosen.or_else(|| self.disks.iter().max_by(|a, b| a.full().total_cmp(&b.full())))
+    }
+
+    /// Takes the numbers of these instead of the busiest card's and all adapters', where they are there.
+    pub fn choose(&mut self, card: &str, adapter: &str) {
+        if let Some((d, v)) = self.cards.iter().find(|(d, _)| d.id == card) {
+            self.gpu = Some(*v);
+            self.card = Some(d.clone());
+        }
+        if let Some((d, v)) = self.adapters.iter().find(|(d, _)| d.id == adapter) {
+            (self.down, self.up) = *v;
+            self.adapter = Some(d.clone());
+        }
+    }
+
     /// What programs can still have.
     pub fn memory_free(&self) -> u64 {
         self.memory_total.saturating_sub(self.memory_used)
@@ -45,8 +75,15 @@ pub struct Load {
     pub memory: f32,
     pub memory_used: u64,
     pub memory_total: u64,
-    /// The disks inside the PC, by letter.
+    /// Each on its own: the graphics cards, and the network adapters with the bytes a second they take in and send.
+    pub cards: Vec<(Device, f32)>,
+    pub adapters: Vec<(Device, (u64, u64))>,
+    /// The one `gpu`, or `down` and `up`, are about. None: no certain one.
+    pub card: Option<Device>,
+    pub adapter: Option<Device>,
+    /// The drives inside the PC, by letter, and those that can be taken out.
     pub disks: Vec<Disk>,
+    pub sticks: Vec<Disk>,
     /// Bytes a second.
     pub down: u64,
     pub up: u64,
@@ -68,8 +105,11 @@ pub struct Meter {
     cpu: Option<(u64, u64)>,
     speed: Option<Speed>,
     engines: Option<Engines>,
-    net: Option<(u64, u64, Instant)>,
-    disks: Option<(Vec<Disk>, Instant)>,
+    net: Option<(Vec<Traffic>, Instant)>,
+    /// The cards by the numbers Windows gives them until it restarts.
+    names: HashMap<(u32, u32), Option<Device>>,
+    /// Those inside the PC, and those that can be taken out.
+    disks: Option<([Vec<Disk>; 2], Instant)>,
 }
 
 /// How long the disks are taken to be as full as they were: they change slowly, and asking can wake one that sleeps.
@@ -183,11 +223,7 @@ impl Engines {
         Some(Engines { all, busy, room: Vec::new() })
     }
 
-    fn read(&mut self) -> Option<f32> {
-        busiest(self.each()?.into_iter())
-    }
-
-    /// Each counter's name and percent, since the last time it was asked; the first time there is nothing to compare with.
+    /// Since the last time it was asked; the first time there is nothing to compare with.
     pub(super) fn each(&mut self) -> Option<Vec<(String, f64)>> {
         if !self.all.collect() {
             return None;
@@ -226,24 +262,121 @@ fn mhz(share: f64, made_for: f64) -> Option<u32> {
     (v.is_finite() && v >= 1.0).then_some(v.round() as u32)
 }
 
-/// Bytes received and sent so far, over every adapter that is a real one (a VPN's goes over it, and would count twice).
-fn traffic() -> Option<(u64, u64)> {
+/// The card in a counter's name, by its number: another one each time Windows starts. Pure.
+fn luid(part: &str) -> Option<(u32, u32)> {
+    let mut halves = part.split_once("luid_")?.1.split('_');
+    let hex = |s: &str| u32::from_str_radix(s.strip_prefix("0x")?, 16).ok();
+    Some((hex(halves.next()?)?, hex(halves.next()?)?))
+}
+
+/// A card's name, and what it is called by Plug and Play, which stays the same. Windows knows both: the card itself is not
+/// opened, so one that sleeps is not woken. None: a card that is only made of software.
+fn card((high, low): (u32, u32)) -> Option<Device> {
+    let mut name = DISPLAYCONFIG_ADAPTER_NAME::default();
+    name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
+    name.header.size = std::mem::size_of_val(&name) as u32;
+    name.header.adapterId = LUID { HighPart: high as i32, LowPart: low };
+    unsafe {
+        if DisplayConfigGetDeviceInfo(&mut name.header) != 0 {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let mut kind = Default::default();
+        let mut n = std::mem::size_of_val(&buf) as u32;
+        let path = PCWSTR(name.adapterDevicePath.as_ptr());
+        if CM_Get_Device_Interface_PropertyW(path, &DEVPKEY_Device_InstanceId, &mut kind, Some(buf.as_mut_ptr().cast()), &mut n, 0) != CR_SUCCESS {
+            return None;
+        }
+        let id = crate::util::from_wide(&buf);
+        let mut dev = 0;
+        if id.is_empty() || CM_Locate_DevNodeW(&mut dev, PCWSTR(buf.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+            return None;
+        }
+        n = std::mem::size_of_val(&buf) as u32;
+        if CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_DeviceDesc, &mut kind, Some(buf.as_mut_ptr().cast()), &mut n, 0) != CR_SUCCESS {
+            return None;
+        }
+        Some(Device { id, name: crate::util::from_wide(&buf) })
+    }
+}
+
+/// How busy each card is, and the busiest. Pure.
+fn graphics(l: &mut Load, each: Vec<(String, f64)>, mut identify: impl FnMut((u32, u32)) -> Option<Device>) {
+    let mut groups = HashMap::<_, Vec<_>>::new();
+    for (part, value) in each {
+        if let Some(key) = luid(&part) {
+            groups.entry(key).or_default().push((part, value));
+        }
+    }
+    for (key, parts) in groups {
+        let Some(v) = busiest(parts.into_iter()) else { continue };
+        l.gpu = Some(l.gpu.unwrap_or_default().max(v));
+        if let Some(d) = identify(key) {
+            l.cards.push((d, v));
+        }
+    }
+    l.cards.sort_by(|a, b| a.0.id.cmp(&b.0.id));
+}
+
+/// What an adapter has taken in and sent so far.
+struct Traffic {
+    device: Device,
+    hardware: bool,
+    down: u64,
+    up: u64,
+}
+
+/// The adapters that are connected, a VPN's and a virtual switch's too.
+fn traffic() -> Option<Vec<Traffic>> {
     unsafe {
         let mut t: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
         GetIfTable2(&mut t).ok().ok()?;
         let rows = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize);
-        let out = rows
-            .iter()
-            // Bit 0: hardware. Bit 1: a filter on another one, with the same bytes.
-            .filter(|r| r.OperStatus == IfOperStatusUp && r.InterfaceAndOperStatusFlags._bitfield & 0b11 == 1)
-            .fold((0u64, 0u64), |a, r| (a.0 + r.InOctets, a.1 + r.OutOctets));
+        let out = rows.iter()
+            // Bit 0: hardware. Bit 1: a filter on another one, with the same bytes. 24 is the PC talking to itself.
+            .filter(|r| r.OperStatus == IfOperStatusUp && r.Type != 24 && r.InterfaceAndOperStatusFlags._bitfield & 2 == 0)
+            .map(|r| Traffic {
+                device: Device { id: format!("{:?}", r.InterfaceGuid), name: crate::util::from_wide(&r.Alias) },
+                hardware: r.InterfaceAndOperStatusFlags._bitfield & 1 != 0,
+                down: r.InOctets,
+                up: r.OutOctets,
+            })
+            // Windows hides its own helpers ("Local Area Connection* 7") by the star.
+            .filter(|t| !t.device.name.contains('*'))
+            .collect();
         FreeMibTable(t as *const _);
         Some(out)
     }
 }
 
+/// The bytes a second of each adapter, and of all that are hardware. One that has just come has no rate yet, however much it
+/// has counted. Pure.
+fn rates(l: &mut Load, now: &[Traffic], before: &[Traffic], seconds: f64) {
+    for a in now {
+        let rate = |n: u64, b: u64| (n.saturating_sub(b) as f64 / seconds.max(0.001)) as u64;
+        let (down, up) = before.iter().find(|b| b.device.id == a.device.id)
+            .map(|b| (rate(a.down, b.down), rate(a.up, b.up))).unwrap_or_default();
+        if a.hardware {
+            l.down = l.down.saturating_add(down);
+            l.up = l.up.saturating_add(up);
+        }
+        l.adapters.push((a.device.clone(), (down, up)));
+    }
+}
+
+/// The drives inside the PC.
 pub fn disks() -> Vec<Disk> {
     const FIXED: u32 = 3;
+    drives(FIXED)
+}
+
+/// Sticks and cards that can be taken out.
+fn sticks() -> Vec<Disk> {
+    const REMOVABLE: u32 = 2;
+    drives(REMOVABLE)
+}
+
+fn drives(kind: u32) -> Vec<Disk> {
     let have = unsafe { GetLogicalDrives() };
     (0..26u8)
         .filter(|i| have & 1 << i != 0)
@@ -252,12 +385,14 @@ pub fn disks() -> Vec<Disk> {
             let root = HSTRING::from(format!("{letter}:\\"));
             let (mut free, mut total) = (0u64, 0u64);
             unsafe {
-                if GetDriveTypeW(&root) != FIXED {
+                if GetDriveTypeW(&root) != kind {
                     return None;
                 }
                 GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
             }
-            (total > 0).then_some(Disk { letter, free, total })
+            let mut buf = [0u16; 64];
+            let volume = unsafe { GetVolumeNameForVolumeMountPointW(&root, &mut buf) }.map(|_| crate::util::from_wide(&buf)).unwrap_or_default();
+            (total > 0).then_some(Disk { letter, free, total, volume })
         })
         .collect()
 }
@@ -279,12 +414,14 @@ impl Meter {
             if self.engines.is_none() {
                 self.engines = Engines::open();
             }
-            l.gpu = self.engines.as_mut().and_then(Engines::read);
+            if let Some(each) = self.engines.as_mut().and_then(Engines::each) {
+                graphics(&mut l, each, |key| self.names.entry(key).or_insert_with(|| card(key)).clone());
+            }
         }
         if want.disks && self.disks.as_ref().is_none_or(|d| d.1.elapsed() >= DISKS_FOR) {
-            self.disks = Some((self::disks(), Instant::now()));
+            self.disks = Some(([self::disks(), sticks()], Instant::now()));
         }
-        l.disks = self.disks.as_ref().map(|d| d.0.clone()).unwrap_or_default();
+        [l.disks, l.sticks] = self.disks.as_ref().map(|d| d.0.clone()).unwrap_or_default();
         if let Some(now) = cpu_times() {
             l.cpu = self.cpu.map(|b| busy(b, now)).unwrap_or(0.0);
             self.cpu = Some(now);
@@ -298,14 +435,12 @@ impl Meter {
         if !want.net {
             // Not compared with a reading of long ago, once it is wanted again.
             self.net = None;
-        } else if let Some((down, up)) = traffic() {
+        } else if let Some(rows) = traffic() {
             let now = Instant::now();
-            if let Some((d, u, at)) = self.net {
-                let s = now.duration_since(at).as_secs_f64().max(0.001);
-                // An adapter that went took its bytes along.
-                (l.down, l.up) = ((down.saturating_sub(d) as f64 / s) as u64, (up.saturating_sub(u) as f64 / s) as u64);
+            if let Some((old, at)) = &self.net {
+                rates(&mut l, &rows, old, now.duration_since(*at).as_secs_f64());
             }
-            self.net = Some((down, up, now));
+            self.net = Some((rows, now));
         }
         l
     }
@@ -328,13 +463,37 @@ pub fn ghz(mhz: u32) -> String {
     format!("{:.2} GHz", mhz as f64 / 1000.0)
 }
 
-/// A speed in as few letters as say it: "3.2M", "640K", "0". Pure.
-pub fn speed(b: u64) -> String {
+/// A speed short enough for the bar, from bytes a second: "3.2M", or in bits "25.6Mb". Pure.
+pub fn speed(b: u64, bits: bool) -> String {
+    if bits {
+        let (n, prefix) = of_bits(b);
+        return format!("{n}{prefix}b");
+    }
     if b < 1024 {
         return "0K".into();
     }
     let s = size(b);
     s.trim_end_matches('B').replace(' ', "")
+}
+
+/// The same in full: "3.2 MB/s", "25.6 Mbit/s". Pure.
+pub fn speed_in_full(b: u64, bits: bool) -> String {
+    if !bits {
+        return format!("{}/s", size(b));
+    }
+    let (n, prefix) = of_bits(b);
+    format!("{n} {prefix}bit/s")
+}
+
+/// Bits go in thousands, as internet plans do.
+fn of_bits(bytes: u64) -> (String, &'static str) {
+    const PREFIXES: [&str; 4] = ["K", "M", "G", "T"];
+    let (mut v, mut u) = (bytes as f64 * 8.0 / 1000.0, 0);
+    while v >= 999.5 && u < PREFIXES.len() - 1 {
+        v /= 1000.0;
+        u += 1;
+    }
+    (if u == 0 || v >= 99.95 { format!("{v:.0}") } else { format!("{v:.1}") }, PREFIXES[u])
 }
 
 #[cfg(test)]
@@ -351,8 +510,56 @@ mod tests {
     #[test]
     fn sizes_are_short() {
         assert_eq!((size(0), size(640 << 10), size(3435973836)), ("0 B".into(), "640 KB".into(), "3.2 GB".into()));
-        assert_eq!((speed(100), speed(3355443), speed(700 << 10)), ("0K".into(), "3.2M".into(), "700K".into()));
+        assert_eq!((speed(100, false), speed(3 << 20, false)), ("0K".into(), "3.0M".into()));
         assert_eq!(size(1000 << 20), "1.0 GB", "never four digits");
+    }
+
+    #[test]
+    fn a_network_can_be_told_in_bits() {
+        assert_eq!([0, 100, 3_200_000, 124_990_000, 125_000_000].map(|b| speed(b, true)), ["0Kb", "1Kb", "25.6Mb", "1.0Gb", "1.0Gb"]);
+        assert_eq!((speed_in_full(3_200_000, true), speed_in_full(3 << 20, false)), ("25.6 Mbit/s".into(), "3.0 MB/s".into()));
+    }
+
+    #[test]
+    fn a_card_is_known_by_what_stays() {
+        assert_eq!(luid("pid_4_luid_0x0_0x000124AD_phys_0_eng_0_engtype_3D"), Some((0, 0x124ad)));
+        assert_eq!((luid("pid_4"), luid("luid_0x0"), luid("luid_x_y_")), (None, None, None));
+        let named = |k: (u32, u32)| (k.1 != 9).then(|| Device { id: format!("PCI{}", k.1), name: "Card".into() });
+        let part = |card: u32, p: f64| (format!("pid_4_luid_0x0_0x{card}_phys_0_eng_0_engtype_3D"), p);
+        let mut l = Load::default();
+        graphics(&mut l, vec![part(2, 30.0), part(1, 10.0), part(9, 50.0), part(1, 5.0)], named);
+        assert_eq!(l.gpu, Some(0.5), "the busiest, also one without a name");
+        assert_eq!(l.cards.iter().map(|c| (c.0.id.as_str(), c.1)).collect::<Vec<_>>(), [("PCI1", 0.15), ("PCI2", 0.3)]);
+        let auto = l.clone();
+        l.choose("PCI7", "");
+        assert_eq!(l, auto, "not there: as it comes");
+        l.choose("PCI1", "");
+        assert_eq!((l.gpu, l.card.map(|c| c.id)), (Some(0.15), Some("PCI1".into())));
+    }
+
+    #[test]
+    fn adapters_are_compared_with_themselves() {
+        let t = |id: &str, hardware, down, up| Traffic { device: Device { id: id.into(), name: id.into() }, hardware, down, up };
+        let before = [t("wifi", true, 1000, 100), t("vpn", false, 500, 50)];
+        // The cable has just been put in, with gigabytes on its count; the VPN's bytes went through the Wi-Fi too.
+        let now = [t("wifi", true, 3000, 300), t("vpn", false, 1500, 50), t("cable", true, 9 << 30, 9 << 30)];
+        let mut l = Load::default();
+        rates(&mut l, &now, &before, 2.0);
+        assert_eq!((l.down, l.up), (1000, 100));
+        l.choose("", "vpn");
+        assert_eq!((l.down, l.up), (500, 0));
+        let mut l = Load::default();
+        rates(&mut l, &[t("wifi", true, 10, 10)], &before, 2.0);
+        assert_eq!((l.down, l.up), (0, 0), "counted anew");
+    }
+
+    #[test]
+    fn a_drive_or_the_fullest_one() {
+        let d = |letter: char, free| Disk { letter, volume: format!("vol-{letter}"), free, total: 100 };
+        let l = Load { disks: vec![d('C', 50), d('D', 10)], sticks: vec![d('E', 1)], ..Default::default() };
+        let of = |v: &str| l.disk(v).map(|d| d.letter);
+        assert_eq!([of(""), of("vol-C"), of("vol-E"), of("unplugged")], [Some('D'), Some('C'), Some('E'), Some('D')]);
+        assert!(Load::default().disk("vol-C").is_none());
     }
 
     #[test]

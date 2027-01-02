@@ -261,7 +261,7 @@ fn remove(ids: &[u64]) {
 }
 
 /// Files that were moved or deleted meanwhile leave the shelf. Asked on a thread of its own: a drive can be slow to answer.
-fn look() {
+pub fn look() {
     let all: Vec<(u64, String)> = with_app(|a| a.shelf.items.iter().map(|i| (i.id, i.path.clone())).collect()).unwrap_or_default();
     if all.is_empty() {
         return;

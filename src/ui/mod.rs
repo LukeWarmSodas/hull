@@ -21,6 +21,7 @@
 pub mod anim;
 pub mod autohide;
 pub mod backdrop;
+pub mod bin;
 pub mod calc;
 pub mod calendar;
 pub mod capture;
@@ -41,6 +42,7 @@ pub mod film;
 pub mod focus;
 pub mod gdi;
 pub mod island;
+mod keyboard;
 pub mod launcher;
 pub mod lights;
 pub mod line;
@@ -62,6 +64,7 @@ pub mod trayhold;
 pub mod traysync;
 pub mod warm;
 pub mod welcome;
+mod which;
 pub mod quick;
 pub mod quiet;
 pub mod remote;
@@ -547,6 +550,7 @@ pub fn shutdown() {
     sys::desktops::stop();
     sys::power::keep_awake(false);
     sys::clip_store::flush();
+    bin::stop();
     sys::keys::uninstall();
     sys::desk_click::stop();
     drop(VOLUME.with(|v| v.take()));
@@ -1162,6 +1166,7 @@ pub fn apply_layout_change() {
             gdi::invalidate(v.hwnd);
         }
     });
+    bin::follow();
     island::refit();
     settings::refresh();
     redraw_all();
@@ -1237,9 +1242,11 @@ pub fn apply_config(c: &config::Config, first: bool) {
     quick::apply_state(c);
     let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
     sys::keys::set_chords(&commands::taken(c, shell));
+    keyboard::configure(c.keyboard_hints, shell);
     apply_trackpad(c);
     desk_menu::follow(c);
     downloads::set(c.island_shows("downloads"));
+    bin::follow();
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
     with_app(|a| {

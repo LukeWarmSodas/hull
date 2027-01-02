@@ -1876,7 +1876,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
                 0 => (icon::CPU, "Processor".to_string(), extras::percent(l.cpu), l.mhz.map(sys::load::ghz).unwrap_or_default(), l.cpu, Some(v.graphs[0].clone())),
                 1 => (icon::GPU, "Graphics".into(), l.gpu.map(extras::percent).unwrap_or_default(), String::new(), l.gpu.unwrap_or(0.0), Some(v.graphs[1].clone())),
                 2 => (icon::MEMORY, "Memory".into(), extras::percent(l.memory), free_of(l), l.memory, Some(v.graphs[2].clone())),
-                3 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down), sys::load::speed(l.up)), 0.0, Some(extras::scaled(&v.graphs[3]))),
+                3 => (icon::TRAFFIC, "Network".into(), String::new(), format!("↓ {}  ↑ {}", sys::load::speed(l.down, config::get().network_bits), sys::load::speed(l.up, config::get().network_bits)), 0.0, Some(extras::scaled(&v.graphs[3]))),
                 n => {
                     let Some(d) = l.disks.get(n - 4) else { return };
                     (icon::DISK, format!("Disk {}:", d.letter), extras::percent(d.full()), format!("{} free", sys::load::size(d.free)), d.full(), None)

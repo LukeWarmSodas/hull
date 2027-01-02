@@ -7,6 +7,7 @@ use crate::ui::config::{self, BAR_ITEMS, Config, EDGES};
 use crate::ui::picker::FORMATS;
 use crate::ui::draw::icon;
 use crate::ui::looks::{CORNERS, LOOKS, Mix};
+use crate::ui::which;
 use crate::sys::limits::{self, Account, Link, Place, Tool};
 use crate::util;
 
@@ -59,7 +60,7 @@ pub const ADDS: [(&str, &[&str]); 4] = [
     ("Your day", &["clock", "weather", "event", "timer", "todo", "media"]),
     ("This PC", &["cpu", "gpu", "memory", "network", "disk", "usb", "battery", "in-use", "limits"]),
     ("Switches", &["wifi", "bluetooth", "volume", "brightness", "dnd", "dark", "nightlight", "awake", "airplane", "mic", "mixer", "keyboard", "hotspot", "project", "cast", "screenshot", "record", "color-picker", "lock"]),
-    ("Parts of Hull", &["search", "start", "status", "bell", "tray", "shelf", "desktops", "app", "island"]),
+    ("Parts of Hull", &["search", "start", "desktop", "status", "bell", "tray", "shelf", "bin", "desktops", "app", "island"]),
 ];
 
 /// A page by its id, or by the one it had.
@@ -271,6 +272,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "takeover" => c.takeover,
         "sign_in" => sign_in,
         "cli_path" => crate::cli::on_path(),
+        "keyboard_hints" => c.keyboard_hints,
         "dnd" => c.dnd,
         "clipboard_history" => c.clipboard_history,
         "clipboard_skip_keys" => c.clipboard_skip_keys,
@@ -313,6 +315,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "bar_reserve" => &mut c.bar_reserve,
         "reduce_motion" => &mut c.reduce_motion,
         "takeover" => &mut c.takeover,
+        "keyboard_hints" => &mut c.keyboard_hints,
         "dnd" => &mut c.dnd,
         "clipboard_history" => &mut c.clipboard_history,
         "clipboard_skip_keys" => &mut c.clipboard_skip_keys,
@@ -371,6 +374,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "search_web" => &["Off", "Google", "DuckDuckGo", "Bing", "Brave"],
         "search_pos" => &["Centre", "Follow icon"],
         "fahrenheit" => &["°C", "°F"],
+        "network_bits" => &["MB/s", "Mbit/s"],
         "remind" => &["Never", "5 min", "10 min", "15 min", "30 min"],
         "clipboard_days" => &["1 day", "1 week", "1 month", "1 year", "Always"],
         "updates" => &UPDATES,
@@ -434,6 +438,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "search_pos" => of(&c.search_position, &SEARCH_POS, 0),
         "search_pin_size" => of(&c.search_pinned_size, &DOCK_SIZE, 1),
         "fahrenheit" => c.fahrenheit as usize,
+        "network_bits" => c.network_bits as usize,
         "updates" => of(&c.updates, &config::UPDATES, 0),
         "remind" => nearest(c.remind, &REMIND),
         "clipboard_items" => nearest(c.clipboard_items, &CLIP_ITEMS),
@@ -474,6 +479,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "search_pos" => c.search_position = SEARCH_POS[i.min(1)].into(),
         "search_pin_size" => c.search_pinned_size = DOCK_SIZE[i.min(2)].into(),
         "fahrenheit" => c.fahrenheit = i == 1,
+        "network_bits" => c.network_bits = i == 1,
         "updates" => c.updates = config::UPDATES[i.min(2)].into(),
         "remind" => c.remind = REMIND[i.min(4)],
         "clipboard_items" => c.clipboard_items = CLIP_ITEMS[i.min(4)],
@@ -583,6 +589,9 @@ pub fn reset(c: &mut Config, what: What) {
         What::Key(i) => return c.keys.retain(|k| k.0 != COMMANDS[i].id),
         What::Setting(k) => k,
     };
+    if let Some(item) = which::item_of(key) {
+        return which::set(c, item, String::new());
+    }
     match key {
         "accent" => c.accent = d.accent,
         "background" => c.background = d.background,
@@ -650,6 +659,23 @@ fn calendar_name(p: &str) -> String {
         Some((_, rest)) => format!("From {}", rest.split('/').next().unwrap_or(rest)),
         None => util::file_name(p).to_string(),
     }
+}
+
+/// Which one an item is about, where there is more than one, and how the network is told.
+fn which_rows(c: &Config, id: &str) -> Vec<Row> {
+    let mut v = Vec::new();
+    if let Some(key) = which::key_of(id).filter(|_| !which::choices(c, id).is_empty()) {
+        let (title, info) = match id {
+            "disk" => ("Which drive", "While the one you choose is not plugged in, the item shows the fullest drive. It comes back to yours by itself."),
+            "network" => ("Which adapter", "Automatic counts what goes through the PC's own adapters, which a VPN's traffic does too. While the one you choose is not connected, the item is automatic."),
+            _ => ("Which card", "A card that sleeps is not woken to be asked. While the one you choose is not there, the item shows the busiest."),
+        };
+        v.push(set(Kind::Pick, key, title, info, ""));
+    }
+    if id == "network" {
+        v.push(seg("network_bits", "Told in", "Megabytes a second, or megabits as internet plans are sold in. 8 Mbit/s are 1 MB/s.", ""));
+    }
+    v
 }
 
 /// The dock's settings on the Layout page. A row that does nothing with the current choices is left out (how long an
@@ -769,6 +795,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 if config::sizes_of(id).len() > 1 {
                     v.push(set(Kind::Size, id, if id == "clock" { "How it shows" } else { "Its size" }, "", ""));
                 }
+                v.extend(which_rows(c, id));
             }
             v.push(Row::Adder);
             v.push(Row::Tabs);
@@ -833,6 +860,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             toggle("dnd", "Do not disturb", "Notifications arrive quietly: no banner and no card. They still wait in the panel, and their app has a dot on the dock.", "quiet silence focus mute"),
             seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast left right middle"),
             seg("note_seconds", "They stay for", "The time stops while the pointer is on one. When several come at once, each but the last is shorter.", "notification time seconds duration long banner toast"),
+            toggle("keyboard_hints", "Keyboard messages", "Show Caps Lock, Num Lock and a change of keyboard language for a moment. Quiet over a full-screen app.", "keyboard language layout caps num lock popup hint"),
             seg("osd_pos", "Volume and brightness appear", "The small pop-up that also says what Hull has just done.", "osd position pill popup pop-up"),
             ];
             if crate::ui::gdi::monitors().len() > 1 {
@@ -1059,7 +1087,7 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 96] = [
+    const SETTINGS: [&str; 98] = [
         "search_remember", "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web",
         "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes",
         "island_shots", "island_agents", "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size",
@@ -1070,7 +1098,7 @@ mod tests {
         "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down",
         "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format",
         "picker_left", "picker_right", "updates", "sign_in", "cli_path", "note_seconds", "popup_screen", "island_downloads", "clipboard_skip_keys",
-        "follow_windows", "glass_from", "limit_notes", "dock_middle", "dock_wheel", "dock_progress",
+        "follow_windows", "glass_from", "limit_notes", "dock_middle", "dock_wheel", "dock_progress", "network_bits", "keyboard_hints",
     ];
 
     /// Every setting as it is not when it comes.
@@ -1125,6 +1153,20 @@ mod tests {
             assert!(!changed(&c, What::Setting(k)), "{k}");
         }
         assert_eq!(c, Config { follow_windows: true, ..Default::default() });
+    }
+
+    #[test]
+    fn which_one_an_item_is_about_goes_back_too() {
+        let mut c = Config::default();
+        (c.disk_volume, c.network_adapter, c.gpu_card) = ("a".into(), "b".into(), "c".into());
+        for k in ["which_disk", "which_network", "which_gpu"] {
+            assert!(changed(&c, What::Setting(k)));
+            reset(&mut c, What::Setting(k));
+            assert!(!changed(&c, What::Setting(k)));
+        }
+        assert_eq!(c, Config::default());
+        // The unit is a matter of taste: it is offered with one adapter too.
+        assert_eq!((which_rows(&c, "network").len(), which_rows(&c, "disk").len(), which_rows(&c, "cpu").len()), (1, 0, 0));
     }
 
     #[test]

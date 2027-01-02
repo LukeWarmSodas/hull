@@ -127,6 +127,8 @@ pub enum Hit {
     Search,
     /// The start button, where it is one of the items.
     Start,
+    /// Shows the desktop, and brings the windows back.
+    Desktop,
     Media,
     Clock,
     App,
@@ -142,6 +144,8 @@ pub enum Hit {
     Extra(&'static str),
     /// Where dragged files wait (see `shelf`).
     Shelf,
+    /// The Recycle Bin (see `bin`).
+    Bin,
 }
 
 /// The control centre's controls that can sit on the bar (or the dock), and their icons.
@@ -162,12 +166,14 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
         }
         Hit::Search => "search",
         Hit::Start => "start",
+        Hit::Desktop => "desktop",
         Hit::Media => "media",
         Hit::More => "tray",
         Hit::Awake => "awake",
         Hit::Net | Hit::Sound | Hit::Battery => "status",
         Hit::Bell => "bell",
         Hit::Shelf => "shelf",
+        Hit::Bin => "bin",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
         Hit::Skip(_) => "media",
@@ -193,12 +199,14 @@ pub fn icon_of(item: &str) -> &'static str {
         "island" | "clock" => icon::CLOCK,
         "search" => icon::SEARCH,
         "start" => start_icon(&config::get().start_button),
+        "desktop" => icon::DESKTOP,
         "media" => icon::PLAY,
         "tray" => icon::CHEVRON_UP,
         "awake" => icon::CUP,
         "status" => icon::CONTROLS,
         "bell" => icon::BELL,
         "shelf" => icon::SHELF,
+        "bin" => super::bin::picture(),
         "wifi" => icon::WIFI,
         "bluetooth" => icon::BLUETOOTH,
         "airplane" => icon::PLANE,
@@ -995,6 +1003,10 @@ fn ctl_word(id: &str, cx: &Ctx) -> String {
         "color-picker" => "Colour".into(),
         "record" => "Record".into(),
         "lock" => "Lock".into(),
+        "bin" => match super::bin::holds().things {
+            0 => "Empty".into(),
+            n => n.to_string(),
+        },
         _ => config::BAR_ITEMS.iter().find(|b| b.0 == id).map(|b| b.1.to_string()).unwrap_or_default(),
     }
 }
@@ -1014,7 +1026,9 @@ fn widest(id: &str) -> &'static [&'static str] {
 /// How much room an item's text gets, `size` large: as much as it can need, so that what is beside it stays where it is as it
 /// changes.
 fn number_room(id: &str, text: &str, size: f32) -> f32 {
-    widest(id).iter().chain([&text]).map(|s| draw::measure_parts(&told(s, size, theme::text()))).fold(0.0, f32::max)
+    // In bits a speed is a letter longer.
+    let bits = if id == "network" && text.ends_with('b') { "↓ 88.8Mb" } else { "" };
+    widest(id).iter().chain([&text, &bits]).map(|s| draw::measure_parts(&told(s, size, theme::text()))).fold(0.0, f32::max)
 }
 
 /// The same for a control's item: its number, or the word it says.
@@ -1175,7 +1189,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "clock" if cx.on_dock => lines_width(cx) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
-        "search" => worded("search"),
+        "search" | "desktop" | "bin" => worded(item),
         "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
             Some(m) if !v && cx.size("media") != Size::Small => super::playing::width(m, cx.size("media") == Size::Large, cx.half * 2.0),
@@ -1401,6 +1415,10 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             button(c, cx, slot, pressed(Hit::Search), cx.open(Hit::Search), |c| with_word(c, cx, "search", slot, |c, x| c.icon(icon::SEARCH, x, slot.cy(), 15.0, theme::text_2(), 1.8)));
             hits.push((slot, Hit::Search));
         }
+        "desktop" => {
+            button(c, cx, slot, pressed(Hit::Desktop), false, |c| with_word(c, cx, "desktop", slot, |c, x| c.icon(icon::DESKTOP, x, slot.cy(), 15.0, theme::text_2(), 1.7)));
+            hits.push((slot, Hit::Desktop));
+        }
         "start" => {
             let (warm, pr) = (cx.warm(Hit::Start), pressed(Hit::Start));
             let f = |c: &mut draw::Canvas| super::taskbar::draw_start(c, slot, &cx.cfg.start_button, cx.start_image.as_ref(), cx.launcher_open, warm, cx.on_dock);
@@ -1574,6 +1592,10 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let rad = if cx.on_dock { cx.dock_round() } else { (cx.half - if IN_PILL.with(|p| p.get()) { 3.0 } else { 0.0 }).min(13.0) };
             button(c, cx, slot, pressed(Hit::Shelf), t.is_open(), |c| super::shelf::draw_item(c, lit_part(slot, cx), t, rad, cx.hover == Some(Hit::Shelf)));
             hits.push((slot, Hit::Shelf));
+        }
+        "bin" => {
+            button(c, cx, slot, pressed(Hit::Bin), false, |c| with_word(c, cx, "bin", slot, |c, x| c.icon(super::bin::picture(), x, slot.cy(), 15.0, theme::text_2(), 1.7)));
+            hits.push((slot, Hit::Bin));
         }
         name => {
             let Some(id) = extras::ITEMS.iter().find(|i| **i == name).copied() else { return };
@@ -1796,6 +1818,42 @@ pub fn draw_row(c: &mut draw::Canvas, items: &[String], x: f32, cc: f32, cx: &Ct
     slots.into_iter().map(|(k, r, _)| (k, r)).collect()
 }
 
+/// From an item to the corner of the screen it is next to, in a window `w` by `h` along that edge: `first` is the corner where
+/// the edge begins. Pure.
+fn to_corner(r: R, edge: Edge, (w, h): (f32, f32), first: bool) -> R {
+    let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.right(), r.bottom());
+    match edge {
+        Edge::Top => y0 = 0.0,
+        Edge::Bottom => y1 = h,
+        Edge::Left => x0 = 0.0,
+        Edge::Right => x1 = w,
+    }
+    match (edge.vertical(), first) {
+        (false, true) => x0 = 0.0,
+        (false, false) => x1 = w,
+        (true, true) => y0 = 0.0,
+        (true, false) => y1 = h,
+    }
+    R::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// Where the button that shows the desktop is the last item at an end of the bar or the dock, it is pressed in the corner of
+/// the screen too, as far out as the pointer goes. `slots`: where the items are, `ends`: the zones at the edge's two ends.
+/// Windows gives a click where nothing is drawn to the window below, so a trace of black is there, too faint to see.
+pub fn corners(c: &mut draw::Canvas, edge: Edge, window: (f32, f32), slots: &[(usize, usize, R)], ends: [usize; 2], hits: &mut Vec<(R, Hit)>) {
+    for (zone, first) in [(ends[0], true), (ends[1], false)] {
+        let along = |r: &R| if edge.vertical() { r.y } else { r.x };
+        let in_zone = slots.iter().filter(|s| s.0 == zone).map(|s| s.2);
+        let last = if first { in_zone.min_by(|a, b| along(a).total_cmp(&along(b))) } else { in_zone.max_by(|a, b| along(a).total_cmp(&along(b))) };
+        let Some(r) = last.filter(|r| hits.contains(&(*r, Hit::Desktop))) else { continue };
+        let r = to_corner(r, edge, window, first);
+        // A little past the screen, so that its last pixel is whole.
+        c.rect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, theme::BLACK.alpha(1.0 / 255.0));
+        // After the item itself, whose own place is asked for.
+        hits.push((r, Hit::Desktop));
+    }
+}
+
 /// Whether the three parts of a bar (their lengths) leave each other alone, `side` from the screen's sides, the middle one
 /// in the middle. Pure.
 fn fits(left: f32, middle: f32, right: f32, width: f32, side: f32) -> bool {
@@ -2000,6 +2058,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
                 c.with_clip(p.x, p.y, p.w, p.h, 12.0, 1.0, inside);
             }
         }
+        corners(c, edge, (sw, sh), &slots, [0, 2], &mut hits);
         // An item being dragged would land here: a short accent bar between its neighbours.
         if let super::itemdrag::Target::Zone(z, place) = target {
             if z < 3 {
@@ -2209,7 +2268,9 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Battery | Hit::Ctl("battery") => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
         Hit::Search | Hit::Start => ("Search".into(), "search"),
+        Hit::Desktop => ("Show desktop".into(), "desktop"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
+        Hit::Bin => (format!("Recycle Bin\n{}", super::bin::holds().said()), ""),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
@@ -2287,6 +2348,8 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Hit::Bell if !right => super::notif::toggle_panel(),
         Hit::Clock if !right => super::calendar::toggle(),
         Hit::Search if !right => super::launcher::toggle(),
+        Hit::Desktop => super::show_desktop(),
+        Hit::Bin => super::bin::open(),
         Hit::Ctl("volume" | "brightness" | "battery") if !right => super::quick::toggle(),
         Hit::Slide(_) => {}
         Hit::Live(id) => super::island::part_click(id),
@@ -2315,9 +2378,9 @@ fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
     .flatten()
 }
 
-/// Whether (`x`, `y`) in a bar's pixels is the shelf, which takes a drop.
+/// What at (`x`, `y`) in a bar's pixels takes a drop: the shelf, or the Recycle Bin.
 pub fn drop_at(bar: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(bar, x, y).map(|h| h.0).filter(|h| *h == Hit::Shelf)
+    hit_at(bar, x, y).map(|h| h.0).filter(|h| matches!(h, Hit::Shelf | Hit::Bin))
 }
 
 /// Something is being dragged over it, or not any more: lit as if hovered.
@@ -3226,7 +3289,8 @@ mod tests {
             told("memory", hundred()),
             told("limits", hundred()),
             told("disk", bytes.iter().filter(|b| **b > 1 << 29).map(|b| (sys::load::size(*b), "free on C:".to_string())).collect()),
-            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b)), format!("↑ {}", sys::load::speed(b / 7)))).collect()),
+            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b, false)), format!("↑ {}", sys::load::speed(b / 7, false)))).collect()),
+            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b, true)), format!("↑ {}", sys::load::speed(b / 7, true)))).collect()),
             told("timer", (0..3600).step_by(7).map(|s| (sys::when::countdown(s), "of 1 h".to_string())).collect()),
         ];
         let mut volume: Vec<Change> = (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.vol = Some(sys::audio::Volume { level: p as f32 / 100.0, muted: false })) as Change).collect();
@@ -3406,6 +3470,8 @@ mod tests {
     #[test]
     fn two_rows_on_the_dock_where_there_is_room() {
         let _held = draw::tests::LOOK.lock();
+        // Measuring alone does not make ready for drawing, as it does when another test was first.
+        draw::tests::pixels(1.0, |_| {});
         let row = |cx: &Ctx| row_width(&cx.cfg.dock_right, cx);
         for (tile, high) in [("medium", 38.0), ("large", 46.0)] {
             for edge in config::EDGES.map(|e| e.0) {
@@ -3477,6 +3543,48 @@ mod tests {
         // The mark for the place after the last is behind it, in its row.
         for (n, last) in [(5, (1, 2)), (6, (1, 3)), (2, (1, 1))] {
             assert_eq!(Grid::of(n, Some(19.0)).place(n), last, "{n} icons");
+        }
+    }
+
+    #[test]
+    fn the_desktops_button_is_pressed_in_the_corner_of_the_screen_too() {
+        let _held = draw::tests::LOOK.lock();
+        let (w, h) = (360.0, 250.0);
+        for edge in config::EDGES.map(|e| e.0) {
+            // An item 30 long `u` along the edge, 7 in from it, 24 thick.
+            let at = |u: f32| match edge {
+                Edge::Top => R::new(u, 7.0, 30.0, 24.0),
+                Edge::Bottom => R::new(u, h - 31.0, 30.0, 24.0),
+                Edge::Left => R::new(7.0, u, 24.0, 30.0),
+                Edge::Right => R::new(w - 31.0, u, 24.0, 30.0),
+            };
+            let len = if edge.vertical() { h } else { w };
+            let (first, second, last) = (at(8.0), at(42.0), at(len - 38.0));
+            // The screen's two corners at this edge, `d` in from them.
+            let corner = |end: bool, d: f32| match edge {
+                Edge::Top => (if end { w - d } else { d }, d),
+                Edge::Bottom => (if end { w - d } else { d }, h - d),
+                Edge::Left => (d, if end { h - d } else { d }),
+                Edge::Right => (w - d, if end { h - d } else { d }),
+            };
+            let press = |hits: &[(R, Hit)], (x, y): (f32, f32)| hits.iter().find(|(r, _)| r.contains(x, y)).map(|h| h.1);
+            for scale in [1.0, 1.25, 1.5, 1.75] {
+                let of = |slots: &[(usize, usize, R)], mut hits: Vec<(R, Hit)>| {
+                    let px = draw::tests::pixels(scale, |c| corners(c, edge, (w, h), slots, [0, 2], &mut hits));
+                    let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
+                    let seen = move |(x, y): (f32, f32)| px[((((y * scale) as i32).min(ph - 1) * pw + ((x * scale) as i32).min(pw - 1)) * 4 + 3) as usize];
+                    (hits, seen)
+                };
+                let (hits, seen) = of(&[(0, 0, first), (0, 1, second), (2, 0, last)], vec![(first, Hit::Search), (second, Hit::Desktop), (last, Hit::Desktop)]);
+                for d in [0.3, 3.0, 6.0] {
+                    assert_eq!((press(&hits, corner(true, d)), seen(corner(true, d))), (Some(Hit::Desktop), 1), "{edge:?} at {scale}, {d} in");
+                    assert_eq!((press(&hits, corner(false, d)), seen(corner(false, d))), (None, 0), "{edge:?}: another item is the last one there");
+                }
+                assert_eq!(hits.iter().find(|h| h.1 == Hit::Desktop).map(|h| h.0), Some(second), "its own place comes first");
+                let (hits, seen) = of(&[(0, 0, first), (0, 1, second)], vec![(first, Hit::Desktop), (second, Hit::Search)]);
+                assert_eq!((press(&hits, corner(false, 0.3)), seen(corner(false, 0.3))), (Some(Hit::Desktop), 1), "{edge:?} at {scale}");
+                assert_eq!(press(&hits, (second.cx(), second.cy())), Some(Hit::Search));
+            }
         }
     }
 

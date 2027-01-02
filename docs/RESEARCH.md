@@ -385,6 +385,22 @@ handled by Windows itself (user32/DWM). Whether drag-snapping still works withou
 - Hull shows its own banner for new items, and a list panel.
 - `RemoveNotification` / `ClearNotifications` are documented. RustyFiles found that their effect without package identity is uncertain.
 
+**Quiet while the screen is shared (#105, tried on 2 Jan 2027, build 26300, 26H2): not built, as a call that shows the screen
+cannot be noticed.**
+- Programs that take the picture of the screen: the user's registry still has the list (`graphicsCaptureProgrammatic` and
+  `graphicsCaptureWithoutBorder` below the `ConsentStore`), but no entry in it has a time of use any more, as with the
+  microphone and the camera. What has them now, `%ProgramData%\Microsoft\Windows\CapabilityAccessManager`, is closed to a
+  program without administrator rights. For the camera and the microphone Windows has another way to tell
+  (`src/sys/in_use.rs`); none is known for the screen. Teams, Zoom, Discord and browsers were therefore not tried one by one.
+- A presentation: `SHQueryUserNotificationState` answers, but it knows only the presentation mode and full-screen programs, not
+  a shared screen. It does not tell of a change either.
+- A projector with the same picture: `QueryDisplayConfig` knows it (`extra::projection`), and `WM_DISPLAYCHANGE` tells of it.
+- A switch that kept quiet for the last two only would promise more than it does, just in the calls it is for.
+- **Worth trying instead**: `SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE` leaves a window out of every picture taken
+  of the screen, whichever program takes it. Windows accepts it for Hull's layered windows, before and after they are drawn
+  (tried on one that was never shown). The cards and the island's codes would be seen on the PC and not in the call, and
+  nothing had to be noticed. Still to be seen in a real call, and it does not help with a projector.
+
 **Unknown:** whether toasts still appear when Explorer is not running is not documented. In Shell mode Hull's own banner is
 the safe assumption.
 

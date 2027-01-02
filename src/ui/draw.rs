@@ -950,9 +950,12 @@ pub mod icon {
     pub const UNDO: &str = "M9 14L4 9L9 4 M4 9H14.5A5.5 5.5 0 0 1 14.5 20H11";
     pub const RESET: &str = "M5 12a7 7 0 1 0 2.1-5 M5 4.5V8h3.5";
     pub const TRASH: &str = "M5 7h14 M10 4.5h4 M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h5.4a1.5 1.5 0 0 0 1.5-1.5L17 7 M10.5 11v5.5M13.5 11v5.5";
-    /// A tray, and something coming down into it.
+    /// The Recycle Bin, closed, and with paper over its rim.
+    pub const BIN: &str = "M4.500 7h15 M10 4h4 M6.500 7l.9 11.900a1.700 1.700 0 0 0 1.700 1.600h5.800a1.700 1.700 0 0 0 1.700-1.600L17.500 7";
+    pub const BIN_FULL: &str = "M4.500 10.500h15 M6.500 10.500l.8 8.400a1.700 1.700 0 0 0 1.700 1.600h6a1.700 1.700 0 0 0 1.700-1.600l.8-8.400 M8.300 10.500L7 6.300l4.200-1.800 1.900 6 M12.300 7.300l3.900-2.800 2 6";
     /// The colour picker.
     pub const DROPPER: &str = "M12.9 7.7l3.4-3.4a2.4 2.4 0 0 1 3.4 3.4l-3.4 3.4 M11.3 6.1l6.6 6.6 M13.2 8L5.8 15.4a2.6 2.6 0 0 0-.8 1.9V19h1.700a2.6 2.6 0 0 0 1.9-.8L16 10.800 M5 19l-1.400 1.400";
+    /// A tray, and something coming down into it.
     pub const SHELF: &str = "M4 13.5h4l1.5 2.500h5L16 13.500h4V17a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17z M12 3.500v7.500 M8.800 8l3.200 3.200L15.200 8";
     pub const CPU: &str = "M8 6.500h8a1.500 1.500 0 0 1 1.500 1.500v8a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 16V8A1.500 1.500 0 0 1 8 6.500z M10 10h4v4h-4z M9.500 3.500v3M14.500 3.500v3M9.500 17.500v3M14.500 17.500v3M3.500 9.500h3M3.500 14.500h3M17.500 9.500h3M17.500 14.500h3";
     /// A graphics card: its bracket, its fan, and what goes into the board.
