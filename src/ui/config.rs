@@ -286,7 +286,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 42] = [
+pub const BAR_ITEMS: [(&str, &str); 43] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -294,6 +294,7 @@ pub const BAR_ITEMS: [(&str, &str); 42] = [
     ("search", "Search button"),
     // Beside the apps on the dock unless it is put somewhere (as the shelf).
     ("start", "Start button"),
+    ("desktop", "Show desktop"),
     ("media", "Now playing"),
     ("tray", "Tray icons"),
     ("awake", "Keep-awake cup"),
@@ -334,7 +335,7 @@ pub const BAR_ITEMS: [(&str, &str); 42] = [
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 35] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -358,6 +359,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
     ("battery", MS),
     ("awake", SM),
     ("search", SM),
+    ("desktop", SM),
     ("cpu", MSL),
     ("gpu", MSL),
     ("memory", MSL),

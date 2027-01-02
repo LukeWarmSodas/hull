@@ -1246,6 +1246,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 item_slots.push((z, k, r));
             }
         }
+        super::topbar::corners(c, edge, (sw, sh), &item_slots, [5, 6], &mut ihits);
         hits.extend(ihits.into_iter().map(|(r, h)| (r, Hit::Item(h))));
         if nothing && dragging_item {
             // Out only while something is dragged: where to drop it.

@@ -88,8 +88,8 @@ instant = false
 style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
-# Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, gpu, memory,
-# disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# Items: desktops, app, island, clock, search, desktop (Show desktop), media, tray, awake, control (the control centre), bell,
+# cpu, gpu, memory, disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -267,6 +267,9 @@ the theme's corners too.
   `hull items add start topbar.left`) makes it one of the items: on the top bar's left, centre or right, or at a side
   or a far end of the dock. There it does what it did: a click opens the search, a right click the power menu. Taken
   off (`hull items remove start`), it is back beside the apps.
+- **Show desktop** (Settings > Layout, among the parts of Hull, or `hull items add desktop dock.far_right`) minimizes every
+  window, and the next click brings them back, as Win+D does. As the last item at a far end of the dock, or at the left or the
+  right of the top bar, it is pressed in the corner of the screen too: push the pointer into it and click.
 - A window that is **minimized** flies to its app's tile, and comes back from it, with the dock at any edge. (Beside
   Explorer, its hidden taskbar would have it fly to the middle of the screen's bottom.)
 - A dock or bar with **nothing on it** is hidden, and Settings says so. It comes out while something is dragged, with a
