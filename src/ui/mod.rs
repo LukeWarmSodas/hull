@@ -41,6 +41,7 @@ pub mod focus;
 pub mod gdi;
 pub mod island;
 pub mod launcher;
+pub mod lights;
 pub mod line;
 pub mod notif;
 pub mod drop;

@@ -77,7 +77,8 @@ pub fn popup(class: PCWSTR, ex: WINDOW_EX_STYLE) -> HWND {
 }
 
 thread_local! {
-    static PENDING: std::cell::RefCell<std::collections::HashSet<isize>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    /// The windows that were told to draw, and whether all of each is to be drawn.
+    static PENDING: std::cell::RefCell<std::collections::HashMap<isize, bool>> = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// Asks a window to draw again. Layered windows (painted with `draw::Surface`) get no `WM_PAINT`: they get one
@@ -93,7 +94,24 @@ pub fn invalidate(hwnd: HWND) {
         }
         return;
     }
-    let first = PENDING.with(|p| p.borrow_mut().insert(hwnd.0 as isize));
+    redraw(hwnd, true);
+}
+
+/// Asks a bar or a dock to draw what the pointer moved, and nothing else: asked for anything more before it comes to that, it
+/// draws everything.
+pub fn invalidate_light(hwnd: HWND) {
+    if !hwnd.is_invalid() {
+        redraw(hwnd, false);
+    }
+}
+
+fn redraw(hwnd: HWND, all: bool) {
+    let first = PENDING.with(|p| {
+        let mut p = p.borrow_mut();
+        let first = !p.contains_key(&(hwnd.0 as isize));
+        *p.entry(hwnd.0 as isize).or_default() |= all;
+        first
+    });
     if first {
         unsafe {
             let _ = PostMessageW(Some(hwnd), super::WM_HULL_REDRAW, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
@@ -101,11 +119,12 @@ pub fn invalidate(hwnd: HWND) {
     }
 }
 
-/// Call on `WM_HULL_REDRAW`, before drawing.
-pub fn redraw_taken(hwnd: HWND) {
-    PENDING.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize)));
+/// Call on `WM_HULL_REDRAW`, before drawing. Whether all of it is to be drawn (see `invalidate_light`).
+pub fn redraw_taken(hwnd: HWND) -> bool {
+    let all = PENDING.with(|p| p.borrow_mut().remove(&(hwnd.0 as isize))).unwrap_or(true);
     // Until the drawing that follows is done (`with_app` lets it go again).
     super::anim::freeze();
+    all
 }
 
 pub fn screen() -> RECT {
