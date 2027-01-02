@@ -523,7 +523,7 @@ impl Page<'_> {
                 c.card(self.wide(y, h + LIP * 2.0), round::CARD, false, 0.0);
                 y += LIP;
             } else if !is_row && on_card {
-                y += LIP + if matches!(row, Row::Note(_)) { 10.0 } else { 0.0 };
+                y += LIP + if matches!(row, Row::Note(_) | Row::Told(_)) { 10.0 } else { 0.0 };
             }
             on_card = is_row;
             headed = matches!(row, Row::Head(_) | Row::From(..));
@@ -563,6 +563,7 @@ impl Page<'_> {
                     y + 30.0
                 }
                 Row::Controls => self.controls(c, y),
+                Row::Told(t) => self.told(c, t, y),
                 Row::Set(s) => self.set(c, s, y),
                 Row::Key(i) => self.key(c, *i, y),
                 Row::Account(i) => match self.s.accounts.get(*i) {
@@ -580,6 +581,14 @@ impl Page<'_> {
             };
         }
         if on_card { y + LIP } else { y }
+    }
+
+    /// What was just done, in the page's own voice: brighter than a note.
+    fn told(&self, c: &mut Canvas, t: &str, y: f32) -> f32 {
+        let f = Text::new(12.5, theme::text()).wrap();
+        let h = height(t, &f, self.cw);
+        c.text(t, self.cx, y, self.cw, h + 2.0, &f);
+        y + h + 8.0
     }
 
     /// How high a row on a card is.

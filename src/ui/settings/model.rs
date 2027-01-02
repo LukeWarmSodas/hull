@@ -204,6 +204,8 @@ pub enum Row {
     /// Something that needs attention, with a button that helps: its label and its key.
     Warn(&'static str, &'static str, &'static str),
     Note(&'static str),
+    /// A note about what was just done.
+    Told(String),
     /// Every theme, a card each.
     Looks,
     /// The picture of the screen.
@@ -900,6 +902,20 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.push(Row::Head("Settings file"));
             v.push(set(Kind::Button("Open"), "open_config", "hull.toml", "Every setting here lives in this one plain file. Edit it by hand or ask an agent to; Hull applies a saved change at once.", "toml settings file config"));
             v.push(set(Kind::Button("Show"), "open_folder", "Its folder", "Where Hull keeps its files.", "settings folder files"));
+            v.push(set(Kind::Button("Save…"), "save_copy", "Save a copy", "For another PC: what you set here, the shortcuts and the pinned apps. Not in it: your calendars, the weather's place, AI accounts, which tray icons show, the start button's picture, and what you chose for the clipboard history and updates.", "export backup transfer move another pc settings file"));
+            v.push(set(Kind::Button("Save…"), "save_look", "Save just the look", "Only the colours, the fonts, the corners and the glass, to give to somebody.", "export share theme colours fonts corners glass"));
+            v.push(set(Kind::Button("Load…"), "load_copy", "Load a copy", "Takes the place of what you set here; what the copy does not have stays as it is. Undo brings it all back.", "import restore backup transfer settings file theme"));
+            if !st.told.is_empty() {
+                v.push(Row::Told(st.told.clone()));
+            }
+            v.push(Row::Head("Put everything back"));
+            for (key, title, info) in [
+                ("reset_all", "Every setting", "All pages as they came. Pinned apps, calendars and accounts stay, and so does what Hull keeps. Undo brings it back."),
+                ("reset_own", "My own things too", "The same, and the pinned apps, the calendars and the added AI accounts go as well. Undo brings it back."),
+            ] {
+                let label = if st.ask_delete == Some(key) { "Really?" } else { "Put back" };
+                v.push(set(Kind::Button(label), key, title, info, "reset all everything defaults restore start over factory"));
+            }
             v
         }
     }

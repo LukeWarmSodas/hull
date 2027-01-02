@@ -186,7 +186,7 @@ The Settings window has twelve pages:
 | Shortcuts | The trackpad's taps and swipes, and every command's keys |
 | System | What Hull replaces, its own menu on the desktop, starting at sign-in, the `hull` command, restart and quit |
 | Privacy | What Hull keeps on this PC, what goes online and what Hull reads from Windows |
-| Updates and about | Updates, and the settings file |
+| Updates and about | Updates, the settings file, a copy for another PC, and everything put back |
 
 - **Search** (the field at the top, Ctrl+F, or just type) finds every setting, item, theme and shortcut, with its control
   right there.
@@ -235,6 +235,21 @@ can do this, not the portable zip or your own build.
 Before the installer runs, Hull puts a copy of itself aside (`%LOCALAPPDATA%\Hull\previous`), which waits for the new one. If
 that does not come up within 45 seconds, or dies or hangs in its first 20, the copy puts the old Hull back and starts it.
 A card and Settings then say so, and that version is not put in again by itself.
+
+**Your settings on another PC** (Settings > Updates and about > Settings file): **Save a copy** writes what you set, the
+shortcuts and the pinned apps to a file, and **Load a copy** puts such a file in the place of what is set there. Undo brings the
+old settings back.
+
+- **Not in a copy**: calendars (their addresses are secret), the weather's place, AI accounts, the names of programs in the tray,
+  the start button's picture, what you chose for the clipboard history and updates, and switches such as Airplane mode. They
+  stay as they are on the PC that loads it. The folder of your account is written as `%USERPROFILE%`.
+- **Save just the look** writes the colours, the fonts, the corners and the glass alone, to give to somebody.
+- **A copy is checked** like anything from elsewhere. Each value has to be one Hull knows; what is not, as from a newer Hull, is
+  left out and named under the button, and the rest loads. An older copy leaves what it does not have as it was. A pinned app
+  comes along when it is on this PC. Nothing named in the file is opened or started. A file with a mistake in how it is written
+  changes nothing, and Hull says which line.
+- **Put everything back** resets all pages together; your pinned apps, calendars and accounts stay. **My own things too**
+  takes those as well. Both ask once more (**Really?**), and Undo takes them back.
 
 `hull settings <page>` and `hull reset <page>` take the ids `layout`, `look`, `island`, `control`, `notifications`, `day`,
 `limits`, `tools`, `shortcuts`, `system`, `privacy` and `about`. Privacy has no reset of its own. A part of a page works too (`dock`, `topbar`, `items`, `weather`, `calendar`, `search`,

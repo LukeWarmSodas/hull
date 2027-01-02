@@ -8,6 +8,7 @@
 
 pub mod colour;
 mod board;
+mod copies;
 mod model;
 mod picture;
 mod place;
@@ -215,6 +216,8 @@ pub struct State {
     /// Saved clipboard entries, and how many of them are pinned; whether deleting them all was asked for once.
     copies: (usize, usize),
     ask_delete: Option<&'static str>,
+    /// What came of saving or loading a copy of the settings, when there is something to say.
+    told: String,
     privacy: privacy::Counts,
     fonts: Vec<String>,
     /// The command whose new shortcut is awaited, and what was said about the last one.
@@ -316,6 +319,7 @@ impl Settings {
                 tray_programs: Vec::new(),
                 copies: (0, 0),
                 ask_delete: None,
+                told: String::new(),
                 privacy: privacy::Counts::default(),
                 fonts: Vec::new(),
                 recording: None,
@@ -401,6 +405,7 @@ pub fn open() {
         let st = &mut a.settings;
         st.s.tray_programs = programs;
         st.s.ask_delete = None;
+        st.s.told.clear();
         let new = !st.s.pres.open;
         if new {
             let s = gdi::screen();
@@ -447,6 +452,7 @@ fn go(page: usize, dock: Option<bool>) {
     let programs = (page == P_LAYOUT).then(super::topbar::tray_programs);
     with(|s| {
         s.ask_delete = None;
+        s.told.clear();
         s.page = page.min(PAGES.len() - 1);
         if let Some(d) = dock {
             s.dock = d;
@@ -859,6 +865,15 @@ fn act(c: Ctl) {
                 let _ = std::process::Command::new("notepad.exe").arg(config::path()).spawn();
             } else if let Some(dir) = config::path().parent() {
                 let _ = crate::sys::apps::shell_execute(&dir.to_string_lossy(), None);
+            }
+        }
+        Ctl::Button(k @ ("save_copy" | "save_look")) => copies::save(k == "save_look"),
+        Ctl::Button("load_copy") => copies::load(),
+        Ctl::Button(k @ ("reset_all" | "reset_own")) => {
+            if asked == Some(k) {
+                copies::reset(k == "reset_own");
+            } else {
+                with(|s| s.ask_delete = Some(k));
             }
         }
         Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),

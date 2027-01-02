@@ -1119,7 +1119,11 @@ impl Config {
 
     /// Reads the subset of TOML described above. Pure.
     pub fn parse(text: &str) -> Config {
-        let mut c = Config::default();
+        Self::default().with_settings(text)
+    }
+
+    fn with_settings(mut self, text: &str) -> Config {
+        let c = &mut self;
         let mut section = String::new();
         let hexv = |s: &str| u32::from_str_radix(s.trim().trim_start_matches('#'), 16).ok().filter(|_| s.trim().trim_start_matches('#').len() == 6);
         for line in text.lines() {
@@ -1269,7 +1273,7 @@ impl Config {
         if c.dock_edge == c.bar_edge {
             c.bar_edge = c.dock_edge.opposite();
         }
-        c
+        self
     }
 }
 
@@ -1306,6 +1310,8 @@ fn parse_list(v: &str) -> Vec<String> {
     out.push(item);
     out.iter().map(|s| unquote(s)).filter(|s| !s.is_empty()).collect()
 }
+
+pub mod portable;
 
 fn strip_comment(line: &str) -> &str {
     let mut in_str = false;
