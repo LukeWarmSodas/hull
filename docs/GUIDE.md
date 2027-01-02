@@ -419,6 +419,9 @@ letters and the choice for apps, commands and settings pages, and for nothing el
 last used them, in `%LOCALAPPDATA%\Hull\chosen`, encrypted for your Windows account. Settings > Search and tools > Put what I
 choose first turns it off, and *Forget all* under it deletes what is there, at once.
 
+**The line at the foot** says what the keys do with the result that is chosen: Enter opens an app, goes to a window, pastes what
+was copied. Ctrl+Enter starts a program as administrator (Windows asks first), and shows a file in its folder.
+
 The box takes text as any other does: the arrows, Home and End move in it (with Shift they choose), Ctrl+A, C, X and V,
 a click, a drag, a double click on a word.
 

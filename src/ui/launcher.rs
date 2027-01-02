@@ -13,7 +13,8 @@
 //! The text box is Hull's own (no EDIT control, see `line`): the arrows, Home and End move in it (with Shift they choose),
 //! Ctrl+A, C, X and V do what they do everywhere, and so do a click, a drag and a double click.
 //!
-//! A right click (or Shift+F10) on an app or a file has the rest of what can be done with it. Files on the other disks are
+//! The line at the foot says what the keys do with the chosen result. Ctrl+Enter starts a program as administrator, and shows a
+//! file in its folder; a right click (or Shift+F10) on an app or a file has the rest of what can be done with it. Files on the other disks are
 //! asked of Windows' own index a moment after the typing stops, and come in below what was there. Nothing typed here leaves
 //! the PC unless the web's own row is chosen.
 //!
@@ -1015,17 +1016,54 @@ fn picture_source(e: &Entry) -> Option<String> {
     }
 }
 
-/// A right click, the menu key or Shift+F10: the rest of what can be done with an app or a file. `at`: where on the screen.
-fn menu_for(i: usize, at: (i32, i32)) {
-    use super::menu::{self, At, Entry as Row, Mark};
-    let Some(Item::Entry(e)) = with_app(|a| a.launcher.results.get(i).cloned()).flatten() else { return };
-    // Programs can be started with more rights; a Store app has no program of its own to name.
-    let program: Option<(String, String)> = match (&e.link, &e.target) {
+/// The program an entry starts, with its arguments, or the file it is. A Store app has no program of its own to name.
+fn program_of(e: &Entry) -> Option<(String, String)> {
+    match (&e.link, &e.target) {
         (_, apps::Target::Packaged(_)) => None,
         (Some(l), _) => Some(l.clone()),
         (None, apps::Target::Path(p)) => Some((p.clone(), String::new())),
         _ => None,
-    };
+    }
+}
+
+/// What Ctrl+Enter does with an entry.
+#[derive(Clone, Debug, PartialEq)]
+enum Other {
+    /// Starts this program, with these arguments, as administrator.
+    Admin(String, String),
+    /// Shows this file in its folder.
+    Folder(String),
+}
+
+/// What Ctrl+Enter does with a result (None: what Enter does). Pure.
+fn other_of(item: &Item) -> Option<Other> {
+    let Item::Entry(e) = item else { return None };
+    let (p, args) = program_of(e)?;
+    let runs = [".exe", ".bat", ".cmd", ".msi", ".com"].iter().any(|x| p.to_lowercase().ends_with(x));
+    match runs {
+        true => Some(Other::Admin(p, args)),
+        false => (!e.is_app).then_some(Other::Folder(p)),
+    }
+}
+
+/// Ctrl+Enter: as administrator, or the folder the file is in; what has neither is opened as by Enter.
+fn start_other() {
+    let item = with_app(|a| a.launcher.results.get(a.launcher.sel).filter(|_| a.launcher.open).cloned()).flatten();
+    let Some((item, other)) = item.and_then(|i| other_of(&i).map(|o| (i, o))) else { return start_selected(false) };
+    chosen(&item);
+    close();
+    match other {
+        Other::Admin(p, args) => super::opening::start(item.name(), super::opening::Want::of(&apps::Target::Path(p.clone())), move || apps::run_as(&p, &args, true)),
+        Other::Folder(p) => super::pins::show_in_folder(&p),
+    }
+}
+
+/// A right click, the menu key or Shift+F10: the rest of what can be done with an app or a file. `at`: where on the screen.
+fn menu_for(i: usize, at: (i32, i32)) {
+    use super::menu::{self, At, Entry as Row, Mark};
+    let Some(Item::Entry(e)) = with_app(|a| a.launcher.results.get(i).cloned()).flatten() else { return };
+    // Programs can be started with more rights.
+    let program = program_of(&e);
     let runs = program.as_ref().is_some_and(|(p, _)| [".exe", ".bat", ".cmd", ".msi", ".com"].iter().any(|x| p.to_lowercase().ends_with(x)));
     // What the dock keeps: a Store app's ID, or the program; of an app that has neither (a game's shortcut from Steam, a
     // console), the name "All apps" has for it (see `pins::is_program`).
@@ -1478,8 +1516,7 @@ fn paint(a: &mut App, part: Option<R>) {
     let lowest = begin + (l.tall.target() - INPUT_H - GAP - FOOT).clamp(0.0, ROW * ROWS as f32);
     // What is looked for in what was copied, to mark it there.
     let copied = if mode == Mode::Clipboard { look::lower(split(&query).1) } else { String::new() };
-    let rich = matches!(l.results.get(sel), Some(Item::Clip(e, _)) if e.body.is_rich());
-    let entry = matches!(l.results.get(sel), Some(Item::Entry(_)));
+    let all_keys = keys_for(mode, l.results.get(sel));
     let mut rows = Vec::new();
     let picture_ = |c: &mut draw::Canvas| {
         c.panel(panel.x, panel.y, panel.w, panel.h, corner);
@@ -1702,15 +1739,9 @@ fn paint(a: &mut App, part: Option<R>) {
             c.rrect(panel.right() - 7.5, turned(ty, th) + 2.0, 3.0, th - 4.0, 1.5, theme::fill_hover().alpha(2.0 * under * k.clamp(0.0, 1.0)));
         }
 
-        // Footer: the keys.
+        // Footer: the keys, for what is chosen.
         let fy = turned(M + h - FOOT, FOOT);
-        let keys: &[(&str, &str)] = match mode {
-            Mode::Clipboard if rich => &[("↵", "Paste"), ("Shift ↵", "Paste as plain text"), ("Ctrl C", "Copy"), ("Esc", "Close")],
-            Mode::Clipboard if n > 0 => &[("↑↓", "Move"), ("↵", "Paste"), ("Ctrl C", "Copy"), ("Esc", "Close")],
-            Mode::Add => &[("↵", "Add"), ("Esc", "Close")],
-            _ if entry => &[("↑↓", "Move"), ("↵", "Open"), ("Shift F10", "More"), ("Esc", "Close"), ("?", "Prefixes")],
-            _ => &[("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close"), ("?", "Prefixes")],
-        };
+        let keys = those_that_fit(&all_keys, panel.w - (EDGE + 8.0) * 2.0);
         c.push_clip(R::new(panel.x, turned(begin, h - INPUT_H), panel.w, h - INPUT_H));
         c.veiled(under, |c| keys_row(c, panel.x + EDGE + 8.0, fy, keys));
         c.pop_clip();
@@ -1748,6 +1779,58 @@ pub(super) fn keys_row(c: &mut draw::Canvas, mut x: f32, y: f32, keys: &[(&str, 
         c.text(label, x, y, w + 2.0, FOOT, &t);
         x += w + 16.0;
     }
+}
+
+/// The keys for the chosen result and what they do with it, and after them the ones that are the same for all.
+fn keys_for(mode: Mode, chosen: Option<&Item>) -> Vec<(&'static str, &'static str)> {
+    let mut v = Vec::new();
+    if let Some(item) = chosen {
+        v.push(("↵", match item {
+            Item::Entry(_) | Item::Page(..) => "Open",
+            Item::Cmd(_) => "Run",
+            Item::Eject(..) => "Eject",
+            Item::Calc(_) => "Copy",
+            Item::Clip(..) => "Paste",
+            Item::Window(..) => "Go to it",
+            Item::Theme(_) => "Use it",
+            Item::Prefix(_) => "Choose",
+            Item::Web(..) => "Open in the browser",
+            Item::Todo(_) | Item::Event(..) => "Add",
+            Item::Timer(..) => "Start",
+            Item::Place(..) => "Show",
+        }));
+        match (item, other_of(item)) {
+            (_, Some(Other::Admin(..))) => v.push(("Ctrl ↵", "As administrator")),
+            (_, Some(Other::Folder(_))) => v.push(("Ctrl ↵", "Show in folder")),
+            (Item::Clip(e, _), _) if e.body.is_rich() => v.push(("Shift ↵", "Paste as plain text")),
+            _ => {}
+        }
+        match item {
+            Item::Entry(_) => v.push(("Shift F10", "More")),
+            Item::Clip(..) => v.push(("Ctrl C", "Copy")),
+            _ => {}
+        }
+    }
+    v.push(("Esc", "Close"));
+    if !matches!(mode, Mode::Clipboard | Mode::Add | Mode::Help) {
+        v.push(("?", "Prefixes"));
+    }
+    if chosen.is_some() {
+        v.push(("↑↓", "Move"));
+    }
+    v
+}
+
+/// The first of these keys that `keys_row` has the room for, each of them whole.
+fn those_that_fit<'a>(keys: &'a [(&'a str, &'a str)], room: f32) -> &'a [(&'a str, &'a str)] {
+    let t = Text::new(11.5, theme::muted());
+    let mut wide = 0.0;
+    let n = keys.iter().take_while(|(k, label)| {
+        let end = wide + key_width(k) + 7.0 + draw::measure(label, &t);
+        wide = end + 16.0;
+        end <= room
+    });
+    &keys[..n.count()]
 }
 
 /// The shell's picture of a row (None: rows of its kind have none).
@@ -1862,6 +1945,60 @@ mod more_tests {
         assert!(names(&find(Mode::Commands, "screenshto")).iter().any(|n| n.starts_with("Screenshot")));
         // Less than anything that is found as typed.
         assert!(slip_of("Excel", "", "exel").unwrap() + 9 < 100);
+    }
+
+    /// An app that is a program, one from the Store, one the shell alone can start, a document and a program among the files.
+    fn kinds() -> [Item; 5] {
+        let e = |name: &str, target, is_app, link: Option<&str>| Item::Entry(Entry { name: name.into(), target, is_app, link: link.map(|p| (p.to_string(), "-x".to_string())) });
+        [
+            e("Notes", apps::Target::Shell("{6D809377-6AF0-444B-8957-A3773F02200E}\\n.exe".into()), true, Some("C:\\n.EXE")),
+            e("Calculator", apps::Target::Packaged("Pub.Calc!App".into()), true, None),
+            e("A game", apps::Target::Shell("steam".into()), true, None),
+            e("a.pdf", apps::Target::Path("C:\\a.pdf".into()), false, None),
+            e("setup.msi", apps::Target::Path("C:\\setup.msi".into()), false, None),
+        ]
+    }
+
+    #[test]
+    fn ctrl_enter_is_for_programs_and_files() {
+        let [notes, calc, game, pdf, setup] = kinds();
+        assert_eq!(other_of(&notes), Some(Other::Admin("C:\\n.EXE".into(), "-x".into())));
+        assert_eq!(other_of(&setup), Some(Other::Admin("C:\\setup.msi".into(), String::new())));
+        assert_eq!(other_of(&pdf), Some(Other::Folder("C:\\a.pdf".into())));
+        assert!([calc, game, Item::Calc("4".into())].iter().all(|i| other_of(i).is_none()));
+    }
+
+    #[test]
+    fn the_keys_are_those_of_what_is_chosen() {
+        let said = |mode, i: &Item| keys_for(mode, Some(i)).iter().map(|(k, l)| format!("{k} {l}")).collect::<Vec<_>>().join(", ");
+        let [notes, calc, _, pdf, _] = kinds();
+        let clip = Item::Clip(clip_store::entry(clip_store::Body::Text { text: "x".into(), rich: clip_store::Rich::new(Some(vec![1]), None) }), "x".into());
+        let window = Item::Window(HWND::default(), "x".into(), None);
+        assert_eq!(said(Mode::All, &notes), "↵ Open, Ctrl ↵ As administrator, Shift F10 More, Esc Close, ? Prefixes, ↑↓ Move");
+        assert_eq!(said(Mode::All, &calc), "↵ Open, Shift F10 More, Esc Close, ? Prefixes, ↑↓ Move");
+        assert_eq!(said(Mode::Files, &pdf), "↵ Open, Ctrl ↵ Show in folder, Shift F10 More, Esc Close, ? Prefixes, ↑↓ Move");
+        assert_eq!(said(Mode::Windows, &window), "↵ Go to it, Esc Close, ? Prefixes, ↑↓ Move");
+        assert_eq!(said(Mode::Clipboard, &clip), "↵ Paste, Shift ↵ Paste as plain text, Ctrl C Copy, Esc Close, ↑↓ Move");
+        // Nothing is found: nothing to do with it.
+        assert_eq!(keys_for(Mode::All, None), [("Esc", "Close"), ("?", "Prefixes")]);
+    }
+
+    #[test]
+    fn keys_that_do_not_fit_are_left_out() {
+        let _held = draw::tests::LOOK.lock();
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let all = keys_for(Mode::All, Some(&kinds()[0]));
+        let wide = |keys: &[(&str, &str)]| keys.iter().map(|(k, l)| key_width(k) + 7.0 + draw::measure(l, &Text::new(11.5, theme::muted())) + 16.0).sum::<f32>() - 16.0;
+        assert_eq!(those_that_fit(&all, 10_000.0).len(), all.len());
+        for room in [0.0, 60.0, 200.0, W - (EDGE + 8.0) * 2.0] {
+            let some = those_that_fit(&all, room);
+            assert!(some.is_empty() || wide(some) <= room, "{room}");
+            assert!(some.len() == all.len() || wide(&all[..some.len() + 1]) > room, "{room}: as many as there is room for");
+        }
+        // What belongs to the result always fits.
+        assert!(those_that_fit(&all, W - (EDGE + 8.0) * 2.0).len() >= 4);
     }
 
     #[test]
@@ -2020,6 +2157,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 0x28 => move_sel(1),
                 0x21 => move_sel(-(ROWS as isize)),
                 0x22 => move_sel(ROWS as isize),
+                0x0D if ctrl() => start_other(),
                 0x0D => start_selected(shift()),
                 0x5D => menu_of_selected(),
                 0x1B => close(),
