@@ -1972,11 +1972,13 @@ const GRAPH_STEP: f32 = 3.0;
 
 /// The places of the last readings in `r`, as many as it has room for, and where the first of them is. Pure.
 fn graph_line(r: R, values: &[f32]) -> (Vec<(f32, f32)>, f32) {
-    let room = (r.w / GRAPH_STEP) as usize + 1;
+    // The expanded graph has room for the whole two minutes. Keep the time scale fixed as it fills.
+    let room = ((r.w / GRAPH_STEP) as usize + 1).min(super::extras::READINGS);
+    let step = if room == super::extras::READINGS { r.w / (room - 1) as f32 } else { GRAPH_STEP };
     let last = &values[values.len().saturating_sub(room)..];
     // The whole width of the line stays inside.
     let (top, low) = (r.y + GRAPH_LINE / 2.0, r.bottom() - GRAPH_LINE / 2.0);
-    let x = |i: usize| r.right() - (last.len() - 1 - i) as f32 * GRAPH_STEP;
+    let x = |i: usize| (r.right() - (last.len() - 1 - i) as f32 * step).max(r.x);
     let p: Vec<(f32, f32)> = last.iter().enumerate().map(|(i, v)| (x(i), low + (top - low) * v.clamp(0.0, 1.0))).collect();
     let from = p.first().map_or(r.right(), |p| p.0);
     (p, if last.len() >= room { r.x } else { from })
@@ -2921,6 +2923,16 @@ pub mod tests {
         let (p, from) = graph_line(r, &[0.3; 60]);
         assert_eq!((p.len(), p[0].0, from), (15, 10.0, 10.0));
         assert_eq!(graph_line(r, &[]), (Vec::new(), 52.0));
+    }
+
+    #[test]
+    fn the_expanded_graph_keeps_the_same_two_minutes_as_it_fills() {
+        let r = R::new(8.0, 4.0, 298.0, 64.0);
+        let (full, _) = graph_line(r, &[0.5; super::super::extras::READINGS]);
+        let (new, _) = graph_line(r, &[0.5; 3]);
+        assert!((full[0].0 - r.x).abs() < 0.001);
+        assert_eq!(full.last().unwrap().0, r.right());
+        assert_eq!(new, &full[full.len() - 3..]);
     }
 
     #[test]

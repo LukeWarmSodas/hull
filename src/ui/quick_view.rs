@@ -752,19 +752,7 @@ fn graph(c: &mut draw::Canvas, r: R, g: &[f32]) {
     for k in [0.0, 0.5, 1.0] {
         c.rect(r.x, r.y + (r.h * k).round(), r.w, 1.0, theme::border());
     }
-    let step = r.w / (extras::READINGS - 1) as f32;
-    let line: Vec<(f32, f32)> = g.iter().rev().enumerate().map(|(i, v)| (r.right() - i as f32 * step, r.bottom() - v.clamp(0.0, 1.0) * r.h)).collect();
-    if line.len() > 1 {
-        for two in line.windows(2) {
-            let ((x1, y1), (x0, y0)) = (two[0], two[1]);
-            let n = (x1 - x0).ceil().max(1.0);
-            for i in 0..n as usize {
-                let y = y0 + (y1 - y0) * (i as f32 + 0.5) / n;
-                c.rect(x0 + (x1 - x0) * i as f32 / n, y, (x1 - x0) / n, r.bottom() - y, theme::accent().alpha(0.10));
-            }
-        }
-        c.polyline(&line, theme::accent(), 1.5);
-    }
+    c.graph(r, g, theme::accent());
 }
 
 /// A USB drive: its name over what is free or how it stands, and what can be done with it.
