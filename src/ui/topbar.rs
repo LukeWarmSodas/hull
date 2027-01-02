@@ -143,6 +143,8 @@ pub enum Hit {
     Extra(&'static str),
     /// Where dragged files wait (see `shelf`).
     Shelf,
+    /// The Recycle Bin (see `bin`).
+    Bin,
 }
 
 /// The control centre's controls that can sit on the bar (or the dock), and their icons.
@@ -170,6 +172,7 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
         Hit::Net | Hit::Sound | Hit::Battery => "status",
         Hit::Bell => "bell",
         Hit::Shelf => "shelf",
+        Hit::Bin => "bin",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
         Hit::Skip(_) => "media",
@@ -202,6 +205,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "status" => icon::CONTROLS,
         "bell" => icon::BELL,
         "shelf" => icon::SHELF,
+        "bin" => super::bin::picture(),
         "wifi" => icon::WIFI,
         "bluetooth" => icon::BLUETOOTH,
         "airplane" => icon::PLANE,
@@ -952,6 +956,10 @@ fn ctl_word(id: &str, cx: &Ctx) -> String {
         "color-picker" => "Colour".into(),
         "record" => "Record".into(),
         "lock" => "Lock".into(),
+        "bin" => match super::bin::holds().things {
+            0 => "Empty".into(),
+            n => n.to_string(),
+        },
         _ => config::BAR_ITEMS.iter().find(|b| b.0 == id).map(|b| b.1.to_string()).unwrap_or_default(),
     }
 }
@@ -1113,7 +1121,7 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "clock" if cx.on_dock => lines_width(cx) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
-        "search" | "desktop" => worded(item),
+        "search" | "desktop" | "bin" => worded(item),
         "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
             Some(m) if !m.title.is_empty() && v => cx.one(),
@@ -1452,6 +1460,11 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let at = if IN_PILL.with(|p| p.get()) { R::new(slot.x + if v { 3.0 } else { 1.0 }, slot.y + if v { 1.0 } else { 3.0 }, slot.w - if v { 6.0 } else { 2.0 }, slot.h - if v { 2.0 } else { 6.0 }) } else { slot };
             button(c, cx, slot, hv, pr, t.is_open(), |c| super::shelf::draw_item(c, at, t, rad, hv));
             hits.push((slot, Hit::Shelf));
+        }
+        "bin" => {
+            let (hv, pr) = is(Hit::Bin);
+            button(c, cx, slot, hv, pr, false, |c| with_word(c, cx, "bin", slot, |c, x| c.icon(super::bin::picture(), x, slot.cy(), 15.0, theme::text_2(), 1.7)));
+            hits.push((slot, Hit::Bin));
         }
         name => {
             let Some(id) = extras::ITEMS.iter().find(|i| **i == name).copied() else { return };
@@ -2061,6 +2074,7 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::Search | Hit::Start => ("Search".into(), "search"),
         Hit::Desktop => ("Show desktop".into(), "desktop"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
+        Hit::Bin => (format!("Recycle Bin\n{}", super::bin::holds().said()), ""),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
@@ -2139,6 +2153,7 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Hit::Clock if !right => super::calendar::toggle(),
         Hit::Search if !right => super::launcher::toggle(),
         Hit::Desktop => super::show_desktop(),
+        Hit::Bin => super::bin::open(),
         Hit::Ctl("volume" | "brightness" | "battery") if !right => super::quick::toggle(),
         Hit::Slide(_) => {}
         Hit::Live(id) => super::island::part_click(id),
@@ -2167,9 +2182,9 @@ fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
     .flatten()
 }
 
-/// Whether (`x`, `y`) in a bar's pixels is the shelf, which takes a drop.
+/// What at (`x`, `y`) in a bar's pixels takes a drop: the shelf, or the Recycle Bin.
 pub fn drop_at(bar: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(bar, x, y).map(|h| h.0).filter(|h| *h == Hit::Shelf)
+    hit_at(bar, x, y).map(|h| h.0).filter(|h| matches!(h, Hit::Shelf | Hit::Bin))
 }
 
 /// Something is being dragged over it, or not any more: lit as if hovered.

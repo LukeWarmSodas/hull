@@ -4,6 +4,7 @@ pub mod appbar;
 pub mod appbar_relay;
 pub mod apps;
 pub mod audio;
+pub mod bin;
 pub mod clip;
 pub mod clip_store;
 pub mod brightness;

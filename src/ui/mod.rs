@@ -22,6 +22,7 @@ pub mod anim;
 pub mod autohide;
 pub mod backdrop;
 pub mod calc;
+pub mod bin;
 pub mod calendar;
 pub mod capture;
 pub mod clipboard;
@@ -537,6 +538,7 @@ pub fn shutdown() {
     sys::desktops::stop();
     sys::power::keep_awake(false);
     sys::clip_store::flush();
+    bin::stop();
     sys::keys::uninstall();
     sys::desk_click::stop();
     drop(VOLUME.with(|v| v.take()));
@@ -1167,6 +1169,7 @@ pub fn apply_layout_change() {
             gdi::invalidate(v.hwnd);
         }
     });
+    bin::follow();
     island::refit();
     settings::refresh();
     redraw_all();
@@ -1242,6 +1245,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
     sys::keys::set_chords(&commands::taken(c, shell));
     apply_trackpad(c);
     desk_menu::follow(c);
+    bin::follow();
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
     with_app(|a| {

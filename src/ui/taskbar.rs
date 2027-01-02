@@ -1635,9 +1635,10 @@ pub fn shot_drag_end() {
     });
 }
 
-/// What is at (`x`, `y`) in a dock's pixels that takes a drop: an app's tile (a window's or a pinned app's), or the shelf.
+/// What is at (`x`, `y`) in a dock's pixels that takes a drop: an app's tile (a window's or a pinned app's), the shelf or the
+/// Recycle Bin.
 pub fn drop_at(dock: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(dock, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_) | Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf)))
+    hit_at(dock, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_) | Hit::Shelf | Hit::Item(super::topbar::Hit::Shelf | super::topbar::Hit::Bin)))
 }
 
 /// Files are being dragged over this tile of a dock (lit as if hovered), or off the tiles.
@@ -2558,6 +2559,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             super::on_key(wparam.0, lparam.0);
             LRESULT(0)
         }
+        super::bin::CHANGED => {
+            sys::bin::heard(wparam.0, lparam.0);
+            super::bin::look();
+            LRESULT(0)
+        }
         super::WM_HULL_MAILBOX => {
             on_mail();
             LRESULT(0)
@@ -2618,6 +2624,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         WM_DEVICECHANGE => {
             if wparam.0 == 7 {
                 super::quick::follow_status();
+                // A drive brings a Recycle Bin of its own.
+                super::bin::look();
             }
             LRESULT(1)
         }

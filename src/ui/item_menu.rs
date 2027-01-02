@@ -27,6 +27,13 @@ pub fn for_item(item: &str, at: Anchor) {
     if super::quick::Detail::of(id).is_some() || matches!(id, "status" | "battery" | "clock" | "island" | "bell" | "search" | "desktops" | "event") {
         e.push(Entry::item(1, super::topbar::icon_of(id), "Open"));
     }
+    if id == "bin" {
+        super::bin::look();
+        e.push(Entry::item(1, icon::FOLDER, "Open"));
+        if super::bin::holds().things > 0 {
+            e.push(Entry::item(7, icon::TRASH, "Empty"));
+        }
+    }
     if !uri.is_empty() {
         e.push(Entry::item(2, icon::SETTINGS, "Windows settings"));
     }
@@ -58,13 +65,15 @@ pub fn for_item(item: &str, at: Anchor) {
         Some(_) => "On the dock",
         None => "",
     };
-    menu::open((label.into(), place.into(), Some(Mark::Icon(super::topbar::icon_of(id)))), e, At::Bar(at), move |pick| match pick {
+    let place = if id == "bin" { super::bin::holds().said() } else { place.into() };
+    menu::open((label.into(), place, Some(Mark::Icon(super::topbar::icon_of(id)))), e, At::Bar(at), move |pick| match pick {
         1 => match id {
             "status" | "battery" => super::quick::toggle(),
             "clock" | "island" | "event" => super::calendar::toggle(),
             "bell" => super::notif::toggle_panel(),
             "search" => super::launcher::toggle(),
             "desktops" => super::overview::toggle(),
+            "bin" => super::bin::open(),
             _ => super::quick::toggle_detail(id),
         },
         2 => super::opening::uri(uri),
@@ -85,6 +94,7 @@ pub fn for_item(item: &str, at: Anchor) {
             config::update(|c| c.set_zone(id, None));
             super::apply_layout_change();
         }
+        7 => super::bin::ask_to_empty(at),
         n if n >= 10 => {
             if let Some(s) = config::sizes_offered(id).get(n as usize - 10) {
                 config::update(|c| c.set_item_size(id, *s));

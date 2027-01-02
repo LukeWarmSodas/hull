@@ -88,7 +88,7 @@ instant = false
 style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
-# Items: desktops, app, island, clock, search, desktop (Show desktop), media, tray, awake, control (the control centre), bell,
+# Items: desktops, app, island, clock, search, desktop (Show desktop), bin (Recycle Bin), media, tray, awake, control (the control centre), bell,
 # cpu, gpu, memory, disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
@@ -711,6 +711,15 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   rows. Small tiles have no room for two rows, nor has the top bar: there everything stays in one.
 - **Drag a tile** to reorder. **Drag files onto a tile**: held there a moment, its window comes forward; dropped, the
   files open in that app. A hidden dock comes out when something is dragged to its edge.
+
+## The Recycle Bin
+
+Add **Recycle Bin** in Settings > Layout, or with `hull items add bin dock.far_right`. A piece of paper sticks out
+when there is something in it. The medium size says how many. Click to open it or right-click and choose **Empty**,
+then **Delete for good** to confirm.
+
+Drop files or folders on it to put them in the bin. Ctrl+Z in Explorer undoes that. Windows asks before deleting
+something for good if it cannot go in the bin. Dragging a pinned tile here leaves it pinned.
 
 ## The shelf
 
