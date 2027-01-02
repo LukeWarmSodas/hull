@@ -999,7 +999,7 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
             c.card(r, round::CARD, false, 0.0);
             if v.drives.is_empty() {
                 // Only while the controls are arranged.
-                name_and_state(c, "USB drives", "Here while one is plugged in", R::new(r.x + 44.0, r.y, r.w - 52.0, r.h));
+                name_and_state(c, "USB drives", &[("Here while one is plugged in", state_text())], R::new(r.x + 44.0, r.y, r.w - 52.0, r.h));
                 c.icon(icon::USB, r.x + 24.0, r.cy(), 17.0, theme::text_2(), 1.7);
             }
             for i in 0..v.drives.len().min(MOST) {

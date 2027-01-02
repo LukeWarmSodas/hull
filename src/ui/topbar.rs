@@ -3323,7 +3323,7 @@ mod tests {
         let _held = draw::tests::LOOK.lock();
         let items = ["media".to_string(), "cpu".to_string()];
         let mut cx = on_bar(Edge::Top);
-        let play = |cx: &mut Ctx, title: &str| cx.media = Some(sys::media::Now { title: title.into(), playing: true, ..Default::default() });
+        let play = |cx: &mut Ctx, title: &str| cx.media = Some(crate::ui::playing::tests::playing(title, ""));
         play(&mut cx, "Short");
         let mut l = Lengths::default();
         assert!(!l.follow(&[&items], &mut cx, false), "the first time in its place");

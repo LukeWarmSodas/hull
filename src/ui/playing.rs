@@ -235,7 +235,7 @@ pub fn look_for_cover(post: impl Fn(String, Option<Arc<Image>>)) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn seen(song: &str, album: &str, print: Option<u64>) -> Seen {
@@ -264,7 +264,7 @@ mod tests {
         assert!(is_its_own(Some(&seen("a", "", None)), &seen("b", "", None), false));
     }
 
-    fn playing(title: &str, artist: &str) -> Song {
+    pub(in crate::ui) fn playing(title: &str, artist: &str) -> Song {
         Song { now: media::Now { title: title.into(), artist: artist.into(), playing: true, at: None }, cover: None, since: f64::MAX }
     }
 
