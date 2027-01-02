@@ -2956,11 +2956,6 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         // In front because the controller called it: the arrows work on it too.
         WM_KEYDOWN if super::pad::key(wparam.0 as u32) => LRESULT(0),
-        // Something was plugged in, or went: a controller, maybe.
-        WM_DEVICECHANGE => {
-            sys::gamepad::look();
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
         // WM_CLIPBOARDUPDATE: something was copied (clipboard history).
         0x031D => {
             super::clipboard::on_update();
@@ -3094,6 +3089,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         // A device came or went (DBT_DEVNODES_CHANGED), or a drive did or what is in it (DBT_DEVICEARRIVAL, ...REMOVECOMPLETE).
         WM_DEVICECHANGE => {
+            // A controller, maybe.
+            sys::gamepad::look();
             if wparam.0 == 7 {
                 super::quick::follow_status();
                 // A drive brings a Recycle Bin of its own.

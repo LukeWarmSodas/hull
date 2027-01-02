@@ -821,11 +821,11 @@ fn says(p: Place, session: bool, types: bool) -> Vec<Word> {
 }
 
 fn word_t() -> Text {
-    Text::new(12.5, theme::text()).w(500)
+    Text::body()
 }
 
 fn cap_t() -> Text {
-    Text::new(11.0, theme::text()).w(700).center()
+    Text::caption().selected(true).color(theme::text()).center()
 }
 
 fn cap_w(b: &str) -> f32 {
@@ -856,7 +856,7 @@ fn words(p: Place) {
     let looks = PLACE.get().map_or(0, |p| p.1);
     // Where the bars are, which may be farther in than their own edge (over a taskbar of Windows').
     let mut ends = [0, 0];
-    for (e, line, s) in [super::taskbar::main_line(), super::topbar::main_line()].into_iter().flatten() {
+    for (e, line, s) in [super::taskbar::line_on(&gdi::screen()), super::topbar::line_on(&gdi::screen())].into_iter().flatten() {
         // (One that is not there says nothing of use.)
         let real = |d: i32| if d > 0 && d < (s.bottom - s.top) / 4 { d } else { 0 };
         match e {

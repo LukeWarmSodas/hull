@@ -197,10 +197,10 @@ pub fn render(a: &mut App) {
             if set && here {
                 c.rrect_line(r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, round::CHIP, col.alpha(0.6), 1.5);
             }
-            let word = Text::new(12.5, col).w(600).center();
+            let word = Text::strong().color(col).center();
             let mut say = |s: &str, t: &Text| c.text(s, r.x, r.y, r.w, r.h, t);
             match key {
-                Key::Letter(l) => say(&if shift { upper(l) } else { l }.to_string(), &Text::new(16.0, col).w(500).center()),
+                Key::Letter(l) => say(&if shift { upper(l) } else { l }.to_string(), &Text::field().color(col).center()),
                 Key::Shift => say("Shift", &word),
                 Key::Signs => say(if signs { "abc" } else { "#+= ñ" }, &word),
                 Key::Space => say("Space", &word),
