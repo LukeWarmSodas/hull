@@ -49,6 +49,8 @@ const UPDATE_H: f32 = 48.0;
 const POWER_H: f32 = 36.0;
 /// A line in a large tile.
 const TILE_ROW: f32 = 30.0;
+/// A drive there, on two lines.
+const DRIVE_ROW: f32 = 42.0;
 /// The most lines in one.
 pub const MOST: usize = 4;
 
@@ -114,6 +116,13 @@ pub struct View {
     pub tells: Vec<(&'static str, Tell)>,
     pub load: sys::load::Load,
     pub graphs: [Vec<f32>; 4],
+    /// The programs that use the most, the pictures of the list that shows, and the one somebody is asked about ending.
+    pub programs: sys::programs::Lists,
+    pub program_pics: Vec<super::icons::Icon>,
+    pub ending: Option<String>,
+    /// The USB drives, and how it stands with one that was to be let go of, by its number.
+    pub drives: Vec<sys::eject::Drive>,
+    pub drive_news: Option<(u32, extras::LettingGo)>,
     pub weather: Option<sys::weather::Weather>,
     /// A timer is there (running or held).
     pub timer: bool,
@@ -181,6 +190,7 @@ fn height_of(id: &str, s: Size, lines: usize) -> f32 {
         (Size::Full, "limits") => 46.0 + 24.0 * n + 8.0,
         (Size::Full, "volume") => 40.0 + GAP + TILE_ROW * n.min(3.0) + 8.0,
         (Size::Full, "mixer") => 44.0 + 32.0 * 4.0 + 6.0,
+        (Size::Full, "usb") => DRIVE_ROW * n + 8.0,
         (Size::Full, _) => 48.0 + TILE_ROW * n + 6.0,
     }
 }
@@ -242,6 +252,7 @@ pub fn lines(v: &View, id: &str) -> Option<usize> {
             "power" => v.power.is_some(),
             "battery" => v.snap.battery.is_some(),
             "mic" => v.mic.is_some(),
+            "usb" => !v.drives.is_empty(),
             _ => true,
         };
     // No taller than its list; with an empty one there is a sentence, on two lines.
@@ -250,6 +261,7 @@ pub fn lines(v: &View, id: &str) -> Option<usize> {
         "todo" => v.todos.len(),
         "event" => v.events.len(),
         "volume" => v.sound.outputs.len(),
+        "usb" => v.drives.len().max(1),
         _ => MOST,
     };
     shows.then_some(if n == 0 { 2 } else { n.min(MOST) })
@@ -317,6 +329,7 @@ fn about(id: &str) -> &'static str {
         "event" => "What is next in your calendar",
         "todo" => "What is left to do",
         "limits" => "What is left of an AI plan",
+        "usb" => "Opens and ejects what is plugged in",
         _ => "",
     }
 }
@@ -434,6 +447,7 @@ fn brief(v: &View, id: &str, sp: &Spec) -> String {
         "accessibility" => "Accessible",
         "event" => "No events",
         "limits" => "AI limits",
+        "usb" => "USB",
         "disk" => "Disk",
         "gpu" => "Graphics",
         _ => sp.label,
@@ -463,7 +477,7 @@ pub fn about_now(v: &View, id: &str) -> String {
     let sub = match id {
         "battery" => v.snap.battery.and_then(|b| b.percent.map(|p| format!("{p}%, {}", b.left_said().unwrap_or(sp.sub.clone())))).unwrap_or(sp.sub),
         "keyboard" => v.layout.as_ref().map(|l| l.language.clone()).unwrap_or(sp.sub),
-        "limits" | "disk" | "network" | "memory" | "gpu" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
+        "limits" | "disk" | "network" | "memory" | "gpu" | "usb" => v.tell(id).map(|t| t.sub.clone()).unwrap_or(sp.sub),
         _ => sp.sub,
     };
     if sub.is_empty() { sp.label.into() } else { format!("{}: {sub}", sp.label) }
@@ -733,6 +747,96 @@ pub fn todo_click(l: &mut Line, f: R, x: f32) {
     l.click(x - w.x, w.w, &todo_t());
 }
 
+/// Two minutes of a reading: a line over its ground, the newest at the right.
+fn graph(c: &mut draw::Canvas, r: R, g: &[f32]) {
+    for k in [0.0, 0.5, 1.0] {
+        c.rect(r.x, r.y + (r.h * k).round(), r.w, 1.0, theme::border());
+    }
+    let step = r.w / (extras::READINGS - 1) as f32;
+    let line: Vec<(f32, f32)> = g.iter().rev().enumerate().map(|(i, v)| (r.right() - i as f32 * step, r.bottom() - v.clamp(0.0, 1.0) * r.h)).collect();
+    if line.len() > 1 {
+        for two in line.windows(2) {
+            let ((x1, y1), (x0, y0)) = (two[0], two[1]);
+            let n = (x1 - x0).ceil().max(1.0);
+            for i in 0..n as usize {
+                let y = y0 + (y1 - y0) * (i as f32 + 0.5) / n;
+                c.rect(x0 + (x1 - x0) * i as f32 / n, y, (x1 - x0) / n, r.bottom() - y, theme::accent().alpha(0.10));
+            }
+        }
+        c.polyline(&line, theme::accent(), 1.5);
+    }
+}
+
+/// A USB drive: its name over what is free or how it stands, and what can be done with it.
+fn drive_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Act)>) {
+    use super::extras::LettingGo;
+    let Some(d) = v.drives.get(i) else { return };
+    let news = v.drive_news.as_ref().filter(|n| n.0 == d.number).map(|n| &n.1);
+    c.icon(icon::USB, r.x + 20.0, r.cy(), 17.0, theme::text_2(), 1.7);
+    let mut x = r.right() - 6.0;
+    // Nothing can be asked of one that is being let go of; one that was may still be in, as a card.
+    let acts: &[(Act, &str)] = match news {
+        Some(LettingGo::Asked) => &[],
+        Some(LettingGo::Done) => &[(Act::Drive(i), "Open")],
+        _ => &[(Act::DriveEject(i), "Eject"), (Act::Drive(i), "Open")],
+    };
+    for &(act, label) in acts {
+        let b = R::new(x - 50.0, r.cy() - 13.0, 50.0, 26.0);
+        pill(c, v, act, label, b, false, false);
+        hits.push((b, act));
+        x = b.x - 6.0;
+    }
+    let (said, col) = match news {
+        Some(LettingGo::Asked) => ("Letting go of it…".to_string(), theme::muted()),
+        Some(LettingGo::Done) => ("Can be taken out".into(), theme::muted()),
+        Some(LettingGo::Not(why)) => (why.clone(), theme::low()),
+        None => (d.room(), theme::muted()),
+    };
+    let t = R::new(r.x + 40.0, r.y, x - r.x - 42.0, r.h);
+    c.text(&d.label(), t.x, t.cy() - 19.5, t.w, 20.0, &Text::new(12.5, theme::text()).w(600));
+    fitted(c, &said, R::new(t.x, t.cy() - 1.5, t.w, 20.0), state_text().color(col));
+}
+
+/// One of the programs that use the most: its picture, its name and how much. Somebody was asked whether it is to end: a button that
+/// does.
+fn program_row(c: &mut draw::Canvas, v: &View, list: usize, k: usize, r: R, hits: &mut Vec<(R, Act)>) {
+    use super::icons::Icon;
+    let all = &v.programs[list];
+    let Some(p) = all.get(k) else {
+        if k == 0 {
+            let said = if all.is_empty() && v.programs[2].is_empty() { "Reading…" } else { "Nothing uses it now" };
+            c.text(said, r.x + 12.0, r.y, r.w - 20.0, r.h, &Text::new(12.0, theme::muted()));
+        }
+        return;
+    };
+    let act = Act::Program(k);
+    let asked = v.ending.as_deref() == Some(p.path.as_str());
+    row_bg(c, r, v.hot(act), false);
+    let at = R::new(r.x + 9.0, r.cy() - 8.0, 16.0, 16.0);
+    match v.program_pics.get(k).cloned().unwrap_or(Icon::None) {
+        Icon::Ready(i) => c.picture(&i, at.x, at.y, at.w, 1.0),
+        Icon::Coming => c.rrect(at.x, at.y, at.w, at.h, 4.0, theme::fill()),
+        Icon::None => c.icon(icon::WINDOW, at.cx(), at.cy(), 14.0, theme::muted(), 1.7),
+    }
+    let b = R::new(r.right() - 76.0, r.cy() - 11.0, 70.0, 22.0);
+    let name = if asked { format!("End {}?", p.name) } else { p.name.clone() };
+    c.text(&name, r.x + 34.0, r.y, b.x - r.x - 40.0, r.h, &Text::new(12.0, theme::text()));
+    if asked {
+        pill(c, v, Act::ProgramEnd, "End it", b, false, true);
+        hits.push((b, Act::ProgramEnd));
+    } else {
+        let much = match list {
+            0 => format!("{:.1}%", p.cpu * 100.0),
+            1 => format!("{:.1}%", p.gpu * 100.0),
+            _ => sys::load::size(p.memory),
+        };
+        c.text(&much, b.x - 10.0, r.y, r.right() - 8.0 - b.x + 10.0, r.h, &Text::new(12.0, theme::text_2()).num().right());
+    }
+    if p.ends {
+        hits.push((r, act));
+    }
+}
+
 fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     let day = extras::day_said(e.start.div_euclid(sys::when::DAY), extras::now().div_euclid(sys::when::DAY));
     let when = if e.all_day { day } else { format!("{day} {}", sys::ics::time_said(e.start, config::get().clock_24h)) };
@@ -769,6 +873,12 @@ fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R, from: f32) {
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
     let m = R::new(r.x + from, r.cy() - 2.5, r.w - from - 66.0, 5.0);
     meter(c, m, w.used, notice.level());
+    // How far its time is: more used than that is more than its share.
+    if let Some(g) = w.gone(sys::limits::unix_now()) {
+        let x = (m.x + m.w * g).clamp(m.x + 1.0, m.right() - 1.0);
+        c.rrect(x - 2.0, m.y - 2.0, 4.0, m.h + 4.0, 2.0, theme::solid());
+        c.rrect(x - 0.75, m.y - 2.0, 1.5, m.h + 4.0, 0.75, theme::text_2());
+    }
     c.text(&extras::percent(w.used), m.right(), r.y, 34.0, r.h, &Text::new(11.5, notice.colour().unwrap_or(theme::text())).w(600).num().right());
     c.text(&resets, r.right() - 34.0, r.y, 34.0, r.h, &Text::new(10.5, theme::muted()).num().right());
 }
@@ -885,6 +995,17 @@ fn draw_control(c: &mut draw::Canvas, v: &View, p: &Placed, hits: &mut Vec<(R, A
         ("media", s) => media(c, v, r, s, hits),
         ("cpu" | "gpu" | "memory" | "disk" | "network", Size::Large) => load_tile(c, v, id, r, hits),
         ("weather" | "timer" | "todo" | "event" | "limits", Size::Full) => full_tile(c, v, id, r, hits),
+        ("usb", Size::Full) => {
+            c.card(r, round::CARD, false, 0.0);
+            if v.drives.is_empty() {
+                // Only while the controls are arranged.
+                name_and_state(c, "USB drives", "Here while one is plugged in", R::new(r.x + 44.0, r.y, r.w - 52.0, r.h));
+                c.icon(icon::USB, r.x + 24.0, r.cy(), 17.0, theme::text_2(), 1.7);
+            }
+            for i in 0..v.drives.len().min(MOST) {
+                drive_row(c, v, i, R::new(r.x + 4.0, r.y + 4.0 + i as f32 * DRIVE_ROW, r.w - 8.0, DRIVE_ROW), hits);
+            }
+        }
         ("mixer", Size::Full) => {
             c.card(r, round::CARD, false, 0.0);
             head_row(c, v, id, r, hits);
@@ -1264,8 +1385,12 @@ enum Row {
     Screen(usize),
     /// A reading: processor, graphics card, memory, network, then the disks.
     Meter(usize),
-    /// The weather now, and a day of it.
+    /// Two minutes of the one that is open, and the programs that use the most of it.
+    Graph(usize),
+    Program(usize, usize),
+    /// The weather now, the next hours, and a day of it.
     Sky,
+    Hours,
     Day(usize),
     Clock,
     Buttons,
@@ -1275,7 +1400,18 @@ enum Row {
     /// An account with an AI plan; then its limits from the second number on, as many as go on a line.
     Plan(usize),
     Limit(usize, usize),
+    /// Which limit of an account will not last.
+    Lasts(usize),
+    /// A USB drive.
+    Drive(usize),
 }
+
+/// The readings that open, as `View::sel` names them: the first three have a list of programs.
+pub const METERS: [&str; 4] = ["cpu", "gpu", "memory", "network"];
+
+/// The next hours: so many columns, each of so many hours.
+const HOURS: usize = 8;
+const HOURS_STEP: usize = 2;
 
 /// Between two accounts in the list of limits.
 const PLAN_GAP: f32 = 8.0;
@@ -1298,13 +1434,18 @@ fn row_h(v: &View, r: &Row) -> f32 {
         Row::Button(..) | Row::TodoDo => 36.0,
         Row::Screen(_) => 62.0,
         Row::Meter(_) => 32.0,
+        Row::Graph(_) => 66.0,
+        Row::Program(..) => 27.0,
         Row::Sky => 56.0,
+        Row::Hours => 86.0,
         Row::Day(_) => 28.0,
         Row::Clock => 82.0,
         Row::Buttons => 38.0,
         // A little air between two accounts.
         Row::Plan(a) => 24.0 + if *a > 0 { PLAN_GAP } else { 0.0 },
         Row::Limit(..) => 22.0,
+        Row::Lasts(_) => 19.0,
+        Row::Drive(_) => DRIVE_ROW,
         _ => 32.0,
     }
 }
@@ -1397,10 +1538,22 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
                 out.push(Row::Note("No screen here lets a program change its brightness. Some monitors have it switched off: look for DDC/CI in the monitor's own menu.".into()));
             }
         }
-        Detail::Load => out.extend((0..4 + v.load.disks.len()).map(Row::Meter)),
+        Detail::Load => {
+            for i in 0..4 + v.load.disks.len() {
+                out.push(Row::Meter(i));
+                if METERS.get(i).is_some_and(|m| v.sel.as_deref() == Some(m)) {
+                    out.push(Row::Graph(i));
+                    // Room for all of them from the start: nothing below moves as they come and go.
+                    out.extend((0..if i < 3 { sys::programs::MOST } else { 0 }).map(|k| Row::Program(i, k)));
+                }
+            }
+        }
         Detail::Weather => match &v.weather {
             Some(w) => {
                 out.push(Row::Sky);
+                if !w.next(extras::town_now(w), HOURS_STEP, HOURS).is_empty() {
+                    out.push(Row::Hours);
+                }
                 out.extend((0..w.days.len()).map(Row::Day));
             }
             None => {
@@ -1418,10 +1571,17 @@ fn rows(v: &View, d: Detail) -> Vec<Row> {
             }
             out.push(Row::TodoDo);
         }
+        Detail::Usb => {
+            out.extend((0..v.drives.len()).map(Row::Drive));
+            if v.drives.is_empty() {
+                out.push(Row::Note("No USB drive is in.".into()));
+            }
+        }
         Detail::Limits => {
             for (a, x) in v.limits.iter().enumerate() {
                 out.push(Row::Plan(a));
                 out.extend((0..x.windows.len()).step_by(limits_a_line(x, LIMITS_W)).map(|w| Row::Limit(a, w)));
+                out.extend(extras::lasts_said(x).map(|_| Row::Lasts(a)));
             }
             if v.limits.is_empty() {
                 out.push(Row::Note(match v.limit_waits {
@@ -1736,6 +1896,11 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             };
             let notice = extras::standing(["cpu", "gpu", "memory", "network"].get(*i).unwrap_or(&"disk"), part);
             let col = notice.level();
+            let open = METERS.get(*i).is_some_and(|m| v.sel.as_deref() == Some(m));
+            if *i < METERS.len() {
+                row_bg(c, r, v.hot(Act::Meter(*i)), open);
+                hits.push((r, Act::Meter(*i)));
+            }
             // All on one line: what it is, how much, its last minute, and the share.
             c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
             c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
@@ -1745,15 +1910,22 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, notice.colour().unwrap_or(theme::text())).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
+                // It is under it, larger.
+                Some(_) if open => {}
                 Some(g) => c.graph(m, &g, col),
                 None => meter(c, R::new(m.x, r.cy() - 3.0, m.w, 6.0), part, col),
             }
         }
+        Row::Graph(i) => {
+            let g = if *i == 3 { extras::scaled(&v.graphs[3]) } else { v.graphs[*i].clone() };
+            graph(c, R::new(r.x + 8.0, r.y + 6.0, r.w - 16.0, r.h - 14.0), &g);
+        }
+        Row::Program(list, k) => program_row(c, v, *list, *k, r, hits),
         Row::Sky => {
             let Some(w) = &v.weather else { return };
             // Now, where, and a pencil for another place: one line.
             let y = r.y + 24.0;
-            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 28.0, y, 34.0, theme::accent(), 1.4);
+            c.icon(extras::sky_icon(w.code, w.daylight), r.x + 28.0, y, 34.0, theme::text(), 1.4);
             let (now, t) = (format!("{}°", w.degrees), Text::new(28.0, theme::text()).w(600).num());
             c.text(&now, r.x + 54.0, y - 20.0, 90.0, 40.0, &t);
             let x = r.x + 54.0 + draw::measure(&now, &t) + 14.0;
@@ -1767,13 +1939,36 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.with_transform(press_scale(v, Act::Place), b.cx(), b.cy(), 0.0, 0.0, |c| c.icon(icon::PENCIL, b.cx(), b.cy(), 14.0, theme::text_2(), 1.7));
             hits.push((b, Act::Place));
         }
+        Row::Hours => {
+            let Some(w) = &v.weather else { return };
+            let h24 = config::get().clock_24h;
+            let col = r.w / HOURS as f32;
+            for (i, h) in w.next(extras::town_now(w), HOURS_STEP, HOURS).iter().enumerate() {
+                let x = r.x + i as f32 * col;
+                // The first is now, and says what the line above says.
+                let (said, code, daylight, degrees) = if i == 0 { ("Now".into(), w.code, w.daylight, w.degrees) } else { (extras::hour_said(h.at, h24), h.code, h.daylight, h.degrees) };
+                c.text(&said, x - 4.0, r.y, col + 8.0, 16.0, &Text::new(10.5, if i == 0 { theme::text_2() } else { theme::muted() }).w(500).num().center());
+                c.icon(extras::sky_icon(code, daylight), x + col / 2.0, r.y + 28.0, 17.0, theme::text_2(), 1.6);
+                c.text(&format!("{degrees}°"), x, r.y + 40.0, col, 18.0, &Text::new(12.5, theme::text()).w(600).num().center());
+                // No chance of rain is not worth a word.
+                if let Some(p) = h.rain.filter(|p| *p > 0) {
+                    c.text(&format!("{p}%"), x, r.y + 57.0, col, 15.0, &Text::new(10.5, theme::muted()).num().center());
+                }
+            }
+            c.rect(r.x + 10.0, r.bottom() - 5.0, r.w - 20.0, 1.0, theme::border());
+        }
         Row::Day(i) => {
-            let Some((d, first)) = v.weather.as_ref().and_then(|w| Some((w.days.get(*i)?, w.days.first()?.day))) else { return };
+            let Some((d, first, all)) = v.weather.as_ref().and_then(|w| Some((w.days.get(*i)?, w.days.first()?.day, w.range()?))) else { return };
             c.text(&extras::day_said(d.day, first), r.x + 10.0, r.y, 90.0, r.h, &Text::new(12.5, theme::text()).w(if *i == 0 { 600 } else { 400 }));
-            c.icon(extras::sky_icon(d.code, true), r.x + 114.0, r.cy(), 17.0, theme::text_2(), 1.6);
-            c.text(sys::weather::sky(d.code).1, r.x + 134.0, r.y, 100.0, r.h, &Text::new(11.5, theme::muted()));
-            c.text(&format!("{}°", d.high), r.right() - 82.0, r.y, 36.0, r.h, &Text::new(12.5, theme::text()).w(600).num().right());
-            c.text(&format!("{}°", d.low), r.right() - 44.0, r.y, 36.0, r.h, &Text::new(12.5, theme::muted()).num().right());
+            c.icon(extras::sky_icon(d.code, true), r.x + 100.0, r.cy(), 17.0, theme::text_2(), 1.6);
+            c.text(&format!("{}°", d.low), r.x + 116.0, r.y, 40.0, r.h, &Text::new(12.5, theme::muted()).num().right());
+            c.text(&format!("{}°", d.high), r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, theme::text()).w(600).num().right());
+            // From its lowest to its highest, on one scale for all the days.
+            let line = R::new(r.x + 166.0, r.cy() - 2.0, r.w - 166.0 - 52.0, 4.0);
+            let (a, b) = sys::weather::on_scale(d, all);
+            let w = (line.w * (b - a)).max(line.h);
+            c.rrect(line.x, line.y, line.w, line.h, 2.0, theme::fill_sel());
+            c.rrect((line.x + line.w * a).min(line.right() - w), line.y, w, line.h, 2.0, if *i == 0 { theme::accent() } else { theme::text_2().alpha(0.55) });
         }
         Row::Clock => {
             let t = v.tell("timer").cloned();
@@ -1784,6 +1979,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
         }
         Row::Buttons => timer_buttons(c, v, R::new(r.x, r.y + 5.0, r.w, 30.0), hits),
         Row::Todo(i) => todo_row(c, v, *i, r, hits),
+        Row::Drive(i) => drive_row(c, v, *i, r, hits),
         Row::Plan(a) => {
             let Some(p) = v.limits.get(*a) else { return };
             let r = if *a > 0 { R::new(r.x, r.y + PLAN_GAP, r.w, r.h - PLAN_GAP) } else { r };
@@ -1800,6 +1996,10 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             // Below each other, the meters start in one line.
             let from = if n == 1 { p.windows.iter().map(limit_name_w).fold(0.0, f32::max) } else { 0.0 };
             limit_pair(c, some, R::new(r.x + 8.0, r.y, r.w - 16.0, r.h), from);
+        }
+        Row::Lasts(a) => {
+            let said = v.limits.get(*a).and_then(extras::lasts_said).unwrap_or_default();
+            c.text(&said, r.x + 8.0, r.y, r.w - 16.0, r.h - 2.0, &Text::new(11.5, theme::text_2()).num());
         }
         Row::Lay(i) => {
             let Some(l) = v.layouts.get(*i) else { return };
@@ -2095,6 +2295,98 @@ mod tests {
         s.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A control centre with nothing in it.
+    fn bare() -> View {
+        View {
+            snap: Snapshot::default(),
+            vol: None,
+            bright: None,
+            media: None,
+            title_t: f64::MAX,
+            title_over: Default::default(),
+            art: None,
+            power: None,
+            power_x: 0.0,
+            power_open: false,
+            armed: None,
+            hover: None,
+            pressed: None,
+            on: Vec::new(),
+            controls: Vec::new(),
+            page: 0,
+            editing: false,
+            dragging: None,
+            target: None,
+            nets: None,
+            sel: None,
+            busy: None,
+            busy_dev: None,
+            scanning: false,
+            retype: None,
+            error: None,
+            password: String::new(),
+            reveal: false,
+            devices: None,
+            found: Vec::new(),
+            looking: false,
+            pin: None,
+            sound: Default::default(),
+            pics: Vec::new(),
+            mic: None,
+            projection: None,
+            screens: 1,
+            layouts: Vec::new(),
+            layout: None,
+            hotspot: None,
+            scroll: 0.0,
+            room: f32::MAX,
+            alone: false,
+            side_scroll: 0.0,
+            hiding: false,
+            lights: Vec::new(),
+            tells: Vec::new(),
+            load: Default::default(),
+            graphs: Default::default(),
+            programs: Default::default(),
+            program_pics: Vec::new(),
+            ending: None,
+            drives: Vec::new(),
+            drive_news: None,
+            weather: None,
+            timer: false,
+            todos: Vec::new(),
+            edit: None,
+            events: Vec::new(),
+            limits: Vec::new(),
+            limit_emails: false,
+            limits_busy: false,
+            limit_waits: None,
+            update: None,
+        }
+    }
+
+    /// The weather with `hours` hours from now on.
+    fn weather(hours: i64) -> sys::weather::Weather {
+        use sys::weather::{Day, Hour, Weather};
+        let now = extras::town_now(&Weather::default());
+        let (hour, today) = (now - now.rem_euclid(60), now.div_euclid(1440));
+        let codes = [0, 2, 3, 61, 71, 95];
+        Weather {
+            degrees: -4,
+            code: 2,
+            daylight: true,
+            days: (0..6).map(|i| Day { day: today + i, code: codes[i as usize], low: [-6, -12, -3, 0, 4, 2][i as usize], high: [-2, -5, 3, 9, 11, 2][i as usize] }).collect(),
+            hours: (0..hours).map(|i| Hour { at: hour + i * 60, degrees: -4 - i as i32 / 2, code: codes[(i / 4) as usize % 6], daylight: i < 6, rain: Some((i * 5 % 101) as u8) }).collect(),
+            ahead: 0,
+        }
+    }
+
+    #[test]
+    fn the_weather_says_what_there_is_without_the_hours() {
+        let of = |hours| rows(&View { weather: Some(weather(hours)), ..bare() }, Detail::Weather).iter().filter(|r| matches!(r, Row::Sky | Row::Day(_) | Row::Hours)).count();
+        assert_eq!((of(0), of(36)), (7, 8));
+    }
+
     #[test]
     fn controls_flow_on_four_columns() {
         let e = v(&["wifi:m", "airplane", "dnd", "volume", "dark:s", "bluetooth:m", "awake:m"]);
@@ -2111,6 +2403,19 @@ mod tests {
     }
 
     #[test]
+    fn usb_drives_take_room_only_while_one_is_in() {
+        let e = v(&["volume", "usb"]);
+        let of = |n: usize, editing| {
+            let v = View { drives: vec![Default::default(); n], editing, ..bare() };
+            layout(&e, 0, 0.0, 0.0, 308.0, |id| lines(&v, id)).1
+        };
+        let volume = layout(&v(&["volume"]), 0, 0.0, 0.0, 308.0, |_| Some(MOST)).1;
+        assert_eq!(of(0, false), volume);
+        // A line for each, as many as a tile has; the rest are on its page. Arranged, it can be taken hold of without one.
+        assert_eq!([of(1, false), of(2, false), of(9, false), of(0, true)].map(|y| y - volume - GAP - 8.0), [1.0, 2.0, 4.0, 1.0].map(|n| n * DRIVE_ROW));
+    }
+
+    #[test]
     fn limits_with_long_names_have_a_line_each() {
         // Another test changes the size of all text.
         let _held = draw::tests::LOOK.lock();
@@ -2123,7 +2428,7 @@ mod tests {
             name: String::new(),
             email: String::new(),
             plan: String::new(),
-            windows: labels.iter().map(|l| sys::limits::Window { label: l.to_string(), used: 0.5, resets: None }).collect(),
+            windows: labels.iter().map(|l| sys::limits::Window { label: l.to_string(), used: 0.5, ..Default::default() }).collect(),
         };
         // In the list, and in the big tile.
         for w in [LIMITS_W, INNER - 44.0] {
@@ -2164,5 +2469,13 @@ mod tests {
         // A drop: before the control it is left of, or at the page's end.
         assert_eq!(place_for(&p, 4, 0.0, 10.0), 2);
         assert_eq!(place_for(&p, 4, 300.0, 10.0), 4);
+    }
+
+    #[test]
+    fn a_reading_that_is_open_has_room_for_its_programs() {
+        let v = |sel: &str| View { sel: Some(sel.into()), ..bare() };
+        let of = |sel: &str| rows(&v(sel), Detail::Load).iter().filter(|r| matches!(r, Row::Graph(_) | Row::Program(..))).count();
+        // Also before there is one, so that nothing moves as they come. The network has its graph alone, a disk nothing.
+        assert_eq!(["cpu", "gpu", "memory", "network", "disk", ""].map(of), [6, 6, 6, 1, 0, 0]);
     }
 }

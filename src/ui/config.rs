@@ -77,6 +77,8 @@ pub struct Config {
     // [limits]
     /// Whose plan it is: the whole address, or only its beginning.
     pub limit_emails: bool,
+    /// A notification when one is nearly used up, and when it is back.
+    pub limit_notes: bool,
     /// More folders of Codex and Claude Code, for more accounts; and accounts that are not to show.
     pub limit_folders: Vec<String>,
     pub limits_off: Vec<String>,
@@ -303,7 +305,7 @@ pub const GESTURES: [(&str, &str); 15] = [
 ];
 
 /// Everything the top bar and the dock can show. The last ones are the control centre's controls, dragged out of it.
-pub const BAR_ITEMS: [(&str, &str); 42] = [
+pub const BAR_ITEMS: [(&str, &str); 43] = [
     ("desktops", "Desktops"),
     ("app", "App in front"),
     ("island", "Island (what goes on now)"),
@@ -347,11 +349,12 @@ pub const BAR_ITEMS: [(&str, &str); 42] = [
     ("todo", "To-do list"),
     ("in-use", "Microphone and camera in use"),
     ("limits", "AI plan limits"),
+    ("usb", "USB drives"),
 ];
 
 /// The sizes an item can have on the bar and the dock, the first being how it comes: small is its picture alone, medium adds the
 /// number or word that matters, large says it in full. Those not here have one.
-pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
+pub const ITEM_SIZES: [(&str, &[Size]); 35] = [
     ("clock", SM),
     ("media", MSL),
     ("wifi", SM),
@@ -386,6 +389,7 @@ pub const ITEM_SIZES: [(&str, &[Size]); 34] = [
     ("todo", MSL),
     ("in-use", SM),
     ("limits", MSL),
+    ("usb", MSL),
 ];
 
 const SML: &[Size] = &[Size::Small, Size::Medium, Size::Large];
@@ -482,7 +486,7 @@ const LM: &[Size] = &[Size::Large, Size::Medium];
 
 const MF: &[Size] = &[Size::Medium, Size::Small, Size::Full];
 
-pub const CONTROLS: [Control; 34] = [
+pub const CONTROLS: [Control; 35] = [
     ctl("wifi", "Wi-Fi", SMF),
     ctl("bluetooth", "Bluetooth", SMF),
     ctl("airplane", "Airplane", SM),
@@ -517,11 +521,12 @@ pub const CONTROLS: [Control; 34] = [
     ctl("event", "Next event", MF),
     ctl("todo", "To-do list", MF),
     ctl("limits", "AI limits", MF),
+    ctl("usb", "USB drives", &[Size::Full, Size::Medium, Size::Small]),
 ];
 
 /// What the control centre shows at first: the everyday controls on one page, the rest on a second.
-const CONTROLS_AT_FIRST: [&str; 21] = [
-    "wifi:m", "bluetooth:m", "airplane", "dnd", "dark:s", "awake:s", "power", "brightness", "volume", "media", "|", "mixer", "battery", "project", "cast", "keyboard", "hotspot", "mic", "screenshot", "record", "lock",
+const CONTROLS_AT_FIRST: [&str; 22] = [
+    "wifi:m", "bluetooth:m", "airplane", "dnd", "dark:s", "awake:s", "power", "brightness", "volume", "media", "usb", "|", "mixer", "battery", "project", "cast", "keyboard", "hotspot", "mic", "screenshot", "record", "lock",
 ];
 
 /// Where a new page of controls begins.
@@ -611,6 +616,7 @@ impl Default for Config {
             calendars: Vec::new(),
             remind: 10,
             limit_emails: false,
+            limit_notes: false,
             limit_folders: Vec::new(),
             limits_off: Vec::new(),
             dock_attention: true,
@@ -776,7 +782,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.remind = d.remind;
         }
         // The accounts stay, as pinned apps do.
-        "limits" => c.limit_emails = d.limit_emails,
+        "limits" => (c.limit_emails, c.limit_notes) = (d.limit_emails, d.limit_notes),
         "tools" | "search" | "clipboard" | "picker" => {
             c.search_everywhere = d.search_everywhere;
             c.search_web = d.search_web;
@@ -1021,6 +1027,7 @@ impl Config {
         o += "\n[calendar]\n";
         o += &format!("calendars = {}   # .ics files or https addresses, only read\nremind = {}   # minutes before an event; 0: never\n", l(&self.calendars), self.remind);
         o += "\n[limits]\n";
+        o += &format!("tell = {}   # true: a notification when a limit is nearly used up, and when it is back\n", b(self.limit_notes));
         o += &format!("emails = {}   # true: whole addresses, not only how they begin\nfolders = {}   # more accounts: other folders of Codex or Claude Code\noff = {}   # accounts taken away\n", b(self.limit_emails), l(&self.limit_folders), l(&self.limits_off));
         o += "\n[dock]\n";
         o += &format!("auto_hide = {}\nhide_for_windows = {}   # with auto_hide, true: it stays out until a window lies where it is\n", b(self.dock_auto_hide), b(self.dock_hide_for_windows));
@@ -1248,6 +1255,7 @@ impl Config {
                 ("calendar", "calendars") => c.calendars = arr(),
                 ("calendar", "remind") => c.remind = v.parse::<u32>().unwrap_or(10).min(1440),
                 ("limits", "emails") => c.limit_emails = flag(),
+                ("limits", "tell") => c.limit_notes = flag(),
                 ("limits", "folders") => c.limit_folders = arr(),
                 ("limits", "off") => c.limits_off = arr(),
                 ("dock", "attention") => c.dock_attention = flag(),
@@ -1326,6 +1334,12 @@ impl Config {
                     tidy_pages(&mut c.controls);
                     // Every control there was before pages and sizes, untouched: the new ones come in on a second page.
                     if c.controls.iter().map(|s| s.as_str()).eq(["wifi", "bluetooth", "airplane", "dnd", "dark", "awake", "nightlight", "hullsettings", "power", "brightness", "volume", "media"]) {
+                        c.controls = Config::default().controls;
+                    }
+                    // So do the USB drives where nothing was arranged. A file that names them among the controls was written by a
+                    // Hull that had them: who took them away does not get them back.
+                    let knew = text.lines().any(|l| l.trim_start().starts_with("# wifi, ") && l.split(", ").any(|c| c.trim() == "usb"));
+                    if !knew && c.controls.iter().map(|s| s.as_str()).eq(CONTROLS_AT_FIRST.into_iter().filter(|c| *c != "usb")) {
                         c.controls = Config::default().controls;
                     }
                 }
@@ -1692,6 +1706,7 @@ mod tests {
         (c.weather_place, c.weather_at, c.fahrenheit) = ("São Paulo".into(), "-23.5500,-46.6300".into(), true);
         c.reverse_levels = true;
         (c.calendars, c.remind) = (vec!["https://a.example/b.ics".into(), r"C:\x\y.ics".into()], 0);
+        c.limit_notes = true;
         (c.limit_emails, c.limit_folders, c.limits_off) = (true, vec![r"C:\x\.codex-work".into()], vec!["codex".into()]);
         assert_eq!(Config::parse(&c.to_toml()), c);
     }
@@ -1822,6 +1837,22 @@ mod tests {
         for e in Config::default().controls {
             assert!(e == PAGE || control_entry(&e).is_some(), "{e}");
         }
+    }
+
+    #[test]
+    fn usb_drives_come_to_an_untouched_control_centre_once() {
+        let without = |c: &mut Config| c.controls.retain(|e| e != "usb");
+        let mut c = Config::default();
+        assert_eq!(Config::parse(&c.to_toml()).controls, c.controls);
+        without(&mut c);
+        let taken = c.to_toml();
+        assert_eq!(Config::parse(&taken).controls, c.controls, "taken away here");
+        // As a Hull before them wrote it.
+        let old = taken.replace(", usb\n", "\n");
+        assert!(old != taken && Config::parse(&old).controls == Config::default().controls);
+        // Arranged: nothing comes in by itself.
+        c.controls.retain(|e| e != "cast");
+        assert_eq!(Config::parse(&c.to_toml().replace(", usb\n", "\n")).controls, c.controls);
     }
 
     #[test]

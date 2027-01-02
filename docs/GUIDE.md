@@ -95,7 +95,7 @@ style = "islands"        # islands | floating | hanging | bar | clear
 size = "medium"          # small | medium | large
 edge = "top"             # top | bottom | left | right
 # Items: desktops, app, island, clock, search, media, tray, awake, control (the control centre), bell, cpu, gpu, memory,
-# disk, network, battery, weather, timer, event, todo, in-use, limits, and most of the control centre's controls
+# disk, network, battery, weather, timer, event, todo, in-use, limits, usb, and most of the control centre's controls
 left = ["desktops", "app"]
 center = ["island"]
 right = ["tray", "awake", "control", "bell"]
@@ -131,6 +131,7 @@ calendars = []           # .ics files or https addresses, only read
 remind = 10              # minutes before an appointment; 0: never
 
 [limits]
+tell = false             # true: a notification when a limit is nearly used up, and when it is back
 emails = false           # true: whole addresses of AI accounts, not only how they begin
 folders = []             # more accounts: other folders of Codex or Claude Code
 off = []                 # accounts taken away
@@ -324,13 +325,25 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 
 | Item | What it tells |
 |---|---|
-| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's |
-| Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else |
+| Processor, Graphics card, Memory, Disk space, Network | Read every two seconds while one of them shows (disks every half minute). The page has a graph of two minutes and every disk, the processor's speed in GHz and how much memory is free. Rest on an item for the same: "12%, 3.42 GHz", "10.0 GB of 16.0 GB" and "6.0 GB free". The graphics card says what Task Manager says: how busy its busiest part is (3D, video and so on), and with several cards the busiest one's. A click on a reading opens it: a larger graph, and for the processor, the graphics card and the memory the five programs that use the most (see below) |
+| Weather | From [Open-Meteo](https://open-meteo.com/), every half hour, once you name a town (Settings, or `weather Lisbon` in the search). It is told the place and nothing else. Its page has the next 16 hours by the town's own clock, two to a column, each with the chance of rain when there is one, and six days, each a line from its lowest to its highest on one scale |
 | Timer | `timer 25 tea` in the search, `hull timer 25 tea`, or its page. It goes on while the PC sleeps and while Hull starts again. When it is over, a button gives it 5 more minutes |
 | To-do list | `+ send the invoice` in the search. The pencil, a right click or F2 changes one where it stands. Kept in `%LOCALAPPDATA%\Hull\plans.json` |
 | Next event | Hull's own (`+ dentist tomorrow 15:00`) and those of calendars you add. The clock's calendar shows them by day |
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
-| AI limits | How much of a plan is used (see below) |
+| USB drives | How much is free on the USB drive that is in, or how many are in. Without one it takes no room. Its page is the same as in the control centre (see there) |
+| AI limits | How much of a plan is used, and when it will not last, in how long it is used up (see below) |
+
+**Now playing** is the song's cover, and beside it the title and who plays it: two lines on the dock, one on the bar, and only
+the cover in the small size and at a side of the screen. The large size adds buttons for the song before, pause and the next
+one. A click anywhere else on it pauses and plays; the sign for that lies over the cover under the pointer, and while it is
+paused. A title too long for its place runs to its end once. A song without a cover has a plain picture. When a program still
+shows the cover of the song before, Hull waits a moment and shows the plain one until then.
+
+**Which programs use the most** is read only while one of those lists is open: every two seconds, all processes of a program
+together, counted as Task Manager does. Two that use about the same keep their places. Right-click one to end it: a button in
+its row asks once more, for four seconds. What it has not saved is lost. It is not offered for Hull, for what lies in Windows'
+folder (Explorer, the command prompt), for services and for other users' programs, and an app that runs as administrator says no.
 
 **Calendars** are only read, from an `.ics` file or an https address (Google Calendar: Settings, your calendar, "Secret address
 in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood, and so is the address of a video call in an event's place, its text or its
@@ -357,6 +370,13 @@ Claude Code, Codex and Antigravity tell Hull themselves; it reads no key.
 The limits are asked for anew each time their panel or their page in Settings opens, and by the button in the panel.
 Claude Code answers that itself, signed in as it is, without a model: nothing of the plan is used. Codex cannot be
 asked this way; what it last wrote is read again. Nor is Antigravity: its limits are those that came with its last answer.
+
+**Whether it lasts**: a mark on each line shows how much of the limit's time is over, so a line past its mark is used faster than
+time goes. When a limit will be used up before it starts over, if it goes on as it did so far, the panel, the item and its tip
+say in about how long ("5 h: used up in about 35 min"); while it will last, nothing is said. There is no such guess in the first
+twentieth of a limit's time, nor from numbers older than that (a quarter of an hour for five hours). It needs how long a limit
+runs, which Claude Code and Codex tell and Antigravity does not. **Tell me when one is nearly used up** (Settings, off at first)
+sends a notification at 90% and one when the limit is back; nobody is asked more often for it.
 
 Accounts are added and removed in Settings, under **AI limits**. Each shows its company's logo, how its email address begins
 (the eye in the panel shows all of it) and its plan.
@@ -390,6 +410,7 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   `notify = ["hull", "agent"]`.
 - **Anything else** can write a file into `%LOCALAPPDATA%\Hull\limits`, such as
   `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200}]}`. **Make a file** puts an example there.
+  With `"resets_at"` (seconds since 1970, or a day) and `"minutes"`, how long it runs, it has the mark and the guess too.
 
 ## Names and keys
 
@@ -417,6 +438,10 @@ Accounts are added and removed in Settings, under **AI limits**. Each shows its 
   while the control centre is open. Windows lists networks only when its location
   setting allows desktop apps.
 - **Bluetooth**: scan, pair, connect, disconnect, forget. Connecting works for audio devices; others connect when used.
+- **USB drives**: while a USB stick, an external disk or a memory card is in, there is a line for each, with how much is free,
+  *Open* and *Eject*. They come and go as the drives do, within a second or two, and without one nothing is there and no room
+  is taken. When something on a drive is still in use, its line says so, and it stays in. A disk that is built in, and the one
+  Windows runs from, is never offered. A control centre you arranged yourself has it among the hidden controls: the pencil.
 - Also: app volumes and the output device, project, cast, keyboard layout, hotspot, microphone, screenshot, screen
   recording, colour picker, lock, battery, accessibility.
 - Right-click a control for its Windows settings page and its other choices.
@@ -483,7 +508,7 @@ Type a part of the name in the search, or give one a shortcut in Settings > Shor
 |---|---|
 | Force quit the app in front | Ends the program at once; what it has not saved is lost, so it wants Enter (or its shortcut) twice. Of the file manager only the window closes. An app that runs as administrator cannot be ended this way |
 | Switch sound output | The next of your speakers and headphones, in turn |
-| Eject a USB drive | Windows finishes writing and lets go of the drive, or Hull says that something on it is in use. With several in, the search lists them; `eject` and `usb` list them too |
+| Eject a USB drive | A USB drive or a memory card: Windows finishes writing and lets go of the drive, or Hull says that something on it is in use. With several in, the search lists them; `eject` and `usb` list them too |
 | Screenshot to text | Draw a box around some text: it is on the clipboard. Windows' own text recognition reads it on your PC, in the languages you have installed; no picture is kept. Esc or a right click leaves it |
 
 ## Search prefixes

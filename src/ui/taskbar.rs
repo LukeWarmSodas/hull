@@ -1492,7 +1492,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         v.surf.keep_on(super::screens::bounds(if vi == 0 { gdi::screen() } else { monitor }, off));
         v.surf.present(x - grown.0, y - grown.1, 1.0);
     }
-    if moving {
+    if moving || !v.hidden_for_fullscreen && super::playing::runs_on(hwnd) {
         anim::frame(hwnd);
     } else if v.lights.moving() {
         anim::frame_light(hwnd);
@@ -2661,10 +2661,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             super::itemdrag::let_go();
             LRESULT(0)
         }
-        // A device came or went (DBT_DEVNODES_CHANGED).
+        // A device came or went (DBT_DEVNODES_CHANGED), or a drive did or what is in it (DBT_DEVICEARRIVAL, ...REMOVECOMPLETE).
         WM_DEVICECHANGE => {
             if wparam.0 == 7 {
                 super::quick::follow_status();
+            }
+            if matches!(wparam.0, 7 | 0x8000 | 0x8004) {
+                super::extras::drives_changed();
             }
             LRESULT(1)
         }

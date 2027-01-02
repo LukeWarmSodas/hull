@@ -232,6 +232,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "todo" => icon::TODO,
         "in-use" => icon::SHIELD,
         "limits" => icon::GAUGE,
+        "usb" => icon::USB,
         _ => icon::SLIDERS,
     }
 }
@@ -687,7 +688,7 @@ pub struct Ctx {
     count: usize,
     vol: Option<sys::audio::Volume>,
     status: Option<super::quick::Snapshot>,
-    media: Option<sys::media::Now>,
+    media: Option<super::playing::Song>,
     launcher_open: bool,
     clock: String,
     /// How far items give way because there is no room for them (0 to 2).
@@ -850,10 +851,6 @@ fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> 
         Some(_) if vertical => one + 14.0,
         Some(p) => 34.0 + number_room("battery", &format!("{p}%"), WORDS) + 8.0,
     }
-}
-
-fn media_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500)
 }
 
 /// The time (and the date under it), a line each, for the dock and the side edges: text, size, strong.
@@ -1034,14 +1031,15 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
         return if t.value.is_empty() { cx.one() } else { cx.one() + 14.0 };
     }
     let head = 30.0 + if t.value.is_empty() { 0.0 } else { number_room(id, &t.value, WORDS) + 10.0 };
-    if size == Size::Medium {
-        return head;
-    }
     let full = draw::measure(&t.full, &more_t()).min(LONG);
+    if size == Size::Medium {
+        // That a plan will not last is worth the room in this size too.
+        return if id == "limits" && !t.full.is_empty() { head + full + 6.0 } else { head };
+    }
     match id {
         "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
         "network" => head + number_room(id, &t.full, WORDS) + 6.0 + GRAPH + 4.0,
-        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", WORDS) + 6.0).sum::<f32>() + 8.0,
+        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", WORDS) + 6.0).sum::<f32>() + 8.0 + if full > 0.0 { full + 6.0 } else { 0.0 },
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
     }
@@ -1105,6 +1103,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
             c.parts(&told(&extras::percent(*used), WORDS, notice.colour().unwrap_or(theme::text())), R::new(x + 21.0, slot.y, w + 8.0, slot.h));
             x += 24.0 + w + 6.0;
         }
+        c.text(&t.full, x + 2.0, slot.y, slot.right() - x - 6.0, slot.h, &more_t());
         return;
     }
     small(c, slot.x + 15.0, slot.cy());
@@ -1124,7 +1123,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         // "212 GB free on C:" is read as one: the room that is kept comes after it.
         x += if id == "disk" { draw::measure_parts(&said) + 4.0 } else { w + 8.0 };
     }
-    if size != Size::Large {
+    if size != Size::Large && id != "limits" {
         return;
     }
     let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.graph(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, t.notice.level());
@@ -1170,12 +1169,8 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "search" => worded("search"),
         "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
-            Some(m) if !m.title.is_empty() && v => cx.one(),
-            Some(m) if !m.title.is_empty() => match cx.size("media") {
-                Size::Small => cx.one(),
-                Size::Large => 30.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
-                _ => 30.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
-            },
+            Some(m) if !v && cx.size("media") != Size::Small => super::playing::width(m, cx.size("media") == Size::Large, cx.half * 2.0),
+            Some(_) => cx.one(),
             _ => 0.0,
         },
         "tray" => cx.grid().per as f32 * cx.grid().cell + if cx.more { TRAY } else { 0.0 },
@@ -1291,11 +1286,6 @@ fn button(c: &mut draw::Canvas, cx: &Ctx, r: R, pressed: bool, active: bool, f: 
     });
 }
 
-/// What is playing, in full.
-fn media_word(m: &sys::media::Now) -> String {
-    if m.artist.is_empty() { m.title.clone() } else { format!("{}  ·  {}", m.title, m.artist) }
-}
-
 /// How the tray's arrow is turned from pointing up, at `k` (0 closed, 1 open): it points where the tray will open, and
 /// back at the bar while it is. Pure.
 fn arrow_angle(edge: Edge, k: f32) -> f32 {
@@ -1406,24 +1396,22 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
         }
         "media" => {
             let Some(m) = &cx.media else { return };
-            button(c, cx, slot, pressed(Hit::Media), false, |c| {
-                let size = if v { Size::Small } else { cx.size("media") };
-                let ix = if size == Size::Small { slot.cx() } else { slot.x + 15.0 };
-                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, slot.cy(), 13.0, theme::text_2(), 1.8);
-                match size {
-                    Size::Small => {}
-                    Size::Large => {
-                        c.text(&media_word(m), slot.x + 30.0, slot.y, slot.w - 38.0 - 52.0, slot.h, &media_text());
-                        for (i, (next, ic)) in [(false, icon::PREV), (true, icon::NEXT)].into_iter().enumerate() {
-                            let b = R::new(slot.right() - 56.0 + i as f32 * 26.0, slot.y, 26.0, slot.h);
-                            c.icon(ic, b.cx(), b.cy(), 11.0, bright(Hit::Skip(next), theme::muted()), 1.8);
-                            // Before the whole of it: the first that fits is the one pressed.
-                            hits.push((b, Hit::Skip(next)));
-                        }
-                    }
-                    _ => c.text(&m.title, slot.x + 30.0, slot.y, slot.w - 38.0, slot.h, &media_text()),
-                }
+            let hv = cx.hover == Some(Hit::Media);
+            let size = if v { Size::Small } else { cx.size("media") };
+            let round = if cx.on_dock { cx.dock_round() } else { draw::round::CHIP };
+            let skip = match cx.hover {
+                Some(Hit::Skip(next)) => Some(next),
+                _ => None,
+            };
+            button(c, cx, slot, pressed(Hit::Media), false, |c| match size {
+                Size::Small => super::playing::draw_small(c, m, slot, round, hv),
+                _ => super::playing::draw(c, m, slot, round, size == Size::Large, (hv, skip)),
             });
+            if size == Size::Large {
+                // Before the whole of it: the first that fits is the one pressed.
+                let [before, _, after] = super::playing::buttons(slot);
+                hits.extend([(before, Hit::Skip(false)), (after, Hit::Skip(true))]);
+            }
             hits.push((slot, Hit::Media));
         }
         "tray" => {
@@ -1673,7 +1661,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         count: a.notif.items.len(),
         vol: a.taskbar.volume,
         status: a.taskbar.status.clone(),
-        media: a.quick.media.clone(),
+        media: super::playing::song(a),
         launcher_open: a.launcher.open,
         clock,
         squeeze: 0,
@@ -2017,7 +2005,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         v.surf.keep_on(super::screens::bounds(if main { gdi::screen() } else { v.monitor }, off));
         v.surf.present(x - v.surf.px(edges.0), y - v.surf.px(edges.1), 1.0);
     }
-    if moving {
+    // A long title that runs to its end: only where somebody sees it.
+    if moving || !v.hidden_for_fullscreen && super::playing::runs_on(hwnd) {
         anim::frame(hwnd);
     } else if v.lights.moving() {
         anim::frame_light(hwnd);

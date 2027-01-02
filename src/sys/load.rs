@@ -168,7 +168,7 @@ impl Speed {
 }
 
 /// The parts of the graphics cards (3D, copying, video and so on), and how much each program keeps them busy.
-struct Engines {
+pub(super) struct Engines {
     all: Counters,
     busy: PDH_HCOUNTER,
     /// Where Windows writes them: some hundred programs times parts.
@@ -177,14 +177,18 @@ struct Engines {
 
 impl Engines {
     /// Takes up to a third of a second the first time.
-    fn open() -> Option<Engines> {
+    pub(super) fn open() -> Option<Engines> {
         let all = Counters::open()?;
         let busy = all.add(w!(r"\GPU Engine(*)\Utilization Percentage"))?;
         Some(Engines { all, busy, room: Vec::new() })
     }
 
-    /// Since the last time it was asked; the first time there is nothing to compare with.
     fn read(&mut self) -> Option<f32> {
+        busiest(self.each()?.into_iter())
+    }
+
+    /// Each counter's name and percent, since the last time it was asked; the first time there is nothing to compare with.
+    pub(super) fn each(&mut self) -> Option<Vec<(String, f64)>> {
         if !self.all.collect() {
             return None;
         }
@@ -199,7 +203,7 @@ impl Engines {
             }
             let items = std::slice::from_raw_parts(first, count as usize);
             // 0 and 1: a value, and a new one. A program that has just come has none yet.
-            busiest(items.iter().filter(|i| i.FmtValue.CStatus <= 1).filter_map(|i| Some((i.szName.to_string().ok()?, i.FmtValue.Anonymous.doubleValue))))
+            Some(items.iter().filter(|i| i.FmtValue.CStatus <= 1).filter_map(|i| Some((i.szName.to_string().ok()?, i.FmtValue.Anonymous.doubleValue))).collect())
         }
     }
 }

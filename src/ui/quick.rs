@@ -122,6 +122,13 @@ pub enum Act {
     /// Whole addresses, or only how they begin.
     LimitsEmails,
     LimitsAnew,
+    /// This PC: a reading (opens its graph, and what uses the most of it); one of those programs, and the end of the one asked about.
+    Meter(usize),
+    Program(usize),
+    ProgramEnd,
+    /// A USB drive: shows what is on it, lets go of it.
+    Drive(usize),
+    DriveEject(usize),
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -145,6 +152,7 @@ pub enum Detail {
     Timer,
     Todo,
     Limits,
+    Usb,
 }
 
 impl Detail {
@@ -162,6 +170,7 @@ impl Detail {
             "timer" => Detail::Timer,
             "todo" => Detail::Todo,
             "limits" => Detail::Limits,
+            "usb" => Detail::Usb,
             _ => return None,
         })
     }
@@ -178,6 +187,7 @@ impl Detail {
             Detail::Timer => "Timer",
             Detail::Todo => "To-do list",
             Detail::Limits => "AI plan limits",
+            Detail::Usb => "USB drives",
         }
     }
     /// The way to Windows' own page.
@@ -195,6 +205,7 @@ impl Detail {
             Detail::Timer => "Clock app",
             Detail::Todo => "Calendar",
             Detail::Limits => "Add or remove accounts",
+            Detail::Usb => "USB settings",
         }
     }
     fn id(self) -> &'static str {
@@ -210,6 +221,7 @@ impl Detail {
             Detail::Timer => "timer",
             Detail::Todo => "todo",
             Detail::Limits => "limits",
+            Detail::Usb => "usb",
         }
     }
 }
@@ -227,6 +239,7 @@ pub fn settings_uri(id: &str) -> &'static str {
         "brightness" | "project" => "ms-settings:display",
         "volume" | "mic" => "ms-settings:sound",
         "mixer" => "ms-settings:apps-volume",
+        "usb" => "ms-settings:usb",
         "cast" => "ms-settings-connectabledevices:devicediscovery",
         "keyboard" => "ms-settings:regionlanguage",
         "hotspot" => "ms-settings:network-mobilehotspot",
@@ -256,9 +269,11 @@ pub struct Quick {
     pub media: Option<Now>,
     /// The title that shows, and since when.
     title: Option<(String, f64)>,
-    /// The thumbnail of what is playing, and the title it belongs to.
+    /// The thumbnail of what is playing, and the song it belongs to (`Now::song`).
     art: Option<(String, std::sync::Arc<sys::image::Image>)>,
     art_asked: String,
+    /// Since when this song is the one that plays.
+    pub media_since: f64,
     power: Option<sys::power::Mode>,
     power_x: Tween,
     pub pres: Presence,
@@ -277,6 +292,8 @@ pub struct Quick {
     power_open: bool,
     /// A power action pressed once, waiting for the second press (and until when).
     armed: Option<(Act, std::time::Instant)>,
+    /// The program somebody was asked about ending, by its path, while that is armed.
+    ending: Option<String>,
     toggles: [Tween; SWITCHES.len()],
     origin: (i32, i32),
     anchor: super::screens::Anchor,
@@ -348,6 +365,7 @@ impl Quick {
             title: None,
             art: None,
             art_asked: String::new(),
+            media_since: 0.0,
             power: None,
             power_x: Tween::new(1.0),
             pres: Presence::new(),
@@ -360,6 +378,7 @@ impl Quick {
             drag: None,
             power_open: false,
             armed: None,
+            ending: None,
             toggles: [Tween::new(0.0); SWITCHES.len()],
             origin: (0, 0),
             anchor: Default::default(),
@@ -412,6 +431,12 @@ impl Quick {
     /// Whether the page that is open is this item's (it is followed then, wherever the item is).
     pub fn shows_page(&self, id: &str) -> bool {
         self.pres.open && self.detail.is_some() && self.detail == Detail::of(id)
+    }
+
+    /// Which reading's list of programs shows (see `view::METERS`).
+    pub fn list_shown(&self) -> Option<usize> {
+        let at = view::METERS.iter().position(|m| self.sel.as_deref() == Some(m))?;
+        (self.pres.open && self.detail == Some(Detail::Load) && at < 3).then_some(at)
     }
 }
 
@@ -571,6 +596,8 @@ fn used(c: &config::Config, id: &str) -> bool {
 /// slow one holds none of the others up.
 fn refresh_more() {
     let c = config::get();
+    // For what is free on them, which Windows does not tell.
+    super::extras::drives_opened();
     refresh_nets(false);
     refresh_devices();
     refresh_sound();
@@ -770,16 +797,17 @@ pub fn refresh_sound() {
     });
 }
 
-/// What is playing changed: keep it, and fetch its thumbnail when the title is new.
+/// What is playing changed: keep it, and fetch its thumbnail when the song is new or Windows told of a change.
 pub fn on_media(m: Option<Now>) {
     let mut refit = false;
     let ask = with_app(|a| {
         let (top, dock) = (a.topbar.hwnd, a.taskbar.hwnd);
         let q = &mut a.quick;
-        let title = m.as_ref().map(|m| m.title.clone()).unwrap_or_default();
-        let ask = !title.is_empty() && q.art_asked != title;
-        if ask {
-            q.art_asked = title.clone();
+        let song = m.as_ref().map(Now::song).unwrap_or_default();
+        let new = q.art_asked != song;
+        let ask = !song.is_empty() && (HEARD.swap(false, Ordering::SeqCst) || new);
+        if new {
+            (q.art_asked, q.media_since) = (song, anim::clock());
         }
         // Asked every two seconds: drawn again only when what plays changed.
         let same = match (&q.media, &m) {
@@ -796,22 +824,35 @@ pub fn on_media(m: Option<Now>) {
             gdi::invalidate(dock);
             refit = true;
         }
-        ask.then_some(title)
+        ask
     })
-    .flatten();
+    .unwrap_or(false);
     if refit {
         super::island::refit();
     }
-    if let Some(title) = ask {
-        spawn("hull-media-art", move || post_mail(Mail::MediaArt(title, sys::media::thumbnail(160))));
+    if ask {
+        spawn("hull-media-art", || super::playing::look_for_cover(|song, img| post_mail(Mail::MediaArt(song, img))));
     }
 }
 
-pub fn on_art(title: String, img: Option<std::sync::Arc<sys::image::Image>>) {
+pub fn on_art(song: String, img: Option<std::sync::Arc<sys::image::Image>>) {
     with_app(|a| {
-        a.quick.art = img.map(|i| (title, i));
-        gdi::invalidate(a.quick.hwnd);
+        let before = a.quick.cover();
+        a.quick.art = img.map(|i| (song, i));
+        if a.quick.cover() != before {
+            for h in [a.quick.hwnd, a.topbar.hwnd, a.taskbar.hwnd] {
+                gdi::invalidate(h);
+            }
+        }
     });
+}
+
+impl Quick {
+    /// The cover of what plays. One of another song is none.
+    pub fn cover(&self) -> Option<std::sync::Arc<sys::image::Image>> {
+        let song = self.media.as_ref()?.song();
+        self.art.as_ref().filter(|(of, _)| *of == song).map(|(_, i)| i.clone())
+    }
 }
 
 pub fn on_power(m: Option<sys::power::Mode>) {
@@ -869,6 +910,9 @@ pub fn follow_media(second: u32) {
     }
 }
 
+/// Windows told of a change: the cover is looked at again with what plays, for it may be the cover that changed.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
 /// Something about what plays changed. Programs tell of the title, the artist and the picture one after the other: it is read
 /// once they are through.
 fn media_heard() {
@@ -879,6 +923,7 @@ fn media_heard() {
     spawn("hull-media", || {
         std::thread::sleep(std::time::Duration::from_millis(150));
         SOON.store(false, Ordering::SeqCst);
+        HEARD.store(true, Ordering::SeqCst);
         post_mail(Mail::Media(sys::media::now()));
     });
 }
@@ -1476,6 +1521,30 @@ pub fn act(which: Act) {
                 });
             });
         }
+        Act::Meter(i) => {
+            with_app(|x| {
+                x.quick.armed = None;
+                open_row(&mut x.quick, view::METERS.get(i).map(|m| m.to_string()));
+            });
+            super::extras::follow_programs();
+        }
+        // Only a right click has something for it.
+        Act::Program(_) => {}
+        Act::ProgramEnd => {
+            let path = with_app(|x| x.quick.armed.take().filter(|(w, t)| *w == which && std::time::Instant::now() < *t).and_then(|_| x.quick.ending.take())).flatten();
+            if let Some(path) = path {
+                end_program(path);
+            }
+        }
+        Act::Drive(i) => {
+            close(false);
+            super::extras::open_drive(i);
+        }
+        Act::DriveEject(i) => {
+            if let Some(d) = with_app(|x| x.extras.drives.get(i).cloned()).flatten() {
+                super::commands::eject(d);
+            }
+        }
         Act::Dev(i) => {
             if with_app(|x| x.quick.detail).flatten().is_none() {
                 show_detail(Some(Detail::Bluetooth), true);
@@ -1787,6 +1856,27 @@ fn done(id: String, r: Result<(), String>) {
     });
 }
 
+/// Asks in its row whether a program is to end: the button there does it, for four seconds.
+fn ask_to_end(path: String) {
+    with_app(|a| {
+        let q = &mut a.quick;
+        q.armed = Some((Act::ProgramEnd, std::time::Instant::now() + std::time::Duration::from_secs(4)));
+        q.ending = Some(path);
+        unsafe {
+            let _ = SetTimer(Some(q.hwnd), TIMER_ARMED, 4100, None);
+        }
+        gdi::invalidate(q.hwnd);
+    });
+}
+
+fn end_program(path: String) {
+    spawn("hull-program-end", move || {
+        if let Err(e) = sys::programs::end(&path) {
+            super::ui_call(move || super::island::hint(icon::WARN, e));
+        }
+    });
+}
+
 /// Opens a row of a list, or closes the one that is open.
 fn open_row(q: &mut Quick, id: Option<String>) {
     q.sel = if q.sel == id { None } else { id };
@@ -2054,6 +2144,7 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         Act::AddPage => ("Add a page", ""),
         Act::Hint => ("Drag a control to move it, onto the bar or the dock too.\nHeld at a side, it goes to the next page.\nRight-click one for its sizes.", ""),
         Act::Remove(_) => ("Remove", ""),
+        Act::Program(_) => ("Right-click to end it", ""),
         _ => return None,
     };
     let at = with_app(|a| {
@@ -2426,7 +2517,7 @@ fn view_of(a: &App) -> View {
         // Not running, unless the panel says so.
         title_t: f64::MAX,
         title_over: Default::default(),
-        art: q.art.as_ref().filter(|(t, _)| q.media.as_ref().is_some_and(|m| &m.title == t)).map(|(_, i)| i.clone()),
+        art: q.cover(),
         power: q.power,
         power_x: q.power_x.value(),
         power_open: q.power_open,
@@ -2469,6 +2560,11 @@ fn view_of(a: &App) -> View {
         tells: super::extras::ITEMS.iter().map(|i| (*i, a.extras.tell(i, config::get().clock_24h))).collect(),
         load: a.extras.load.clone(),
         graphs: a.extras.graphs.clone(),
+        programs: a.extras.programs.clone(),
+        program_pics: q.list_shown().map(|i| a.extras.programs[i].iter().map(|p| if p.picture.is_empty() { super::icons::Icon::None } else { super::icons::get(&p.picture, 32) }).collect()).unwrap_or_default(),
+        ending: q.ending.clone().filter(|_| q.armed.is_some_and(|a| a.0 == Act::ProgramEnd)),
+        drives: a.extras.drives.clone(),
+        drive_news: a.extras.drive_news.clone(),
         weather: a.extras.weather.clone(),
         timer: a.extras.timer.is_some(),
         todos: a.extras.plans.todos.clone(),
@@ -2700,6 +2796,7 @@ fn control_of(act: Act) -> Option<&'static str> {
         Act::MediaPrev | Act::MediaToggle | Act::MediaNext | Act::Seek => "media",
         Act::Timer(_) | Act::TimerHold | Act::TimerMore | Act::TimerStop => "timer",
         Act::Todo(_) | Act::TodoAdd => "todo",
+        Act::Drive(_) | Act::DriveEject(_) => "usb",
         _ => return None,
     })
 }
@@ -2766,6 +2863,11 @@ fn context_menu(x: i32, y: i32) {
                 2 => act(Act::DevForget(i)),
                 _ => act(Act::WindowsSettings(Detail::Bluetooth)),
             }, back);
+        }
+        Some(Act::Program(i)) => {
+            let Some(p) = with_app(|a| a.extras.programs.get(a.quick.list_shown()?)?.get(i).cloned()).flatten().filter(|p| p.ends) else { return };
+            let e = vec![Entry::item(1, icon::CLOSE, format!("End {}", p.name))];
+            menu::open((p.name.clone(), "What it has not saved is lost".into(), Some(Mark::Icon(icon::WINDOW))), e, at, move |_| ask_to_end(p.path.clone()), back);
         }
         Some(Act::Todo(i) | Act::TodoEdit(i) | Act::TodoDrop(i)) => {
             let e = vec![Entry::item(1, icon::PENCIL, "Edit"), Entry::item(2, icon::TRASH, "Remove")];
@@ -3213,7 +3315,10 @@ pub fn film_page(page: usize) {
 
 /// Filming: the picture of what is playing.
 pub fn film_art(title: &str, img: Option<std::sync::Arc<sys::image::Image>>) {
-    with_app(|a| a.quick.art = img.map(|i| (title.to_string(), i)));
+    with_app(|a| {
+        let song = a.quick.media.as_ref().filter(|m| m.title == title).map_or(title.to_string(), Now::song);
+        a.quick.art = img.map(|i| (song, i));
+    });
 }
 
 pub fn shot_scanning(on: bool) {
