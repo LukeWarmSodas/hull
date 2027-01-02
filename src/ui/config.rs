@@ -148,7 +148,7 @@ pub struct Config {
     /// A right click on the empty desktop opens Hull's own menu; false: Windows'.
     pub desktop_menu: bool,
     // [clipboard]
-    /// Keep what is copied (texts and pictures), to paste again from Win+V.
+    /// Keep what is copied (texts, pictures, where files are), to paste again from Win+V.
     pub clipboard_history: bool,
     /// The most entries kept, and for how many days (0: always). Pinned ones stay and do not count.
     pub clipboard_items: u32,

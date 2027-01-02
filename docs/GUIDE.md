@@ -440,7 +440,7 @@ Type a part of the name in the search, or give one a shortcut in Settings > Shor
 | `/` | Files only |
 | `@` | Open windows |
 | `,` | Windows' settings and Hull's |
-| `;` | The clipboard history: Enter pastes, Shift+Enter pastes plain text, Ctrl+C only copies |
+| `;` | The clipboard history: Enter pastes, Shift+Enter pastes plain text (of files, their paths), Ctrl+C only copies |
 | `#` | Themes |
 | `+` | Something to do, or an appointment: `+ dentist tomorrow 15:00` |
 | `?` | This list |
@@ -757,11 +757,17 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
   Notifications still wait in the panel, their app has its dot on the dock, and the bell shows a no-entry sign. The
   notification centre has a button for it too. It stays on across restarts.
   Windows may still play a notification's sound.
-- **Clipboard history** (Win+V; Settings > Search and tools): the texts and pictures copied while Hull runs. The list is on the
+- **Clipboard history** (Win+V; Settings > Search and tools): the texts, pictures and files copied while Hull runs. The list is on the
   left, pinned ones first, then newest first; all of the chosen one is on the right. A colour shows as one, code in a
-  code font, and a link can be opened. Files copied in Explorer are not kept.
-  - Type to search. A click or Enter pastes into the window you were typing in, with the formatting it was copied with;
-    Shift+click or Shift+Enter pastes the text alone; Ctrl+C puts it on the clipboard and pastes nothing.
+  code font, and a link can be opened. All, Texts, Pictures and Files beside the search (or the Left and Right keys) show one
+  kind alone.
+  - **Files** copied or cut in Explorer are one entry: the first one's icon and name, and how many more there are. Hull keeps
+    where they are, never the files. Enter (or a click) pastes them as files, in Explorer, a mail or a chat; Shift+Enter pastes
+    their paths as text. They are always copied: what was cut is not moved a second time. One that is not there any more says
+    so, and is left out of what is pasted. A file across the network has a plain sheet for an icon.
+  - **The text in a picture** is copied with *Copy text* under it, or Ctrl+T, read on your PC as by Screenshot to text.
+  - Type to search, in texts and in the names of files. A click or Enter pastes into the window you were typing in, with the
+    formatting it was copied with; Shift+click or Shift+Enter pastes the text alone; Ctrl+C puts it on the clipboard and pastes nothing.
   - Arrows choose, Ctrl+Up and Ctrl+Down scroll the right side, Ctrl+P pins. Delete (or the bin) removes one and Clear
     everything that is not pinned; both ask first.
   - Entries are still there after Hull restarts or updates. They are files in `%LOCALAPPDATA%\Hull\clipboard`, encrypted

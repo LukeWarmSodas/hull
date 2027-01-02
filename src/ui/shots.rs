@@ -1272,7 +1272,7 @@ fn shelf_steps() -> Vec<Step> {
 fn clipboard_steps() -> Vec<Step> {
     use super::clipboard::{self, shot_choose, shot_search};
     let mut v = vec![step_(&[], clipboard::shot_open)];
-    for (name, starts) in [("picture", ""), ("text", "Studio"), ("long", "1. A"), ("code", "fn "), ("link", "https"), ("colour", "#7c")] {
+    for (name, starts) in [("picture", "Picture"), ("files", "notepad.exe"), ("text", "Studio"), ("long", "1. A"), ("code", "fn "), ("link", "https"), ("colour", "#7c")] {
         v.push(step_(&[], move || shot_choose(starts, false)));
         v.push(step_(&[(Win::Clip, &format!("clipboard-{name}"))], || {}));
     }

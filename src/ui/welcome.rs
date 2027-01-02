@@ -248,7 +248,7 @@ fn tips(c: &config::Config, page: usize) -> Vec<Tip> {
         ],
         1 => {
             let mut v = vec![
-                tip("clipboard", "Clipboard history", "The texts and pictures you copied"),
+                tip("clipboard", "Clipboard history", "Texts, pictures and files you copied"),
                 tip("color-picker", "Colour picker", "Copies any colour on the screen"),
                 Tip { id: "window-to-desktop-1", keys: digits(&of("window-to-desktop-1"), &of("window-to-desktop-9")), title: "Window to a desktop", text: "Takes the window in front there, and you with it" },
             ];

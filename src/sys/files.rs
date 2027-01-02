@@ -70,20 +70,40 @@ pub fn is_cut(d: &IDataObject) -> bool {
 
 /// The paths of the files in it.
 pub fn files_of(d: &IDataObject) -> Vec<String> {
-    let mut out = Vec::new();
     unsafe {
-        let Ok(mut m) = d.GetData(&format(CF_HDROP.0, -1, MEM)) else { return out };
-        let drop = HDROP(m.u.hGlobal.0);
-        let n = DragQueryFileW(drop, u32::MAX, None);
-        for i in 0..n {
-            let len = DragQueryFileW(drop, i, None) as usize;
-            let mut buf = vec![0u16; len + 1];
-            DragQueryFileW(drop, i, Some(&mut buf));
-            out.push(String::from_utf16_lossy(&buf[..len]));
-        }
+        let Ok(mut m) = d.GetData(&format(CF_HDROP.0, -1, MEM)) else { return Vec::new() };
+        let out = paths_in(HDROP(m.u.hGlobal.0));
         ReleaseStgMedium(&mut m);
+        out
     }
+}
+
+/// The paths in a list of files as Windows hands it on (`CF_HDROP`).
+pub fn paths_in(list: HDROP) -> Vec<String> {
+    let one = |i| unsafe {
+        let len = DragQueryFileW(list, i, None) as usize;
+        let mut buf = vec![0u16; len + 1];
+        DragQueryFileW(list, i, Some(&mut buf));
+        String::from_utf16_lossy(&buf[..len])
+    };
+    (0..unsafe { DragQueryFileW(list, u32::MAX, None) }).map(one).collect()
+}
+
+/// Paths as such a list: a `DROPFILES`, which says where the names begin and that they are in Unicode, then each name with its
+/// end, and one more end. Pure.
+pub fn list_of(paths: &[String]) -> Vec<u8> {
+    const HEAD: u32 = 20;
+    let mut out = HEAD.to_le_bytes().to_vec();
+    out.extend([0; 12]);
+    out.extend(1u32.to_le_bytes());
+    out.extend(paths.iter().flat_map(|p| p.encode_utf16().chain([0])).chain([0]).flat_map(u16::to_le_bytes));
     out
+}
+
+/// Whether a file or folder is there now. Asks its disk, which may be across the network: not on the UI thread.
+pub fn is_there(path: &str) -> bool {
+    // One that may not be looked at is there.
+    std::fs::symlink_metadata(path).map_or_else(|e| e.kind() == std::io::ErrorKind::PermissionDenied, |_| true)
 }
 
 /// A block of memory's bytes, `most` of them.

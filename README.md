@@ -105,7 +105,7 @@ you want them.
 | **Desktop menu** | A short menu of Hull's own when you right-click the desktop, with Windows' full one a click away. Off at first: Settings > System |
 | **Alt+Tab** | With live previews, and <kbd>Alt</kbd> <kbd>`</kbd> for one app's windows. Type to narrow it, 1 to 9 to go there, <kbd>Delete</kbd> to close one |
 | **Snap layouts** | <kbd>Win</kbd> <kbd>Z</kbd>, or drag a window to the top |
-| **Clipboard history** | <kbd>Win</kbd> <kbd>V</kbd>. Texts and pictures, with a preview and a search. Saved encrypted on your PC; what password managers mark private is skipped |
+| **Clipboard history** | <kbd>Win</kbd> <kbd>V</kbd>. Texts, pictures and files, with a preview and a search. Saved encrypted on your PC; what password managers mark private is skipped |
 | **Shelf** | Drag files onto the dock to hold them there, from as many places as you like, then drag them all out where you need them. It can sit on the top bar, too |
 | **Screenshot to text** | Draw a box around text anywhere on the screen, and it is on the clipboard. Read on your PC by Windows' own text recognition |
 | **Colour picker** | <kbd>Win</kbd> <kbd>Shift</kbd> <kbd>C</kbd>. Any colour on the screen as hex, RGBA, OKLCH or HSL |

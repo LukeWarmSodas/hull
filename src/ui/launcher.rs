@@ -95,7 +95,7 @@ const PREFIXES: [(char, Mode, &str, &str, &str); 9] = [
     ('/', Mode::Files, "Files", "Only files, no apps", icon::FOLDER),
     ('@', Mode::Windows, "Open windows", "Go to a window", icon::WINDOW),
     (',', Mode::Settings, "Settings", "A page of Windows' settings, or of Hull's", icon::SETTINGS),
-    (';', Mode::Clipboard, "Clipboard", "Paste a text or picture you copied", icon::CLIPBOARD),
+    (';', Mode::Clipboard, "Clipboard", "Paste something you copied", icon::CLIPBOARD),
     ('#', Mode::Themes, "Themes", "Change how Hull looks", icon::CONTRAST),
     ('+', Mode::Add, "Add", "Something to do, or: dentist tomorrow 15:00", icon::TODO),
     ('?', Mode::Help, "Help", "This list", icon::SEARCH),
