@@ -1538,8 +1538,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
                 (_, true) => Some((if several { -3.0 } else { 0.0 }, 12.0, theme::accent())),
                 _ => None,
             };
-            if let Some(p) = works[i].filter(|_| !asks) {
-                // How far its copy or download is, in place of the bar.
+            if let Some(p) = works[i] {
+                // How far its copy or download is, in place of the bar. That it asks for attention is seen behind it.
                 let (way, done) = worked(&p, tile, steady);
                 line(c, way);
                 line(c, done);
@@ -2050,7 +2050,8 @@ fn tile_menu(dock: HWND, hit: Hit) {
         (false, n) => format!("{n} windows"),
     };
     // First what the app itself offers, as far as it is known by now.
-    let mut e = key.as_deref().map(super::jump::entries).unwrap_or_default();
+    let mut e = key.as_deref().map(|k| super::jump::entries(k, window.is_some())).unwrap_or_default();
+    let own_new = super::jump::has_new(&e);
     if !e.is_empty() {
         e.push(Entry::Sep);
     }
@@ -2063,7 +2064,9 @@ fn tile_menu(dock: HWND, hit: Hit) {
         e.push(Entry::Sep);
     }
     if key.is_some() {
-        e.push(Entry::item(OPEN, icon::PLUS, if window.is_some() { "New window" } else { "Open" }));
+        if !own_new {
+            e.push(Entry::item(OPEN, icon::PLUS, if window.is_some() { super::jump::NEW_WINDOW } else { "Open" }));
+        }
         if pinned {
             e.push(Entry::item(UNPIN, icon::UNPIN, "Unpin from dock"));
         } else {

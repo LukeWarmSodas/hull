@@ -124,15 +124,20 @@ pub fn own_exe() -> String {
 
 /// An app's name: from "All apps" when it is listed there, else from its program's file name or its Store ID.
 pub fn name(pin: &str, index: &[Entry]) -> String {
-    let listed = index.iter().find(|e| {
-        e.is_app
-            && match &e.target {
-                Target::Packaged(id) => id.eq_ignore_ascii_case(pin),
-                Target::Path(p) => p.eq_ignore_ascii_case(pin),
-                Target::Shell(s) => s.eq_ignore_ascii_case(pin) || e.link.as_ref().is_some_and(|(prog, _)| prog.eq_ignore_ascii_case(pin)),
-            }
-    });
-    if let Some(e) = listed {
+    let explorer = util::file_name(pin).eq_ignore_ascii_case("explorer.exe");
+    let starts = |e: &Entry, plain: bool| e.link.as_ref().is_some_and(|(prog, args)| prog.eq_ignore_ascii_case(pin) && args.is_empty() == plain);
+    let of = |plain: bool| {
+        index.iter().find(|e| {
+            e.is_app
+                && match &e.target {
+                    Target::Packaged(id) => id.eq_ignore_ascii_case(pin),
+                    Target::Path(p) => p.eq_ignore_ascii_case(pin),
+                    Target::Shell(s) => s.eq_ignore_ascii_case(pin) || explorer && s == crate::sys::jumplist::EXPLORER || starts(e, plain),
+                }
+        })
+    };
+    // Started with arguments it may be something else: a folder some program put into Start opens in Explorer.
+    if let Some(e) = of(true).or_else(|| if explorer { None } else { of(false) }) {
         return e.name.clone();
     }
     fallback_name(pin)
@@ -211,6 +216,22 @@ mod tests {
         assert_eq!(arrange(1, &[]), vec![Slot::Pin(0)]);
         // A tile for every window: each app's together, and a pin without windows still starts its app.
         assert_eq!(apart(arrange(2, &w)), vec![Slot::Windows(vec![0]), Slot::Windows(vec![2]), Slot::Pin(1), Slot::Windows(vec![1]), Slot::Windows(vec![4]), Slot::Windows(vec![3])]);
+    }
+
+    #[test]
+    fn a_shortcut_with_arguments_does_not_name_its_program() {
+        let app = |name: &str, target: &str, program: &str, args: &str| Entry { name: name.into(), target: apps::classify(target), is_app: true, link: (!program.is_empty()).then(|| (program.into(), args.into())) };
+        let index = [
+            app("Sample folder", "Samples", r"C:\Windows\explorer.exe", r"C:\Samples"),
+            app("File Explorer", "Microsoft.Windows.Explorer", "", ""),
+            app("A site", "Chrome._crx_a", r"C:\chrome.exe", "--app-id=a"),
+            app("Browser", "Chrome", r"C:\chrome.exe", ""),
+            app("Chat", "Chat", r"C:\chat.exe", "--start"),
+        ];
+        assert_eq!(name(r"c:\windows\explorer.exe", &index), "File Explorer");
+        assert_eq!(name(r"c:\windows\explorer.exe", &index[..1]), "Explorer");
+        assert_eq!(name(r"C:\chrome.exe", &index), "Browser");
+        assert_eq!(name(r"C:\chat.exe", &index), "Chat", "better than nothing");
     }
 
     #[test]

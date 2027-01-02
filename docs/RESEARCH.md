@@ -91,8 +91,9 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   - A program keeps the window it found for as long as that exists, also when the property names another. When it is gone
     the program looks again by itself. So a program that ran before Hull goes on telling Explorer, and nothing is lost when Hull stops.
   - Without the property `HrInit` fails (`E_NOTIMPL`), and programs such as SourceTree do not start.
-  - **Not tried yet**: the real Explorer behind it, a copy in Explorer, a download in Edge, and SourceTree. Until then it is off
-    unless turned on, and with it off Hull names Explorer's list as before.
+  - Tried with the real Explorer behind it: a copy of 14,000 files in Explorer (also paused and resumed), a download in Brave, and a
+    WPF program with every state and a badge. The line follows, and once Hull stops Windows' taskbar has the program's progress and
+    badge. **Not tried**: Edge, and SourceTree itself. It is off unless turned on, and with it off Hull names Explorer's list as before.
 - Reserving the screen edge: `SHAppBarMessage(ABM_NEW / ABM_QUERYPOS / ABM_SETPOS)` beside Explorer. In Shell mode nobody answers
   those, so Hull sets the work area itself, and has to answer other programs' appbar messages (they arrive at our `Shell_TrayWnd` as
   `WM_COPYDATA` with `dwData = 0`).
@@ -118,8 +119,15 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
     length of its name as `u16` and the name, the number of entries as `u32` and the entries; for 1 (Windows' own) a `u32`, 1 for
     frequent and 2 for recent; for 2 (tasks) the number and the entries. Each group ends with `BABFFBAB`. An entry is the class ID of
     a shortcut and then the shortcut as in a `.lnk` file, one after the other without a length, so it is read to find the next.
-  - Recent and frequent files of an app come from `IApplicationDocumentLists`, which is documented. Explorer's pinned folders and
-    what the user pinned in a list are in the compound files only, and Hull does not show them.
+  - Recent and frequent files of an app come from `IApplicationDocumentLists`, which is documented. What the user pinned in an app's
+    list is in the compound files only, and Hull does not show it.
+  - Explorer's pinned folders are in the folder `shell:::{3936E9E4-D92C-4EEE-A85A-BC16D5EA0819}` (frequent folders), those with
+    `System.Home.IsPinned` (`{30C8EEF4-A832-41E2-AB32-E3C3CA28FD29}`, 4).
+  - A Store app names an entry's picture in `System.AppUserModel.DestListLogoUri` (`{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}`, 29), as
+    `ms-appx:///` and a path in its own folder, where the file has the scale in its name. Terminal does. The app ID to find that
+    folder by is the list's: the shortcut's target can be an alias.
+  - A file that is gone is still in the list, here as on Windows' taskbar, with the picture of its kind.
+  - Compared with Windows' taskbar for Brave, Terminal, Notepad and a Win32 file manager: the same entries in the same order.
   - `Start_TrackDocs` = 0 or the policy `NoRecentDocsHistory` means that Windows is not to show recent files.
   - The arguments of a shortcut are read from its properties (`PKEY_Link_Arguments`): `GetArguments` cuts long ones off. For a
     Store app the target is its app ID, and the arguments go to `ActivateApplication`.
