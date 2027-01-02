@@ -32,6 +32,8 @@ pub struct Config {
     pub reduce_motion: bool,
     /// How see-through panels and bars are: 0 (not at all) to 100.
     pub glass: u32,
+    /// Glass is made from the wallpaper, blurred once, in place of what is behind, blurred as it changes.
+    pub glass_wallpaper: bool,
     /// The background, text and accent come from the wallpaper (the three above are kept for when it is off).
     pub wallpaper_colours: bool,
     /// One look while Windows is light and one while it is dark (see `looks::Mix`). The one for the other is kept here; `look_dark`:
@@ -578,6 +580,7 @@ impl Default for Config {
             show_app_name: true,
             reduce_motion: false,
             glass: 0,
+            glass_wallpaper: false,
             wallpaper_colours: false,
             follow_windows: false,
             look_dark: true,
@@ -693,6 +696,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.corners = d.corners;
             c.reduce_motion = d.reduce_motion;
             c.glass = d.glass;
+            c.glass_wallpaper = d.glass_wallpaper;
             c.wallpaper_colours = d.wallpaper_colours;
             (c.follow_windows, c.look_dark, c.other_look) = (d.follow_windows, d.look_dark, d.other_look);
         }
@@ -970,6 +974,7 @@ impl Config {
         o += &format!("text_size = {}   # percent, 80..130\n", self.text_size);
         o += &format!("clock_24h = {}\nshow_app_name = {}\nreduce_motion = {}\n", b(self.clock_24h), b(self.show_app_name), b(self.reduce_motion));
         o += &format!("glass = {}   # 0..100: how see-through panels and bars are\nwallpaper_colours = {}   # true: background, text and accent come from the wallpaper\n", self.glass, b(self.wallpaper_colours));
+        o += &format!("glass_from = {}   # live (what is behind, blurred), wallpaper (blurred once: lighter and calmer)\n", q(if self.glass_wallpaper { "wallpaper" } else { "live" }));
         o += &format!("follow_windows = {}   # true: one look while Windows is light and one while it is dark\n", b(self.follow_windows));
         let m = &self.other_look;
         o += "\n[other_look]\n# While [look] follows Windows: the one for the other mode. They change places when Windows changes.\n";
@@ -1177,6 +1182,7 @@ impl Config {
                 ("look", "show_app_name") => c.show_app_name = flag(),
                 ("look", "reduce_motion") => c.reduce_motion = flag(),
                 ("look", "glass") => c.glass = v.parse::<u32>().unwrap_or(0).min(100),
+                ("look", "glass_from") => c.glass_wallpaper = s == "wallpaper",
                 ("look", "wallpaper_colours") => c.wallpaper_colours = flag(),
                 ("look", "follow_windows") => c.follow_windows = flag(),
                 ("other_look", "for") if s == "light" || s == "dark" => {
@@ -1637,7 +1643,7 @@ mod tests {
         c.airplane_off = vec!["wifi".into()];
         c.settings_size = (1000, 800);
         c.keys = vec![("calendar".into(), vec!["Win+Shift+C".into()]), ("search".into(), vec![])];
-        (c.glass, c.wallpaper_colours, c.dock_attention) = (45, true, false);
+        (c.glass, c.glass_wallpaper, c.wallpaper_colours, c.dock_attention) = (45, true, true, false);
         (c.follow_windows, c.look_dark) = (true, false);
         c.other_look = super::super::looks::Mix { accent: 0x010203, font: "Inter".into(), glass: 7, ..super::super::looks::Mix::first(true) };
         c.set_item_size("cpu", Size::Large);

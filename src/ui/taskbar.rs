@@ -2526,6 +2526,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         let _ = KillTimer(Some(hwnd), TIMER_PLACE);
                     }
                     super::place_bars();
+                    super::desktop_changed();
                 }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2670,6 +2671,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     let _ = SetTimer(Some(hwnd), TIMER_PLACE, 1500, None);
                 }
                 super::quick::screens_changed();
+                super::desktop_changed();
             }
             LRESULT(0)
         }

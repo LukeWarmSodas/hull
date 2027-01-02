@@ -1819,22 +1819,25 @@ fn panels() {
     finish();
 }
 
-/// The glass under see-through panels: made for each, always right under it, and gone with it. Touches no mouse and no key.
+/// The glass under see-through panels, of both kinds: made for each, always right under it, and gone with it. Says what Windows'
+/// compositor takes for them. Touches no mouse and no key.
 fn glass() {
-    let driver = std::thread::spawn(|| {
+    use ui::glass::Kind;
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
         if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) {
             check("setup", false, "Hull did not start");
             return;
         }
         std::thread::sleep(Duration::from_millis(1500));
-        let want = |on: bool| {
+        let want = |kind: Option<Kind>| {
             ask(move || {
-                ui::glass::TRYING.store(on, std::sync::atomic::Ordering::SeqCst);
-                ui::config::preview(&ui::config::Config { glass: if on { 100 } else { 0 }, ..Default::default() });
-                ui::glass::on()
-            })
+                ui::glass::TRYING.store(kind.is_some(), std::sync::atomic::Ordering::SeqCst);
+                ui::config::preview(&ui::config::Config { glass: if kind.is_some() { 100 } else { 0 }, glass_wallpaper: kind == Some(Kind::Wallpaper), ..Default::default() });
+            });
+            wait_until(3000, || ask(ui::glass::shown) == Some(kind))
         };
-        check("glass is made", want(true) == Some(true), format!("Windows' transparency effects: {}", sys::status::transparency()));
+        check("glass is made", want(Some(Kind::Live)), format!("Windows' transparency effects: {}", sys::status::transparency()));
         let state = |class: PCWSTR| {
             let h = ours(class).0 as isize;
             ask(move || ui::glass::state(HWND(h as *mut _))).flatten()
@@ -1854,16 +1857,55 @@ fn glass() {
             (below, ui::glass::state(h))
         });
         check("it follows a window to the back and to the front", front == Some((good, good)), format!("{front:?}"));
+        // Made from the wallpaper: the same places.
+        check("glass from the wallpaper is made", want(Some(Kind::Wallpaper)), format!("{:?}", ask(ui::glass::shown)));
+        for (name, class) in [("the dock", w!("HullTaskbar")), ("the top bar", w!("HullTopbar")), ("Settings", w!("HullSettings"))] {
+            check(&format!("from the wallpaper, under {name}"), wait_until(2000, || state(class) == good), format!("{:?}", state(class)));
+        }
+        // What each costs, while a window moves behind Settings.
+        wait_until(5000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready"));
+        let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+        let took = [("none", None), ("live", Some(Kind::Live)), ("from the wallpaper", Some(Kind::Wallpaper))].map(|(name, kind)| {
+            want(kind);
+            let took = behind(dummy, ours(w!("HullSettings")), || sys::load::of_program("dwm", Duration::from_secs(5)));
+            format!("{name}: {}", took.map_or("not known".into(), |v| format!("{v:.1}% of a core")))
+        });
+        println!("  Windows' compositor (dwm.exe), glass {}", took.join(", "));
+        want(Some(Kind::Live));
         ask(ui::settings::close);
         check("away with the window", wait_until(2000, || state(w!("HullSettings")).is_some_and(|s| !s.0)), format!("{:?}", state(w!("HullSettings"))));
-        check("none once it is off", want(false) == Some(false) && state(w!("HullTaskbar")).is_none(), format!("{:?}", state(w!("HullTaskbar"))));
+        check("none once it is off", want(None) && state(w!("HullTaskbar")).is_none(), format!("{:?}", state(w!("HullTaskbar"))));
         unsafe {
             let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     });
-    ui::run(ui::Options { no_startup: true, quit_after: Some(60), ..Default::default() });
+    ui::run(ui::Options { no_startup: true, quit_after: Some(90), ..Default::default() });
     let _ = driver.join();
+    let _ = dummy_proc.kill();
     finish();
+}
+
+/// Moves a window to and fro right behind another one while `f` runs.
+fn behind<T>(window: HWND, over: HWND, f: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (going, handles) = (Arc::new(AtomicBool::new(true)), (window.0 as isize, over.0 as isize));
+    let on = going.clone();
+    let mover = std::thread::spawn(move || {
+        let (window, over) = (HWND(handles.0 as *mut _), HWND(handles.1 as *mut _));
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(over, &mut r) };
+        for i in 0.. {
+            if !on.load(Ordering::SeqCst) {
+                return;
+            }
+            let _ = unsafe { SetWindowPos(window, Some(over), r.left + (i % 40 - 20i32).abs() * 4, r.top + 40, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) };
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    });
+    let out = f();
+    going.store(false, Ordering::SeqCst);
+    let _ = mover.join();
+    out
 }
 
 /// The bars and the island under a full-screen app: hidden, still hidden when they are placed again, and back after it, where

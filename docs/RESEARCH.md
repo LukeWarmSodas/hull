@@ -364,8 +364,10 @@ the safe assumption.
 - Drawing (`src/ui/draw.rs`): each Hull window except the desktop is a layered window (`WS_EX_LAYERED`). Direct2D draws
   into a 32-bit premultiplied DIB through an `ID2D1DCRenderTarget`, and `UpdateLayeredWindow` hands the picture to
   Windows with per-pixel alpha, so transparent pixels let clicks through and a whole-window alpha gives fades. The target's
-  DPI is the window's, so drawing is in DIPs. No blur behind panels (that needs DirectComposition or undocumented DWM
-  calls), so the "glass" is nearly opaque. Shadows are stacked, fading rounded rectangles. Icons are SVG path data
+  DPI is the window's, so drawing is in DIPs. Frosted glass is not drawn but composed
+  (`src/ui/glass.rs`): a window under each panel with Windows.UI.Composition in it, either its host backdrop brush (live) or a
+  small blurred copy of the wallpaper. That copy gets there through a software Direct3D 11 device (WARP), which is let go of at
+  once: the compositor keeps the picture (4 to 6 ms for two screens, some 4 MB of memory, 2 Jan 2027). Shadows are stacked, fading rounded rectangles. Icons are SVG path data
   parsed into Direct2D geometry; app pictures come from the shell's `IShellItemImageFactory` at 96 px (straight alpha:
   read as premultiplied, the edges fringe), Store apps' through `shell:AppsFolder\<AUMID>`.
 - Layered windows get no `WM_PAINT`: `gdi::invalidate` posts one `WM_HULL_REDRAW` (coalesced per window) instead.

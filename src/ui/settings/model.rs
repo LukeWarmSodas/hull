@@ -337,6 +337,7 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "bar_edge" | "dock_edge" => &["Top", "Bottom", "Left", "Right"],
         "dock_align" => &["Start", "Centre", "End"],
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
+        "glass_from" => &["Live", "Wallpaper"],
         "dock_windows" => &["All windows", "This screen's"],
         "osd_pos" => &["Below the bar", "Above the dock"],
         "note_pos" => &["Top middle", "Top right", "Bottom right"],
@@ -391,6 +392,7 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "bar_style" => config::BAR_FORMS.iter().position(|f| f.1 == c.bar_form()).unwrap_or(0),
         "bar_size" => of(&c.bar_size, &DOCK_SIZE, 1),
         "dock_style" => c.dock_is_bar() as usize,
+        "glass_from" => c.glass_wallpaper as usize,
         "bar_edge" => EDGES.iter().position(|e| e.0 == c.bar_edge).unwrap_or(0),
         "dock_edge" => EDGES.iter().position(|e| e.0 == c.dock_edge).unwrap_or(0),
         "dock_align" => of(&c.dock_align, &ALIGN, 1),
@@ -426,6 +428,7 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
     match key {
         "bar_style" => c.bar_style = config::BAR_FORMS[i.min(4)].0.into(),
         "bar_size" => c.bar_size = DOCK_SIZE[i.min(2)].into(),
+        "glass_from" => c.glass_wallpaper = i == 1,
         "dock_style" => c.dock_style = if i == 1 { "bar" } else { "islands" }.into(),
         "bar_edge" => c.set_edge(false, EDGES[i.min(3)].0),
         "dock_edge" => c.set_edge(true, EDGES[i.min(3)].0),
@@ -747,7 +750,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             set(Kind::Colour, "foreground", "Text and icons", "Every label and icon in Hull.", "colour color foreground hex"),
             set(Kind::Colour, "icon_color", "Hull's logo", "The logo in the dock, Alt+Tab and the search palette. The program file keeps the colour it came with.", "colour color icon app start hex"),
             toggle("wallpaper_colours", "Colours from my wallpaper", "The accent, the background and the text are taken from the picture on your desktop, and change with it.", "colour color dynamic adaptive desktop background picture"),
-            set(Kind::Slider, "glass", "Glass", "How see-through panels and bars are: what is behind them shows, frosted when Windows can blur it. Off at the far left.", "transparent transparency blur acrylic mica see-through opacity"),
+            set(Kind::Slider, "glass", "Glass", "How see-through panels and bars are: what is behind them shows, frosted. Off at the far left.", "transparent transparency blur acrylic mica see-through opacity"),
             Row::Head("Text"),
             set(Kind::Font, "font", "Font", font_info(&st.fonts, &c.font, crate::ui::draw::own_font(false)), "typeface family"),
             set(Kind::Font, "mono_font", "Font for numbers and keys", font_info(&st.fonts, &c.mono_font, crate::ui::draw::own_font(true)), "typeface monospace"),
@@ -768,10 +771,11 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             if contrast {
                 v.insert(0, Row::Warn("A contrast theme is on in Windows, and Hull takes its colours from it. What you choose here for colours and glass shows again when it is off.", "Open Windows settings", "contrast"));
             }
-            // Glass without Windows' blur: what is missing, right under it.
-            if c.glass > 0 && !contrast && !crate::sys::status::transparency() {
-                if let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "glass")) {
-                    v.insert(i + 1, set(Kind::Button("Open Windows settings"), "transparency", "To blur what is behind too", "Turn on \u{201c}Transparency effects\u{201d} there. Windows makes the blur, and only while that is on and it is not saving energy. Until then panels are see-through without it.", "glass blur frosted acrylic"));
+            // What the glass is made of, right under it; and why it is not what was chosen.
+            if let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "glass")).filter(|_| c.glass > 0 && !contrast) {
+                v.insert(i + 1, seg("glass_from", "Glass made from", "Live: what is behind a panel, blurred as it changes. Wallpaper: your wallpaper, blurred once. It is calmer, and lighter on the battery.", "glass blur frosted acrylic mica battery energy transparency"));
+                if !c.glass_wallpaper && !crate::sys::status::transparency() {
+                    v.insert(i + 2, set(Kind::Button("Open Windows settings"), "transparency", "Live glass is off in Windows", "Windows blurs only while its \u{201c}Transparency effects\u{201d} are on and it is not saving energy. Until then the glass is made from your wallpaper.", "glass blur frosted acrylic"));
                 }
             }
             v
@@ -999,8 +1003,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 86] = [
-        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "follow_windows", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 87] = [
+        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "follow_windows", "glass", "glass_from", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
