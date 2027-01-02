@@ -29,6 +29,7 @@ pub mod ghost;
 pub mod grab;
 pub mod glass;
 pub mod itemdrag;
+pub mod jump;
 pub mod item_menu;
 pub mod codes;
 pub mod commands;

@@ -759,6 +759,10 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
 - **Right-click a tile** for Hull's menu, drawn above the tile, which stays lit while the menu is open. It has the app's
   name and logo, then New window (or Open), Pin to dock / Unpin from dock, Show in folder, Minimize (or Restore), Close
   window, and Close all windows when there are several. Arrows, Enter and Esc work.
+- **What the app itself offers** stands above that in the same menu, as on Windows' taskbar: a folder in Explorer, a private
+  window in the browser, the files an editor had open last, under the app's own headings. It is five entries at most, and the
+  app's tasks get up to two of them. They may come a moment after the menu. An app that offers nothing has the menu without
+  them. If Windows is told not to show recently opened files, no recent or frequent ones are here.
 - **Badges**: a dot on an app's first tile says it has unread notifications (those waiting in the panel). A notification
   is matched to its app by app ID, then by program, then by name.
 

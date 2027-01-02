@@ -91,8 +91,23 @@ A shell that crashes leaves the user with no taskbar and no Start. Hull must alw
   transparent as well (`WS_EX_LAYERED`, alpha 0), which Windows does itself. The window property `HullClear` marks it, so
   that Hull, its guard or `hull --restore` takes the transparency off again.
 
-**Difficulty:** medium. Jump lists are separate and hard (RustyFiles parses the `.automaticDestinations-ms` compound files);
-they are not part of the first pass.
+- Jump lists (issue 113) need no compound files parsed. What an app puts together itself is in
+  `%APPDATA%\Microsoft\Windows\Recent\CustomDestinations\<hash>.customDestinations-ms`, which Hull only reads:
+  - The hash is the CRC-64 (reversed polynomial `92C64265D32139A4`, all ones to begin with, nothing at the end) of the app ID in
+    capitals as UTF-16, in hex without zeros in front. A program without an app ID goes by its path, with the known folder's
+    GUID in place of its beginning.
+  - Three `u32`: version 2, the number of groups, 0. Then each group: its kind as `u32`; for 0 (the app's own heading) the
+    length of its name as `u16` and the name, the number of entries as `u32` and the entries; for 1 (Windows' own) a `u32`, 1 for
+    frequent and 2 for recent; for 2 (tasks) the number and the entries. Each group ends with `BABFFBAB`. An entry is the class ID of
+    a shortcut and then the shortcut as in a `.lnk` file, one after the other without a length, so it is read to find the next.
+  - Recent and frequent files of an app come from `IApplicationDocumentLists`, which is documented. Explorer's pinned folders and
+    what the user pinned in a list are in the compound files only, and Hull does not show them.
+  - `Start_TrackDocs` = 0 or the policy `NoRecentDocsHistory` means that Windows is not to show recent files.
+  - The arguments of a shortcut are read from its properties (`PKEY_Link_Arguments`): `GetArguments` cuts long ones off. For a
+    Store app the target is its app ID, and the arguments go to `ActivateApplication`.
+  - Names took 1 to 50 ms here, pictures up to 0.7 s, so the names come first.
+
+**Difficulty:** medium.
 
 ### 2. Tray icons
 

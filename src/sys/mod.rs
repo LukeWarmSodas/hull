@@ -19,6 +19,7 @@ pub mod index;
 pub mod desk_click;
 pub mod desk_files;
 pub mod desktops;
+pub mod jumplist;
 pub mod keys;
 pub mod limits;
 pub mod load;

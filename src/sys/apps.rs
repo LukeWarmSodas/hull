@@ -210,10 +210,16 @@ pub fn run_program(program: &str, args: &str) -> Result<(), String> {
 
 /// Starts a program; `admin`: Windows asks whether it may make changes to the PC first.
 pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
+    run_in(program, args, "", admin)
+}
+
+/// The same in the folder `dir` (none: the program's own).
+pub fn run_in(program: &str, args: &str, dir: &str, admin: bool) -> Result<(), String> {
     let verb = HSTRING::from("runas");
     let p = HSTRING::from(program);
     let a = HSTRING::from(args);
-    let dir = Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let own = || Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let dir = if dir.is_empty() { own() } else { HSTRING::from(dir) };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
@@ -247,13 +253,18 @@ pub fn launch(target: &Target) -> Result<(), String> {
 }
 
 pub fn activate_packaged(aumid: &str) -> Result<(), String> {
+    activate_with(aumid, "")
+}
+
+/// Starts a Store app with what one of its own shortcuts tells it.
+pub fn activate_with(aumid: &str, args: &str) -> Result<(), String> {
     unsafe {
         let mgr: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
             .map_err(|e| format!("activation manager: {e}"))?;
         // It is another process, so it may bring the app to the front only when told so: else the app opens behind the
         // window in use.
         let _ = CoAllowSetForegroundWindow(&mgr, None);
-        mgr.ActivateApplication(&HSTRING::from(aumid), PCWSTR::null(), AO_NONE)
+        mgr.ActivateApplication(&HSTRING::from(aumid), &HSTRING::from(args), AO_NONE)
             .map(|_| ())
             .map_err(|e| format!("could not start {aumid}: {e}"))
     }

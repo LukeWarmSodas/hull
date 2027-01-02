@@ -1927,6 +1927,10 @@ fn tile_menu(dock: HWND, hit: Hit) {
         let tile = all.iter().find(|t| t.is(hit) || matches!(hit, Hit::Pin(i) if t.pin == Some(i)))?.clone();
         let id_of = |t: &Task| tb.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten();
         let key = tile.pin.and_then(|i| pins.get(i).cloned()).or_else(|| tile.task.as_ref().and_then(|t| super::pins::key_of(t.exe.as_deref(), id_of(t).as_deref(), &own)));
+        // On its way since the button went down.
+        if let Some(k) = &key {
+            super::jump::ask(k, tile.task.as_ref().and_then(id_of).as_deref(), &a.index);
+        }
         let name = match (&key, &tile.task) {
             (Some(k), _) => super::pins::name(k, &a.index),
             (None, Some(t)) => t.title.clone(),
@@ -1953,7 +1957,11 @@ fn tile_menu(dock: HWND, hit: Hit) {
         (false, 1) => "1 window".to_string(),
         (false, n) => format!("{n} windows"),
     };
-    let mut e = Vec::new();
+    // First what the app itself offers, as far as it is known by now.
+    let mut e = key.as_deref().map(super::jump::entries).unwrap_or_default();
+    if !e.is_empty() {
+        e.push(Entry::Sep);
+    }
     if n > 1 {
         for (i, w) in windows.iter().take(LISTED).enumerate() {
             // Pictures never show a window's title (which can be private).
@@ -1992,7 +2000,13 @@ fn tile_menu(dock: HWND, hit: Hit) {
         a.taskbar.menu_for = Some((dock, hit));
         gdi::invalidate(dock);
     });
+    let (offers, called) = (key.clone(), name.clone());
     let pick = move |id: u32| match id {
+        id if id >= super::jump::FIRST => {
+            if let Some(k) = &key {
+                super::jump::pick(id, k, &called);
+            }
+        }
         OPEN => {
             if let Some(k) = &key {
                 super::pins::launch(k, &[]);
@@ -2047,6 +2061,24 @@ fn tile_menu(dock: HWND, hit: Hit) {
         });
     };
     super::menu::open((name, line, logo.map(super::menu::Mark::Picture)), e, super::menu::At::Bar(anchor), pick, closed);
+    if let (Some(k), Some(menu)) = (offers, super::menu::shown()) {
+        super::jump::shown(&k, menu);
+    }
+}
+
+/// The right button goes down on a tile: its menu opens when it comes up, and what the app offers is read meanwhile.
+fn ask_offers(hit: Hit) {
+    let pins = super::config::get().dock_pinned.clone();
+    with_app(|a| {
+        let tile = match hit {
+            Hit::Pin(i) => Tile { hit, task: None, windows: Vec::new(), pin: Some(i) },
+            _ => all_tiles(&a.taskbar, &pins, |_| true).into_iter().find(|t| t.is(hit))?,
+        };
+        let id = tile.task.as_ref().and_then(|t| a.taskbar.app_ids.get(&(t.hwnd.0 as isize)).cloned().flatten());
+        super::jump::ask(&key_of(&a.taskbar, &tile, &pins)?, id.as_deref(), &a.index);
+        Some(())
+    });
+    super::tips::close();
 }
 
 const HSHELL_GETMINRECT: usize = 5;
@@ -2461,6 +2493,11 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             }
             gdi::invalidate(hwnd);
         }
+        WM_RBUTTONDOWN => {
+            if let Some(h @ (Hit::Task(_) | Hit::Pin(_))) = hit_at(hwnd, x, y) {
+                ask_offers(h);
+            }
+        }
         WM_MBUTTONDOWN | WM_MBUTTONDBLCLK => {
             super::tips::close();
             let hit = hit_at(hwnd, x, y).filter(|h| matches!(h, Hit::Task(_) | Hit::Pin(_)));
@@ -2652,7 +2689,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             with_app(render);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
@@ -2700,7 +2737,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             with_app(render);
             LRESULT(0)
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
         WM_MOUSEWHEEL => {
             on_wheel(hwnd, wparam, lparam);
             LRESULT(0)
