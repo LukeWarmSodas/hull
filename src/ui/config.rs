@@ -139,6 +139,8 @@ pub struct Config {
     pub osd_pos: String,
     /// Notifications: "top" (the middle, below the bar), "top-right" or "bottom-right".
     pub note_pos: String,
+    /// Apps whose notifications go straight to the panel (see `quiet`).
+    pub quiet: Vec<String>,
     /// Do not disturb: notifications go quietly to the panel, no banner.
     pub dnd: bool,
     // [dock]
@@ -626,6 +628,7 @@ impl Default for Config {
             tray_order: Vec::new(),
             osd_pos: "top".into(),
             note_pos: "top".into(),
+            quiet: Vec::new(),
             dnd: false,
             dock_pinned: Vec::new(),
             clipboard_history: true,
@@ -770,6 +773,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
             c.dnd = d.dnd;
             c.osd_pos = d.osd_pos;
             c.note_pos = d.note_pos;
+            c.quiet = d.quiet;
         }
         "system" | "general" => {
             c.takeover = d.takeover;
@@ -1004,6 +1008,7 @@ impl Config {
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
         o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
+        o += &format!("quiet = {}   # the same for some apps only: \"ID|name\", from a right click on a notification\n", l(&self.quiet));
         o += "\n[desktop]\n";
         o += &format!("menu = {}   # true: a right click on the empty desktop opens Hull's own menu; Windows' is its last row\n", b(self.desktop_menu));
         o += "\n[clipboard]\n";
@@ -1221,6 +1226,7 @@ impl Config {
                 ("takeover", "osd") => c.take_osd = flag(),
                 ("dock", "pinned") => c.dock_pinned = arr(),
                 ("popups", "dnd") => c.dnd = flag(),
+                ("popups", "quiet") => c.quiet = arr(),
                 ("state", "keep_awake") => c.keep_awake = flag(),
                 ("state", "airplane") => c.airplane = flag(),
                 ("state", "airplane_off") => c.airplane_off = arr(),
@@ -1550,6 +1556,7 @@ mod tests {
         (c.clipboard_items, c.clipboard_days) = (500, 0);
         (c.picker_format, c.picker_left, c.picker_right) = ("oklch".into(), "both".into(), "cancel".into());
         c.dnd = true;
+        c.quiet = vec!["Studio.App_abc!App|Studio, the app".into()];
         c.dock_pinned = vec![r"C:\Windows\notepad.exe".into(), "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()];
         c.dock_right = vec!["clock".into(), "tray".into()];
         c.controls = vec!["volume".into(), "wifi:xl".into(), "|".into(), "mic".into()];

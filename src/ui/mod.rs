@@ -60,6 +60,7 @@ pub mod traysync;
 pub mod warm;
 pub mod welcome;
 pub mod quick;
+pub mod quiet;
 pub mod remote;
 pub mod quick_view;
 pub mod settings;

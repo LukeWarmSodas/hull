@@ -26,6 +26,8 @@ const GAP: f32 = super::screens::GAP;
 const TIMER_HIDE: usize = 1;
 /// How long a level stays, in ms: after it changed, and after the pointer left it.
 const LEVEL_MS: u32 = 1500;
+/// How long a notification stays after its menu closed.
+const LEFT_MS: u32 = 2000;
 /// How much bigger the knob is while it is held.
 const HELD: f32 = 1.16;
 
@@ -42,6 +44,8 @@ pub struct Popup {
     t: Tween,
     level: Tween,
     queue: Vec<Item>,
+    /// A notification's menu is open: it waits for that.
+    menu: bool,
     pill: R,
     /// The pointer is on a level.
     over: bool,
@@ -57,7 +61,7 @@ impl Popup {
     pub fn create(kind: Kind) -> Popup {
         let class = gdi::register_class(if kind == Kind::Osd { "HullOsd" } else { "HullToast" }, Some(proc_));
         let hwnd = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
-        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), pill: R::default(), over: false, held: None, knob: Tween::new(0.0), rest: (0, 0) }
+        Popup { hwnd, surf: Surface::new(hwnd), show: None, t: Tween::new(0.0), level: Tween::new(0.0), queue: Vec::new(), menu: false, pill: R::default(), over: false, held: None, knob: Tween::new(0.0), rest: (0, 0) }
     }
 
     /// Whether its level is being dragged.
@@ -81,7 +85,7 @@ impl Popup {
 
     /// It goes away: nothing is on it any more.
     fn let_go(&mut self) {
-        (self.over, self.held) = (false, None);
+        (self.over, self.held, self.menu) = (false, None, false);
         self.knob.set(0.0);
     }
 }
@@ -150,6 +154,23 @@ pub fn note(item: Item) {
     .unwrap_or(false);
     if first {
         next_note();
+    }
+}
+
+/// Takes away the notifications `gone` says so of: those waiting, and the one that shows.
+pub fn drop_those(gone: fn(&Item) -> bool) {
+    let first = with_app(|a| {
+        let q = &mut a.toast.queue;
+        let first = q.first().is_some_and(gone);
+        let mut i = 0;
+        q.retain(|n| {
+            i += 1;
+            i == 1 || !gone(n)
+        });
+        first
+    });
+    if first == Some(true) {
+        go_on(Kind::Toast);
     }
 }
 
@@ -266,23 +287,34 @@ fn hide(a: &mut App, kind: Kind) {
     render(a, kind);
 }
 
+/// Its time is over.
 fn on_timer(kind: Kind) {
+    let stays = with_app(|a| {
+        let p = of(a, kind);
+        unsafe {
+            let _ = KillTimer(Some(p.hwnd), TIMER_HIDE);
+        }
+        // Not under the pointer, nor under its menu: its time begins again when that is gone.
+        p.level().is_some() && (p.over || p.held()) || p.menu
+    });
+    if stays == Some(false) {
+        go_on(kind);
+    }
+}
+
+/// What shows leaves, and the next one waiting comes.
+fn go_on(kind: Kind) {
     let more = with_app(|a| {
         let p = of(a, kind);
         unsafe {
             let _ = KillTimer(Some(p.hwnd), TIMER_HIDE);
         }
-        // Not under the pointer: its time begins again when that leaves.
-        if p.level().is_some() && (p.over || p.held()) {
-            return None;
-        }
         if kind == Kind::Toast && !p.queue.is_empty() {
             p.queue.remove(0);
         }
-        Some(kind == Kind::Toast && !p.queue.is_empty())
+        kind == Kind::Toast && !p.queue.is_empty()
     })
-    .unwrap_or(Some(false));
-    let Some(more) = more else { return };
+    .unwrap_or(false);
     if more {
         next_note();
     } else {
@@ -509,13 +541,29 @@ fn on_click(kind: Kind, x: i32, y: i32, right: bool) {
         }
     })
     .flatten();
-    // Its app comes forward and the card goes (the next one waiting shows); one with no app to open stays as it is.
-    if let Some(it) = note {
-        let opened = if right { super::notif::edit(&it) } else { super::notif::open(&it) };
-        if opened {
-            on_timer(kind);
+    let Some(it) = note else { return };
+    if right {
+        with_app(|a| a.toast.menu = true);
+        // Its menu is not in the way of what shows, and it is not taken away under it.
+        if !super::notif::menu(it, || go_on(Kind::Toast), menu_closed) {
+            with_app(|a| a.toast.menu = false);
         }
+    } else if super::notif::open(&it) {
+        // Its app comes forward and the card goes (the next one waiting shows); one with no app to open stays as it is.
+        go_on(kind);
     }
+}
+
+/// A notification's menu closed: the notification has a little time of its own again.
+fn menu_closed() {
+    with_app(|a| {
+        let p = &mut a.toast;
+        if std::mem::take(&mut p.menu) {
+            unsafe {
+                let _ = SetTimer(Some(p.hwnd), TIMER_HIDE, LEFT_MS, None);
+            }
+        }
+    });
 }
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

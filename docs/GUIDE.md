@@ -130,6 +130,7 @@ off = []                 # accounts taken away
 
 [popups]
 dnd = false              # do not disturb: notifications go quietly to the panel
+quiet = []               # the same for some apps only ("ID|name"): right-click a notification
 
 [desktop]
 menu = false             # true: a right click on the empty desktop opens Hull's own menu
@@ -179,7 +180,7 @@ The Settings window has eleven pages:
 | Look | Themes, colours (also from the wallpaper), glass, fonts, text size, corners, motion |
 | Island | Whether it is there, and what it shows beside the clock |
 | Control centre | Which controls it has, and where its button is |
-| Notifications | Do not disturb, where notifications and volume appear |
+| Notifications | Do not disturb, where notifications and volume appear, which apps are quiet |
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
@@ -579,7 +580,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest takeover` | Every part on with Explorer hidden underneath (see above) |
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
 | `hull selftest banner` | A notification posted through Windows shows in a pop-up with its app's logo (the test removes it again) |
-| `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; a right click on a screenshot's brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
+| `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; the first entry of a screenshot's menu brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
 | `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
 | `hull selftest settings` | With the real mouse and keys: Settings dragged to the left, the right and the top, onto a place of Hull's layouts, and with Win+arrows: it is where any window would be, drawn to its corners, and has its own size again when it is dragged away |
@@ -776,9 +777,14 @@ after the pointer does. One that comes up under a pointer at rest leaves by itse
 
 - **Clicking a notification** (its pop-up, or a card in the notification centre) opens the app it
   came from and dismisses it. Hull brings up the app's open window, or starts the app; with no app it can find, it
-  says so and the notification stays. **A right click on a screenshot's notification** opens the picture in Snipping Tool's editor
-  (when Snipping Tool saved it to the Screenshots folder; else Snipping Tool alone). The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
+  says so and the notification stays. The notification centre opens under the bell (top right), scrolls with the wheel, by dragging,
   by its scroll bar, and with PgUp/PgDn/Home/End.
+- **Right-click a notification**, in its pop-up or in the notification centre, for its menu. *Keep this app quiet*: from
+  then on that app's notifications go straight to the panel, without a pop-up, and its tile still has the dot. It counts for
+  the app by its ID (a program that only has a tray icon: by its path), also after an update of it. Settings >
+  Notifications lists these apps, each with *Undo*; the same menu in the panel has the way back too. Hull's own, which
+  you asked for (a timer, an appointment), have no such entry. A screenshot's menu begins with *Open the picture*: Snipping
+  Tool's editor, when Snipping Tool saved it to the Screenshots folder; else Snipping Tool alone.
 - **The clock** (or the island, when it shows nothing) opens a month calendar under it. ‹ › or the wheel change the
   month, the month's name goes back to today, and Esc closes it. Days with something on have a dot; click one to see it
   below, and the + to add something. Click one of Hull's own to change it: its day, time and title are one line of text

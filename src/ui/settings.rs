@@ -113,6 +113,8 @@ enum Ctl {
     /// An item in one of its sizes; a calendar, taken away.
     ItemSize(&'static str, usize),
     Uncalendar(usize),
+    /// An app that was silenced shows its pop-ups again.
+    Unquiet(usize),
     /// The picture of the screen: the dock (true) or the top bar, an item, the start button, the apps.
     Strip(bool),
     Item(&'static str),
@@ -771,6 +773,11 @@ fn act(c: Ctl) {
         Ctl::Uncalendar(i) => apply(|c| {
             if i < c.calendars.len() {
                 c.calendars.remove(i);
+            }
+        }),
+        Ctl::Unquiet(i) => apply(|c| {
+            if i < c.quiet.len() {
+                c.quiet.remove(i);
             }
         }),
         Ctl::Strip(dock) => {
@@ -1439,6 +1446,7 @@ fn key(vk: u32) -> bool {
             Some(Ctl::Slot(i)) => act(Ctl::Control(i)),
             Some(Ctl::Unpin(i)) => act(Ctl::Unpin(i)),
             Some(Ctl::Uncalendar(i)) => act(Ctl::Uncalendar(i)),
+            Some(Ctl::Unquiet(i)) => act(Ctl::Unquiet(i)),
             Some(Ctl::Button(_)) | None => return false,
             Some(c) => match what_of(c) {
                 Some(w) => act(Ctl::Reset(w)),

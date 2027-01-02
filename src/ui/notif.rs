@@ -11,6 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Cascade, Presence};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
+use super::menu::{self, Entry, Mark};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
 use crate::sys::tray::Balloon;
@@ -45,11 +46,25 @@ pub struct Item {
     pub app_id: String,
     /// When it arrived, as Windows' 100-ns ticks since 1601 (0: not from Windows' list).
     pub when: i64,
+    /// The program of a tray balloon, which has no app ID.
+    pub exe: String,
 }
 
 impl Item {
     fn from_toast(t: &Toast) -> Item {
-        Item { id: t.id, app: t.app.clone(), title: t.title.clone(), body: t.body.clone(), logo: t.logo.clone(), app_id: t.app_id.clone(), when: t.when }
+        Item { id: t.id, app: t.app.clone(), title: t.title.clone(), body: t.body.clone(), logo: t.logo.clone(), app_id: t.app_id.clone(), when: t.when, ..Default::default() }
+    }
+
+    /// What its app is silenced by: its ID, else its program. None for Hull's own, which were asked for (a timer, an
+    /// appointment), and for one that does not say where it is from. Pure.
+    pub fn sender(&self) -> Option<&str> {
+        let id = if self.app_id.is_empty() { self.exe.as_str() } else { self.app_id.as_str() };
+        (!id.is_empty() && !id.starts_with("Hull.")).then_some(id)
+    }
+
+    /// Its app was told to be quiet.
+    fn is_quiet(&self) -> bool {
+        self.sender().is_some_and(|s| super::quiet::is(&super::config::get(), s))
     }
 }
 
@@ -320,7 +335,7 @@ pub fn on_list(list: Vec<Toast>) {
         // A screenshot that waits on its card needs no words beside it.
         let shown = super::capture::just_shown();
         for t in new.into_iter().filter(|t| !(shown && t.app_id.starts_with(SNIPPING_TOOL))) {
-            super::popup::note(Item::from_toast(&t));
+            pop_up(Item::from_toast(&t));
         }
     }
 }
@@ -328,7 +343,14 @@ pub fn on_list(list: Vec<Toast>) {
 pub fn banner_from_balloon(b: Balloon) {
     super::extras::on_note(&b.title, &b.text, &b.app);
     if with_app(|a| notes_on(a)).unwrap_or(false) {
-        super::popup::note(Item { app: b.app, title: b.title, body: b.text, ..Default::default() });
+        pop_up(Item { app: b.app, title: b.title, body: b.text, exe: b.exe, ..Default::default() });
+    }
+}
+
+/// Shows another app's notification, unless that app is to be quiet.
+fn pop_up(item: Item) {
+    if !item.is_quiet() {
+        super::popup::note(item);
     }
 }
 
@@ -646,12 +668,61 @@ fn done(item: &Item) {
 /// Windows' Snipping Tool: its notifications are about the screenshot just taken.
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_";
 
-/// A right click on a notification. A screenshot's opens the picture in Snipping Tool's editor (Snipping Tool alone when
-/// the picture was not saved); others do nothing: returns false.
-pub fn edit(item: &Item) -> bool {
-    if !item.app_id.starts_with(SNIPPING_TOOL) {
+const OPEN_PICTURE: u32 = 1;
+const KEEP_QUIET: u32 = 2;
+const SPEAK_AGAIN: u32 = 3;
+
+/// What a right click on a notification offers. `quiet`: its app is silenced already. Pure.
+fn choices(item: &Item, quiet: bool) -> Vec<Entry> {
+    let mut v = Vec::new();
+    if item.app_id.starts_with(SNIPPING_TOOL) {
+        v.push(Entry::item(OPEN_PICTURE, icon::PENCIL, "Open the picture"));
+    }
+    if item.sender().is_some() {
+        v.push(if quiet { Entry::item(SPEAK_AGAIN, icon::BELL, "Show its pop-ups again") } else { Entry::item(KEEP_QUIET, icon::DND, "Keep this app quiet") });
+    }
+    v
+}
+
+/// A right click on a notification, in its pop-up or in the panel: its menu, at the pointer. `opened` runs when what it is
+/// about has come up, `closed` however the menu closes (before that). False: there is nothing to offer.
+pub fn menu(item: Item, opened: impl FnOnce() + 'static, closed: impl FnOnce() + 'static) -> bool {
+    let rows = choices(&item, item.is_quiet());
+    if rows.is_empty() {
         return false;
     }
+    let mark = item.logo.clone().map(Mark::Logo).or_else(|| own_icon(&item.app_id).map(Mark::Icon));
+    let name = if item.app.is_empty() { util::file_name(item.sender().unwrap_or_default()).to_string() } else { item.app.clone() };
+    let (x, y) = gdi::pointer();
+    let pick = {
+        let name = name.clone();
+        move |what| match what {
+            OPEN_PICTURE => {
+                if edit(&item) {
+                    opened();
+                }
+            }
+            _ => keep_quiet(&item, &name, what == KEEP_QUIET),
+        }
+    };
+    menu::open((name, String::new(), mark), rows, menu::At::Point(x, y), pick, closed);
+    true
+}
+
+/// From now on this notification's app only reaches the panel, or its pop-ups show again.
+fn keep_quiet(item: &Item, name: &str, on: bool) {
+    let Some(id) = item.sender() else { return };
+    super::config::update(|c| super::quiet::set(c, id, name, on));
+    super::settings::refresh();
+    if on {
+        super::popup::drop_those(Item::is_quiet);
+    }
+    super::island::hint(if on { icon::DND } else { icon::BELL }, if on { format!("{name} is quiet now") } else { format!("{name} shows its pop-ups again") });
+}
+
+/// Opens a screenshot's picture in Snipping Tool's editor (Snipping Tool alone when the picture was not saved). False:
+/// nothing came up.
+fn edit(item: &Item) -> bool {
     let Some(file) = screenshot_of(item.when) else { return open(item) };
     match crate::sys::apps::open_uri(&editor_address(&file.to_string_lossy())) {
         Ok(()) => {
@@ -845,7 +916,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             })
             .flatten();
             if let Some(it) = card {
-                edit(&it);
+                // Closed, the panel has the keyboard again, unless something else took it.
+                menu(it, || {}, || {
+                    let back = with_app(|a| (a.notif.pres.open && unsafe { GetForegroundWindow() } == a.menu.hwnd).then_some(a.notif.panel)).flatten();
+                    if let Some(h) = back {
+                        crate::sys::tasks::activate(h);
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -859,7 +936,9 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            if util::loword(wparam.0) as u32 == WA_INACTIVE {
+            // Not for a menu opened from here.
+            let to = HWND(lparam.0 as *mut _);
+            if util::loword(wparam.0) as u32 == WA_INACTIVE && with_app(|a| a.menu.hwnd != to).unwrap_or(true) {
                 close(true);
             }
             LRESULT(0)
@@ -922,6 +1001,21 @@ mod tests {
 
     fn entry(name: &str, target: Target) -> Entry {
         Entry { name: name.into(), target, is_app: true, link: None }
+    }
+
+    #[test]
+    fn what_a_right_click_offers() {
+        let of = |app_id: &str, exe: &str, quiet| {
+            let item = Item { app_id: app_id.into(), exe: exe.into(), ..Default::default() };
+            choices(&item, quiet).into_iter().map(|e| if let menu::Entry::Item { id, .. } = e { id } else { 0 }).collect::<Vec<_>>()
+        };
+        assert_eq!(of("Microsoft.ScreenSketch_8wekyb3d8bbwe!App", "", false), [OPEN_PICTURE, KEEP_QUIET], "the picture first");
+        assert_eq!(of("Studio.App_abc!App", "", false), [KEEP_QUIET]);
+        assert_eq!(of("Studio.App_abc!App", "", true), [SPEAK_AGAIN]);
+        assert_eq!(of("", r"C:\Apps\tray.exe", false), [KEEP_QUIET], "a balloon, by its program");
+        for own in ["Hull.timer", "Hull.event", "Hull.agent", "Hull.code", ""] {
+            assert!(of(own, "", false).is_empty(), "{own}: asked for, or nobody to silence");
+        }
     }
 
     #[test]

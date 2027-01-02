@@ -167,6 +167,8 @@ pub enum Kind {
     Text(&'static str),
     /// A calendar that is read.
     Calendar(usize),
+    /// An app that was silenced.
+    Quiet(usize),
 }
 
 pub struct Set {
@@ -185,7 +187,7 @@ impl Set {
     pub fn what(&self) -> Option<What> {
         match self.kind {
             Kind::Place => Some(What::Item(self.key)),
-            Kind::Tray(_) | Kind::Pin(_) | Kind::Size | Kind::Calendar(_) => None,
+            Kind::Tray(_) | Kind::Pin(_) | Kind::Size | Kind::Calendar(_) | Kind::Quiet(_) => None,
             // It is empty again once it is taken.
             Kind::Text(_) if self.key == "calendar_add" => None,
             _ => Some(What::Setting(self.key)),
@@ -758,11 +760,19 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             v.extend(config::ISLAND_SHOWS.iter().zip(ISLAND).map(|(s, key)| toggle(key, s.1, s.2, "island dynamic live activity")));
             v
         }
-        P_NOTES => vec![
+        P_NOTES => {
+            let mut v = vec![
             toggle("dnd", "Do not disturb", "Notifications arrive quietly: no banner and no card. They still wait in the panel, and their app has a dot on the dock.", "quiet silence focus mute"),
             seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast"),
             seg("osd_pos", "Volume and brightness appear", "The small pop-up that also says what Hull has just done.", "osd position pill popup pop-up"),
-        ],
+            ];
+            v.push(Row::Head("Quiet apps"));
+            if c.quiet.is_empty() {
+                v.push(Row::Note("None. Right-click a notification and choose Keep this app quiet: its next ones go straight to the panel, without a pop-up."));
+            }
+            v.extend(c.quiet.iter().enumerate().map(|(i, e)| set(Kind::Quiet(i), "", crate::ui::quiet::name(e), "", "quiet apps silence mute notifications pop-ups banner")));
+            v
+        }
         P_DAY => {
             let mut v = vec![
                 Row::Head("Weather"),
@@ -1118,6 +1128,18 @@ mod tests {
         }
         let mut c = other();
         assert!(c.desktop_menu && config::reset_page(&mut c, "system") && !c.desktop_menu);
+    }
+
+    #[test]
+    fn silenced_apps_are_listed() {
+        let st = crate::ui::settings::Settings::create();
+        let mut c = Config::default();
+        let list = |c: &Config| rows(P_NOTES, false, c, &st.s, &[]).iter().filter_map(|r| if let Row::Set(s) = r && matches!(s.kind, Kind::Quiet(_)) { Some(s.title.clone()) } else { None }).collect::<Vec<_>>();
+        assert!(list(&c).is_empty() && !page_changed(&c, P_NOTES));
+        crate::ui::quiet::set(&mut c, "Studio.App_abc!App", "Studio", true);
+        assert_eq!(list(&c), ["Studio"]);
+        assert!(find("quiet studio", &c, &st.s, &[]).iter().any(|r| matches!(r, Row::Set(s) if matches!(s.kind, Kind::Quiet(0)))));
+        assert!(page_changed(&c, P_NOTES) && config::reset_page(&mut c, "notifications") && list(&c).is_empty());
     }
 
     #[test]
