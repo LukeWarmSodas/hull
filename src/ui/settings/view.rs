@@ -37,6 +37,7 @@ pub fn render(a: &mut App) {
     let cfg = config::get();
     let pins: Vec<String> = cfg.dock_pinned.iter().map(|p| crate::ui::pins::name(p, &a.index)).collect();
     a.settings.s.copies = crate::ui::clipboard::counts(a);
+    a.settings.s.chosen = crate::sys::chosen::count();
     // The control centre as it is now, for the page that has it.
     let mut centre = (a.settings.s.pres.open && (a.settings.s.page == P_CONTROL || !a.settings.s.query.trim().is_empty())).then(|| quick::picture_view(a));
     if a.settings.s.page == P_LIMITS || !a.settings.s.query.trim().is_empty() {

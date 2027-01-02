@@ -213,6 +213,8 @@ pub struct State {
     tray_programs: Vec<String>,
     /// Saved clipboard entries, and how many of them are pinned; whether deleting them all was asked for once.
     copies: (usize, usize),
+    /// How many choices the search remembers (`sys::chosen`).
+    chosen: usize,
     ask_delete: bool,
     fonts: Vec<String>,
     /// The command whose new shortcut is awaited, and what was said about the last one.
@@ -309,6 +311,7 @@ impl Settings {
                 swallow: false,
                 tray_programs: Vec::new(),
                 copies: (0, 0),
+                chosen: 0,
                 ask_delete: false,
                 fonts: Vec::new(),
                 recording: None,
@@ -824,6 +827,10 @@ fn act(c: Ctl) {
         Ctl::Button("quit") => super::quit(),
         Ctl::Button("welcome") => super::welcome::show(),
         Ctl::Update | Ctl::Button("update") => super::update::press(),
+        Ctl::Button("forget_chosen") => {
+            crate::sys::chosen::forget();
+            super::island::hint(icon::CHECK, "Forgotten");
+        }
         Ctl::Button("delete_copies") if asked => super::clipboard::delete_all(),
         Ctl::Button("delete_copies") => {
             with(|s| s.ask_delete = true);

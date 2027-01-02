@@ -871,20 +871,63 @@ fn commands(how: How, ql: &str) -> Vec<(u32, Item)> {
     found.filter(|(_, c)| commands::usable(c)).map(|(s, c)| (s, Item::Cmd(c))).collect()
 }
 
+/// What a choice is remembered by (`sys::chosen`): only apps, commands and settings pages are.
+fn kept_as(i: &Item) -> Option<String> {
+    match i {
+        Item::Entry(e) if e.is_app => Some(format!("app:{}", id_of(e))),
+        Item::Cmd(c) => Some(format!("cmd:{}", c.id)),
+        Item::Page(_, uri) => Some(format!("page:{uri}")),
+        _ => None,
+    }
+}
+
+/// Remembers that this was chosen for what is in the box.
+fn chosen(i: &Item) {
+    let typed = with_app(|a| split(&a.launcher.line.text).1.to_lowercase()).unwrap_or_default();
+    if let Some(what) = kept_as(i).filter(|_| config::get().search_remember) {
+        crate::sys::chosen::add(&typed, &what);
+    }
+}
+
+/// What goes up for what is typed, the first one first (`kept_as`).
+fn going_up(ql: &str) -> Vec<String> {
+    if config::get().search_remember { crate::sys::chosen::up(ql) } else { Vec::new() }
+}
+
+/// What was chosen before for these letters goes before the rest, but an exact name stays first. Nothing else moves.
+fn put_first(v: &mut [Item], ql: &str, up: &[String]) {
+    if !up.is_empty() {
+        v.sort_by_cached_key(|i| {
+            let place = kept_as(i).and_then(|k| up.iter().position(|u| *u == k));
+            (i.name().to_lowercase() != ql, place.unwrap_or(up.len()))
+        });
+    }
+}
+
 /// The apps, files, commands and settings pages for what is typed (not nothing), the best first. `drives`: those to eject are in
-/// the list themselves.
-fn named(index: &[Entry], files: &[std::sync::Arc<find::Files>], q: &str, drives: bool) -> Vec<Item> {
+/// the list themselves. `up`: what was chosen for it before.
+fn named(index: &[Entry], files: &[std::sync::Arc<find::Files>], q: &str, drives: bool, up: &[String]) -> Vec<Item> {
     const MOST: usize = 24;
     let ql = q.to_lowercase();
     // Commands and settings pages rank between apps (+150) and files (+0) of the same match quality.
     let mut v: Vec<(u32, Item)> = find::search(index, files, q, MOST).into_iter().map(|(s, e)| (s, Item::Entry(e))).collect();
+    // One that goes up may not be among the best.
+    for id in up.iter().filter_map(|u| u.strip_prefix("app:")) {
+        if !v.iter().any(|(_, i)| i.pin() == id)
+            && let Some((s, e)) = index.iter().find(|e| id_of(e) == id).and_then(|e| Some((apps::score(&e.name, &ql)?, e)))
+        {
+            v.push((s + 150, Item::Entry(e.clone())));
+        }
+    }
     v.extend(commands(match_of, &ql).into_iter().filter(|(_, i)| !(drives && matches!(i, Item::Cmd(c) if c.id == "eject"))).map(|(s, i)| (s + 100, i)));
     v.extend(pages(match_of, &ql).into_iter().map(|(s, i)| (s + 50, i)));
     // Files alone, or nothing: a slip, maybe. What it gives is below all of them.
     let slipped = if apps::may_slip(&ql) && v.iter().all(|(_, i)| matches!(i, Item::Entry(e) if !e.is_app)) { slipped(index, &ql) } else { Vec::new() };
+    let most = MOST + slipped.len();
     let mut v = ranked(v, true);
-    v.truncate(MOST);
     v.extend(slipped);
+    put_first(&mut v, &ql, up);
+    v.truncate(most);
     v
 }
 
@@ -900,18 +943,22 @@ fn slipped(index: &[Entry], ql: &str) -> Vec<Item> {
 
 fn find(mode: Mode, q: &str) -> Vec<Item> {
     let ql = q.to_lowercase();
+    let learned = |mut v: Vec<Item>| {
+        put_first(&mut v, &ql, &going_up(&ql));
+        v
+    };
     match mode {
         Mode::All => {
             let sum = calc::is_sum(q).then(|| calc::eval(q)).flatten().map(|v| Item::Calc(calc::show(v)));
             let mut out: Vec<Item> = sum.into_iter().collect();
             out.extend(asked(q));
             let drives = to_eject(&ql);
-            let any = !drives.is_empty();
+            let (any, up) = (!drives.is_empty(), going_up(&ql));
             out.extend(drives);
             out.extend(
                 with_app(|a| {
                     if !q.is_empty() {
-                        return named(&a.index, &a.files, q, any);
+                        return named(&a.index, &a.files, q, any, &up);
                     }
                     // All apps, A to Z.
                     let mut all: Vec<Item> = find::search(&a.index, &a.files, "", 400).into_iter().map(|(_, e)| Item::Entry(e)).collect();
@@ -928,8 +975,8 @@ fn find(mode: Mode, q: &str) -> Vec<Item> {
             out
         }
         Mode::Add => to_add(q),
-        Mode::Commands => ranked(or_slipped(&ql, |how| commands(how, &ql)), !ql.is_empty()),
-        Mode::Settings => ranked(or_slipped(&ql, |how| pages(how, &ql)), !ql.is_empty()),
+        Mode::Commands => learned(ranked(or_slipped(&ql, |how| commands(how, &ql)), !ql.is_empty())),
+        Mode::Settings => learned(ranked(or_slipped(&ql, |how| pages(how, &ql)), !ql.is_empty())),
         Mode::Calc => calc::eval(q).map(|v| Item::Calc(calc::show(v))).into_iter().collect(),
         Mode::Files => with_app(|a| find::files_only(&a.files, q, 60)).unwrap_or_default().into_iter().map(Item::Entry).collect(),
         Mode::Windows => {
@@ -1015,6 +1062,9 @@ fn menu_for(i: usize, at: (i32, i32)) {
         with_app(|a| a.launcher.menu = on);
     };
     menu::open(head, v, At::Point(at.0, at.1), move |pick| {
+        if matches!(pick, 1 | 2) {
+            chosen(&Item::Entry(e.clone()));
+        }
         if !matches!(pick, 3 | 7) {
             close();
         }
@@ -1203,6 +1253,7 @@ fn start_selected(shift: bool) {
         }
         commands::agreed(c.id, before);
     }
+    item.iter().for_each(chosen);
     close();
     match item {
         Some(Item::Entry(e)) => super::opening::entry(e),
@@ -1798,19 +1849,43 @@ mod more_tests {
     #[test]
     fn a_slip_finds_what_was_meant_below_what_was_typed() {
         let (apps, files) = some(&["Excel", "Google Chrome", "Spotify", "Exelon", "Notepad", "Node.js"], &["my exelon bill.pdf", "chorme.txt", "nots.md"]);
-        let first = |q: &str| names(&named(&apps, &files, q, false)).first().map(|s| s.to_string()).unwrap_or_default();
+        let first = |q: &str| names(&named(&apps, &files, q, false, &[])).first().map(|s| s.to_string()).unwrap_or_default();
         assert_eq!(["spotfy", "spotify", "chrome", "note"].map(first), ["Spotify", "Spotify", "Google Chrome", "Notepad"]);
         // Files that have it as typed stay first, and are not guessed at themselves.
-        assert_eq!(names(&named(&apps, &files, "chorme", false)), ["chorme.txt", "Google Chrome"]);
-        assert!(!names(&named(&apps, &files, "notx", false)).contains(&"nots.md"));
+        assert_eq!(names(&named(&apps, &files, "chorme", false, &[])), ["chorme.txt", "Google Chrome"]);
+        assert!(!names(&named(&apps, &files, "notx", false, &[])).contains(&"nots.md"));
         // An app that has it as typed: nothing is guessed.
-        assert_eq!(names(&named(&apps, &files, "exel", false)), ["Exelon", "my exelon bill.pdf"]);
+        assert_eq!(names(&named(&apps, &files, "exel", false, &[])), ["Exelon", "my exelon bill.pdf"]);
         // Commands and settings pages too, also behind their own prefix.
-        assert!(names(&named(&[], &[], "blutooth", false)).contains(&"Bluetooth & devices"));
+        assert!(names(&named(&[], &[], "blutooth", false, &[])).contains(&"Bluetooth & devices"));
         assert!(names(&find(Mode::Settings, "nigth light")).contains(&"Night light"));
         assert!(names(&find(Mode::Commands, "screenshto")).iter().any(|n| n.starts_with("Screenshot")));
         // Less than anything that is found as typed.
         assert!(slip_of("Excel", "", "exel").unwrap() + 9 < 100);
+    }
+
+    #[test]
+    fn what_was_chosen_goes_up_under_an_exact_name() {
+        let (apps, files) = some(&["Copilot", "Copilot Studio", "Code Writer", "Visual Studio Code", "Notepad"], &["co.txt"]);
+        let found = |q: &str, up: &[&str]| -> Vec<String> { named(&apps, &files, q, false, &up.iter().map(|u| u.to_string()).collect::<Vec<_>>()).iter().map(|i| i.name().to_string()).collect() };
+        let plain = found("co", &[]);
+        assert_eq!(plain[0], "Copilot");
+        let code = "app:Pub.VisualStudioCode!App";
+        let up = found("co", &[code, "app:Pub.CodeWriter!App"]);
+        assert_eq!(up[..3], ["Visual Studio Code", "Code Writer", "Copilot"]);
+        // The others stay as they were, and what does not have these letters does not come.
+        let rest = |v: &[String]| v.iter().filter(|n| !["Visual Studio Code", "Code Writer"].contains(&n.as_str())).cloned().collect::<Vec<_>>();
+        assert_eq!(rest(&up), rest(&plain));
+        assert_eq!(found("co", &["app:Pub.Notepad!App", "app:gone"]), plain);
+        // Its name typed in full: the exact one stays first.
+        assert_eq!(found("copilot", &["app:Pub.CopilotStudio!App"])[..2], ["Copilot", "Copilot Studio"]);
+        // One of many that would not be in the list at all.
+        let many: Vec<String> = (0..60).map(|i| format!("Co {i}")).chain(["The long name of some tool: co".into()]).collect();
+        let (many, _) = some(&many.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+        let up = [kept_as(&Item::Entry(many[60].clone())).unwrap()];
+        assert_eq!(named(&many, &[], "co", false, &up)[0].name(), many[60].name);
+        // Files, windows and the web are not remembered.
+        assert!(kept_as(&Item::Entry(Entry { is_app: false, ..apps[0].clone() })).is_none() && kept_as(&Item::Web("x".into(), "y".into())).is_none());
     }
 
     /// `cargo test -- --ignored --nocapture how_long_a_letter`: what finding takes for one letter typed, with 400 apps and no files.
@@ -1821,7 +1896,7 @@ mod more_tests {
         let (apps, files) = some(&all.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
         let best = |f: &dyn Fn()| (0..30).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
         for q in ["c", "chr", "chrome", "chorme", "zzzzzz"] {
-            println!("'{q}': {:.2} ms", best(&|| { std::hint::black_box(named(&apps, &files, q, false)); }));
+            println!("'{q}': {:.2} ms", best(&|| { std::hint::black_box(named(&apps, &files, q, false, &[])); }));
         }
     }
 

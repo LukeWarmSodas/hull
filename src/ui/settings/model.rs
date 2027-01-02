@@ -274,6 +274,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "dock_attention" => c.dock_attention,
         "wallpaper_colours" => c.wallpaper_colours,
         "search_everywhere" => c.search_everywhere,
+        "search_remember" => c.search_remember,
         "reverse_levels" => c.reverse_levels,
         k => k.strip_prefix("island_").is_some_and(|i| c.island_shows(i)),
     }
@@ -310,6 +311,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "dock_attention" => &mut c.dock_attention,
         "wallpaper_colours" => &mut c.wallpaper_colours,
         "search_everywhere" => &mut c.search_everywhere,
+        "search_remember" => &mut c.search_remember,
         "reverse_levels" => &mut c.reverse_levels,
         k => {
             let Some(id) = k.strip_prefix("island_") else { return };
@@ -807,10 +809,18 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
                 toggle("search_everywhere", "Files on every disk", "Beside your own folders, everything Windows keeps an index of. More places are added in Windows' own settings, under Searching Windows.", "search find files drives index"),
                 seg("search_web", "Search the web with", "The last row of a search opens your browser with it. Nothing is sent before you choose it.", "search engine google duckduckgo bing brave internet"),
                 seg("search_pos", "Opens", "Where the search opens. Centre: in the middle of the screen. Follow icon: beside the search icon, or the start button when there is none, wherever you put it.", "search position place where centre center middle icon start button menu dock bar"),
+                toggle("search_remember", "Put what I choose first", "What you chose a few times for the same letters is the first result for them. Only for apps, commands and settings pages. What you typed for them is saved on this PC, encrypted for your Windows account. Off: nothing new is kept, and the order is always the same.", "search remember learn history order rank private privacy"),
                 seg("search_pin_size", "Pinned app size", "How big the apps pinned to the search are. To pin one, right-click it in the search.", "search pinned pin apps tiles icons size small large"),
                 Row::Head("Clipboard"),
                 toggle("clipboard_history", "Clipboard history", "Win+V lists the texts and pictures you copied. They are saved on this PC, encrypted for your Windows account, so they are still there after a restart. What password managers mark private is skipped. Off: nothing new is kept.", "copy paste save"),
             ];
+            // Under its switch: what there is to forget.
+            if st.chosen > 0
+                && let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "search_remember"))
+            {
+                let info = format!("{} kept on this PC. This forgets what you typed and what you chose for it.", if st.chosen == 1 { "1 choice is".into() } else { format!("{} choices are", st.chosen) });
+                v.insert(i + 1, set(Kind::Button("Forget all"), "forget_chosen", "Remembered choices", info, "search history learn private privacy clear delete remove forget"));
+            }
             if c.clipboard_history {
                 v.push(seg("clipboard_items", "Keep at most", "How many copies are kept; the oldest go first. Pinned ones stay and do not count.", "clipboard history entries limit number copies"));
                 v.push(seg("clipboard_days", "Keep for", "Copies you have not used for this long are deleted. Pinned ones stay.", "clipboard history time days limit delete expire"));
@@ -967,7 +977,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
+    const SETTINGS: [&str; 86] = [
+        "search_remember",
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",

@@ -393,6 +393,7 @@ pub fn run(opts: Options) {
     // self-test and a Hull started for pictures leave them alone.
     clipboard::start(clipboard::trying_out() || opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     extras::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
+    sys::chosen::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     shelf::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     let clip_on = hears_copies(&config::get());
     sys::clip::listen(tb_hwnd, clip_on);
