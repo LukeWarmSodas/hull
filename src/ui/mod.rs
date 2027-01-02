@@ -197,8 +197,6 @@ pub struct App {
     pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
     pub settings: settings::Settings,
-    pub dock_reveal: autohide::Reveal,
-    pub bar_reveal: autohide::Reveal,
     /// What the items beside Hull's own tell.
     pub extras: extras::Extras,
     pub keep_awake: bool,
@@ -313,8 +311,6 @@ pub fn run(opts: Options) {
         welcome: welcome::Welcome::create(),
         update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
-        dock_reveal: autohide::Reveal::new(),
-        bar_reveal: autohide::Reveal::new(),
         extras: Default::default(),
         keep_awake: false,
         mru: Vec::new(),
@@ -1093,7 +1089,10 @@ fn tell_work_area_changed() {
 
 /// Every dock and bar put in its place again (an edge, a size or what they reserve changed, or Explorer started again).
 pub fn place_bars() {
-    with_app(|a| (a.taskbar.away, a.topbar.away) = (None, None));
+    with_app(|a| {
+        a.taskbar.draw_hidden();
+        a.topbar.draw_hidden();
+    });
     let (shell, top, dock) = with_app(|a| (a.mode == Mode::Shell, a.topbar.hwnd, a.taskbar.hwnd)).unwrap_or_default();
     // The one along the top or bottom first: one at the side goes beside it.
     let c = config::get();
@@ -1176,7 +1175,9 @@ pub fn apply_layout_change() {
 /// Every always-there window draws again (a setting changed, the screen came back on).
 pub fn redraw_all() {
     with_app(|a| {
-        (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
+        a.taskbar.draw_hidden();
+        a.topbar.draw_hidden();
+        a.island.away = false;
         for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd, a.welcome.hwnd] {
             gdi::invalidate(h);
         }
@@ -1186,10 +1187,10 @@ pub fn redraw_all() {
 /// Applies the settings: auto-hide, shortcuts, and every window redrawn (accent, sizes, clock...).
 pub fn apply_config(c: &config::Config, first: bool) {
     let changed_hide = with_app(|a| {
-        let was = (a.dock_reveal.enabled, a.bar_reveal.enabled);
+        let was = (a.taskbar.views[0].reveal.enabled, a.topbar.views[0].reveal.enabled);
         config::set_empty(dock_empty(a), c.bar_is_empty());
         autohide::configure(a);
-        was != (a.dock_reveal.enabled, a.bar_reveal.enabled)
+        was != (a.taskbar.views[0].reveal.enabled, a.topbar.views[0].reveal.enabled)
     })
     .unwrap_or(false);
     thread_local! {

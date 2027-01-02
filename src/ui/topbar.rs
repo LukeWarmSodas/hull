@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use super::anim::{self, Curve, Presence, Tween};
+use super::autohide::Reveal;
 use super::draw::{self, R, Surface, Text, icon, theme};
 use super::config::{BarForm, Edge, Size};
 use super::extras::{self, Tell};
@@ -250,11 +251,14 @@ pub struct BarView {
     slots: Vec<(usize, usize, R)>,
     /// How far left of `rest`, and above it, the picture begins (in the bar's DIPs).
     lead: (f32, f32),
+    /// Whether it is out, when it hides; and whether it was drawn since it slid away (false makes it be drawn again).
+    pub reveal: Reveal,
+    away: bool,
 }
 
 impl BarView {
     fn new(hwnd: HWND, monitor: RECT) -> BarView {
-        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0) }
+        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0), reveal: Reveal::new(), away: false }
     }
 
     /// Hidden under a full-screen app, or back from under it.
@@ -274,8 +278,6 @@ pub struct Topbar {
     pub hwnd: HWND,
     /// One per screen with a bar; the main one first.
     pub views: Vec<BarView>,
-    /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
-    pub away: Option<usize>,
     pub desks: (usize, usize),
     desk_x: Tween,
     /// The tray arrow: 0 pointing down (closed), 1 up (open).
@@ -333,7 +335,6 @@ impl Topbar {
         Topbar {
             hwnd,
             views: vec![BarView::new(hwnd, gdi::screen())],
-            away: None,
             desks: (1, 0),
             desk_x: Tween::new(0.0),
             arrow: Tween::new(0.0),
@@ -360,6 +361,11 @@ impl Topbar {
     /// A tray icon is being moved.
     pub fn dragging(&self) -> bool {
         self.drag.is_some_and(|d| d.active)
+    }
+
+    /// What is slid away is drawn again too, where it belongs now.
+    pub fn draw_hidden(&mut self) {
+        self.views.iter_mut().for_each(|v| v.away = false);
     }
 
     fn view(&mut self, hwnd: HWND) -> Option<&mut BarView> {
@@ -396,7 +402,11 @@ pub fn sync_screens() {
     let class = gdi::register_class("HullBarView", Some(view_proc));
     for m in want.iter().filter(|m| !keep.iter().any(|k| same(k, m))) {
         let h = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE);
-        with_app(|a| a.topbar.views.push(BarView::new(h, *m)));
+        with_app(|a| {
+            let mut v = BarView::new(h, *m);
+            v.reveal = Reveal::beside(&a.topbar.views[0].reveal);
+            a.topbar.views.push(v);
+        });
         super::drop::register_bar(h);
     }
     let shell = with_app(|a| a.mode == sys::mode::Mode::Shell).unwrap_or(false);
@@ -410,7 +420,7 @@ pub fn sync_screens() {
 pub fn set_fullscreen(on: Option<RECT>) {
     with_app(|a| {
         // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
-        a.topbar.away = None;
+        a.topbar.draw_hidden();
         for v in &mut a.topbar.views {
             v.cover(on.is_some_and(|m| super::taskbar::same(&m, &v.monitor)));
         }
@@ -476,12 +486,12 @@ fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     // has no edge to touch).
     let (to, covered) = with_app(|a| {
         let main = a.topbar.hwnd == hwnd;
-        let (covered, s) = a.topbar.view(hwnd).map_or((false, gdi::screen()), |v| {
+        a.topbar.view(hwnd).map_or((rc, false), |v| {
             v.rest = rc;
-            (v.hidden_for_fullscreen, if main { gdi::screen() } else { v.monitor })
-        });
-        a.topbar.away = None;
-        (super::screens::put_at(rc, a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), covered)
+            v.away = false;
+            let s = if main { gdi::screen() } else { v.monitor };
+            (super::screens::put_at(rc, v.reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), v.hidden_for_fullscreen)
+        })
     })
     .unwrap_or((rc, false));
     if work_area {
@@ -491,16 +501,6 @@ fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE);
     }
     covered
-}
-
-/// The main screen's bar's strip while it shows, in pixels.
-pub fn rest(a: &App) -> RECT {
-    a.topbar.views[0].rest
-}
-
-/// The strip of the bar on `screen`, or the main screen's where that one has none.
-pub fn rest_on(a: &App, screen: &RECT) -> RECT {
-    a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, screen)).unwrap_or(&a.topbar.views[0]).rest
 }
 
 /// The inner side of what a bar draws, in pixels: (edge, line, screen). See `screens::Anchor`.
@@ -520,9 +520,9 @@ pub fn line_of(rest: RECT, edge: Edge, t: i32) -> i32 {
     }
 }
 
-/// The main screen's bar's inner side (None before there is one).
-pub fn main_line() -> Option<(Edge, i32, RECT)> {
-    let h = with_app(|a| a.topbar.hwnd)?;
+/// The inner side of the bar on `s`, or of the main screen's where that one has none (None before there is one).
+pub fn line_on(s: &RECT) -> Option<(Edge, i32, RECT)> {
+    let h = with_app(|a| a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, s)).map_or(a.topbar.hwnd, |v| v.hwnd))?;
     Some(inner_line(h))
 }
 
@@ -1477,14 +1477,14 @@ pub fn drop_parts(len: f32, island: Option<f32>, end: f32) -> [(f32, f32); 3] {
 
 /// Draws every screen's bar (a redraw of any of them draws them all).
 fn render(a: &mut App) {
-    // Slid away, nobody sees it change: it is drawn as it comes out.
-    let away = a.bar_reveal.away(a.topbar.views.len()).filter(|_| !a.topbar.flyout.pres.open && a.topbar.flyout.pres.gone());
-    if away.is_some() && away == a.topbar.away {
-        return;
-    }
-    a.topbar.away = away;
+    let flyout = a.topbar.flyout.pres.open || !a.topbar.flyout.pres.gone();
     for i in 0..a.topbar.views.len() {
-        render_view(a, i);
+        // Slid away, nobody sees it change: it is drawn as it comes out.
+        let v = &mut a.topbar.views[i];
+        let away = v.reveal.away() && !flyout;
+        if !(std::mem::replace(&mut v.away, away) && away) {
+            render_view(a, i);
+        }
     }
 }
 
@@ -1634,8 +1634,8 @@ fn fits(left: f32, middle: f32, right: f32, width: f32, side: f32) -> bool {
 
 fn render_view(a: &mut App, vi: usize) {
     let cfg = config::get();
-    let reveal = a.bar_reveal.value();
-    let reveal_moving = a.bar_reveal.moving();
+    let reveal = a.topbar.views[vi].reveal.value();
+    let reveal_moving = a.topbar.views[vi].reveal.moving();
     let hwnd = a.topbar.views[vi].hwnd;
     // The tray arrow follows the tray's state.
     {

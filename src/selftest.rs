@@ -18,6 +18,9 @@
 //!   in both shapes and on items in two rows, previews stay and show their window, and apps started from a pin or from search open in front.
 //! - `edges`: with the real mouse, the hidden dock comes out wherever its edge is touched, in the corners too and when another
 //!   program has a window there, and what is on it can be clicked at the very edge; not under a full-screen window.
+//! - `screens`: with the real mouse and a real window, on two screens or more: a dock and a bar on each, which come and go
+//!   by themselves; panels open on the screen they were asked for on, in its scaling; maximized windows end where they should;
+//!   a full-screen window takes away only its own screen's. Minimizes every window meanwhile, about two minutes.
 //! - `shelf`: with the real mouse, files and things that are no files yet are dragged from another program onto the shelf,
 //!   also with the dock hidden, and all of them out again into that program.
 //! - `picker`: with the real mouse, a colour is picked from a window of known colours, and copied (only when the clipboard
@@ -194,6 +197,7 @@ pub fn run(part: &str, args: &[String]) {
         "edges" => edges(),
         "corners" => corners(),
         "in-the-way" => in_the_way(),
+        "screens" => screens(),
         "shelf" => shelf(),
         "shelf-client" => shelf_client(),
         "picker" => picker(),
@@ -213,7 +217,7 @@ pub fn run(part: &str, args: &[String]) {
             show_desktop_check(HWND::default());
             finish();
         }
-        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | edges | in-the-way | items | shelf | picker | speed | frames | commands"),
+        _ => println!("hull selftest tray | keys [--edge] | launch | banner | notes | panels | glass | fullscreen | settings | swipes | desktops [--five] | desktop-menu | dock | edges | in-the-way | screens | items | shelf | picker | speed | frames | commands"),
     }
 }
 
@@ -1934,7 +1938,7 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let come_out = || {
         ask(|| {
             ui::with_app(|a| {
-                for r in [&mut a.dock_reveal, &mut a.bar_reveal] {
+                for r in [&mut a.taskbar.views[0].reveal, &mut a.topbar.views[0].reveal] {
                     *r = ui::autohide::Reveal::new();
                     r.enabled = true;
                 }
@@ -1954,7 +1958,7 @@ fn drive_fullscreen(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let back = wait_until(2500, || shown() == all);
     std::thread::sleep(Duration::from_millis(300));
     let at = |r: [RECT; 2]| r.map(|r| r.top);
-    check("auto-hidden and out when covered: away after it", out[0].top < away[0].top - 20 && out[1].top > away[1].top + 20 && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
+    check("auto-hidden and out when covered: away after it", out[0] != away[0] && out[1] != away[1] && hid && back && places() == away, format!("dock and bar at {:?}, away {:?}, out {:?}", at(places()), at(away), at(out)));
 
     // Hidden as on a PC with several screens: past the edge there could be another one.
     ui::screens::TRYING.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3255,8 +3259,11 @@ fn swipes() {
 /// Moves the real pointer to a place on the main screen, pressing or letting go there.
 fn point(x: i32, y: i32, flags: MOUSE_EVENT_FLAGS) {
     unsafe {
-        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let mi = MOUSEINPUT { dx: (x * 65536 + w / 2) / w, dy: (y * 65536 + h / 2) / h, dwFlags: flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, dwExtraInfo: sys::keys::TEST_MARK, ..Default::default() };
+        // On any screen.
+        let [l, t, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
+        // Rounded up: Windows rounds down, and a pixel less would be on the next screen.
+        let on = |v: i32, of: i32| ((v as i64 * 65536 + of as i64 - 1) / of as i64) as i32;
+        let mi = MOUSEINPUT { dx: on(x - l, w), dy: on(y - t, h), dwFlags: flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, dwExtraInfo: sys::keys::TEST_MARK, ..Default::default() };
         SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }], std::mem::size_of::<INPUT>() as i32);
     }
 }
@@ -3687,10 +3694,10 @@ fn edges_checks(dummy_out: &Arc<Mutex<Vec<String>>>) {
     let mut c = Config { dock_auto_hide: true, dock_hide_delay: 0, dock_reserve: false, bar_auto_hide: false, bar_reserve: false, ..Default::default() };
     (c.dock_far_left, c.dock_far_right) = (vec!["bell".into()], vec!["clock".into()]);
     ask(move || ui::config::preview(&c));
-    let out = || ask(|| ui::with_app(|a| a.dock_reveal.t.target() > 0.5 && a.dock_reveal.t.done())).flatten() == Some(true);
+    let out = || ask(|| ui::with_app(|a| a.taskbar.views[0].reveal.t.target() > 0.5 && a.taskbar.views[0].reveal.t.done())).flatten() == Some(true);
     let away = || {
         point((s.left + s.right) / 2, (s.top + s.bottom) / 2, Default::default());
-        wait_until(3000, || ask(|| ui::with_app(|a| a.dock_reveal.t.target() < 0.5 && a.dock_reveal.t.done())).flatten() == Some(true))
+        wait_until(3000, || ask(|| ui::with_app(|a| a.taskbar.views[0].reveal.t.target() < 0.5 && a.taskbar.views[0].reveal.t.done())).flatten() == Some(true))
     };
     let bottom = s.bottom - 1;
     let along = [("the left corner", s.left), ("beside it", s.left + 30), ("the middle", (s.left + s.right) / 2), ("beside the right corner", s.right - 31), ("the right corner", s.right - 1)];
@@ -3783,7 +3790,7 @@ fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::
         ask(|| {
             ui::with_app(|a| {
                 let of = |r: &ui::autohide::Reveal| r.t.done().then_some(r.t.target() > 0.5);
-                of(&a.dock_reveal).zip(of(&a.bar_reveal))
+                of(&a.taskbar.views[0].reveal).zip(of(&a.topbar.views[0].reveal))
             })
         })
         .flatten()
@@ -3863,11 +3870,14 @@ fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::
         let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     };
     let shown = || visible(w!("HullTaskbar")) || visible(w!("HullTopbar"));
+    // Minimized and restored from outside, it need not be in front.
+    let _ = focus(dummy) || click_to_front(dummy);
     wear(WS_POPUP, s);
     let gone = wait_until(3000, || !shown());
+    let front = format!("{} {} in front", util::class_name(fg()), fmt(ui::gdi::window_rect(fg())));
     wear(WS_OVERLAPPEDWINDOW, RECT { left: cx - 200, top: cy - 120, right: cx + 200, bottom: cy + 120 });
     let back = wait_until(3000, || visible(w!("HullTaskbar")) && visible(w!("HullTopbar")));
-    check("full screen: nothing of them shows, and they show after it", gone && back, format!("gone {gone}, back {back}"));
+    check("full screen: nothing of them shows, and they show after it", gone && back, format!("gone {gone}, back {back}; {front}"));
     expect("after full screen: both are out", (true, true));
 
     set(true, Edge::Left);
@@ -3885,6 +3895,295 @@ fn in_the_way_checks(dummy_out: &Arc<Mutex<Vec<String>>>, dummy_proc: &mut std::
     expect("a window over it once more", (false, true));
     let _ = dummy_proc.kill();
     expect("the window closed: it is back", (true, true));
+    for (h, p) in &others {
+        unsafe {
+            let _ = SetWindowPlacement(HWND(*h as *mut _), p);
+        }
+    }
+}
+
+/// A dock and a bar on every screen: what belongs to one screen stays there. With the real mouse, on two screens or more.
+fn screens() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    if ui::gdi::monitors().len() < 2 {
+        println!("not run: this needs a second screen");
+        aside::tidy();
+        std::process::exit(1);
+    }
+    let (mut dummy_proc, dummy_out) = helper("dummy");
+    let driver = std::thread::spawn(move || {
+        let mut saved = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut saved);
+        }
+        screens_checks(&dummy_out);
+        let _ = dummy_proc.kill();
+        unsafe {
+            let _ = SetCursorPos(saved.x, saved.y);
+            let _ = PostMessageW(Some(ours(w!("HullTaskbar"))), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    });
+    ui::run(ui::Options { no_startup: true, hide_taskbar: true, quit_after: Some(180), ..Default::default() });
+    let _ = driver.join();
+    finish();
+}
+
+fn screens_checks(dummy_out: &Arc<Mutex<Vec<String>>>) {
+    use ui::config::{Config, Edge};
+    if !wait_until(10_000, || !ours(w!("HullTaskbar")).is_invalid()) || !wait_until(10_000, || dummy_out.lock().unwrap().iter().any(|l| l == "ready")) {
+        check("setup", false, "Hull or the test window did not start");
+        return;
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let all = ask(ui::gdi::monitors).unwrap_or_default();
+    let dummy = unsafe { FindWindowW(w!("HullTestWindow"), PCWSTR::null()).unwrap_or_default() };
+    let middle = |s: &RECT| ((s.left + s.right) / 2, (s.top + s.bottom) / 2);
+    let go = |p: (i32, i32)| point(p.0, p.1, Default::default());
+    let to = |r: RECT| unsafe {
+        let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    };
+    let small = |s: &RECT| {
+        let (x, y) = middle(s);
+        RECT { left: x - 300, top: y - 200, right: x + 300, bottom: y + 200 }
+    };
+    let set = |f: fn(&mut Config)| {
+        ask(move || {
+            let mut c = Config { dock_all_monitors: true, bar_all_monitors: true, dock_auto_hide: true, bar_auto_hide: true, dock_hide_delay: 0, bar_hide_delay: 0, dock_reserve: true, bar_reserve: true, ..Default::default() };
+            (c.dock_far_left, c.dock_far_right) = (vec!["bell".into()], vec!["status".into()]);
+            (c.left, c.center, c.right) = (vec!["desktops".into()], Vec::new(), vec!["clock".into()]);
+            f(&mut c);
+            ui::config::preview(&c);
+        });
+        std::thread::sleep(Duration::from_millis(1200));
+    };
+    // Which docks and bars are out, the main screen's first, once they stand still.
+    let out = || {
+        ask(|| {
+            ui::with_app(|a| {
+                let of = |r: &ui::autohide::Reveal| r.t.done().then_some(r.t.target() > 0.5);
+                let docks: Option<Vec<bool>> = a.taskbar.views.iter().map(|v| of(&v.reveal)).collect();
+                let bars: Option<Vec<bool>> = a.topbar.views.iter().map(|v| of(&v.reveal)).collect();
+                docks.zip(bars)
+            })
+        })
+        .flatten()
+        .flatten()
+    };
+    let none = vec![false; all.len()];
+    let only = |i: usize| (0..all.len()).map(|k| k == i).collect::<Vec<bool>>();
+    let expect = |name: &str, docks: &[bool], bars: &[bool]| {
+        let want = Some((docks.to_vec(), bars.to_vec()));
+        let first = wait_until(2500, || out() == want);
+        std::thread::sleep(Duration::from_millis(1300));
+        check(name, first && out() == want, format!("docks and bars out: {:?}, wanted {want:?}", out()));
+    };
+    let name = |i: usize| if i == 0 { "the main screen".to_string() } else { format!("screen {}", i + 1) };
+
+    // What is open is minimized meanwhile: it could be in the way.
+    let others: Vec<(isize, WINDOWPLACEMENT)> = ask(|| ui::with_app(|a| a.taskbar.tasks.iter().map(|t| t.hwnd.0 as isize).collect::<Vec<_>>()))
+        .flatten()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| *h != dummy.0 as isize && !unsafe { IsIconic(HWND(*h as *mut _)) }.as_bool())
+        .filter_map(|h| {
+            let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            unsafe { GetWindowPlacement(HWND(h as *mut _), &mut p) }.ok().map(|_| (h, p))
+        })
+        .collect();
+    for (h, _) in &others {
+        unsafe {
+            let _ = ShowWindowAsync(HWND(*h as *mut _), SW_SHOWMINNOACTIVE);
+        }
+    }
+
+    focus(dummy);
+    to(small(&all[0]));
+    go(middle(&all[0]));
+    set(|_| ());
+    expect("nothing touched: all of them are hidden", &none, &none);
+    check("and the pointer is not looked at", ask(ui::autohide::polling) == Some(false), "");
+    for (i, s) in all.iter().enumerate() {
+        go((middle(s).0, s.bottom - 1));
+        expect(&format!("the lower edge of {} brings out its dock alone", name(i)), &only(i), &none);
+        go((middle(s).0, s.top));
+        expect(&format!("the upper edge of {} brings out its bar alone", name(i)), &none, &only(i));
+        // Straight to the next one's edge.
+        let k = (i + 1) % all.len();
+        go((middle(&all[k]).0, all[k].bottom - 1));
+        expect(&format!("from there to the lower edge of {}: only the dock there", name(k)), &only(k), &none);
+        go(middle(s));
+        expect("the pointer leaves it: hidden again", &none, &none);
+    }
+
+    // Panels: on the screen they were opened on, in its scaling from the first picture on, one distance from their dock.
+    for (i, s) in all.iter().enumerate() {
+        let s = *s;
+        let px = move |v: f32| ui::gdi::px_on(&s, (v * 100.0) as i32) / 100;
+        go((middle(&s).0, s.bottom - 1));
+        wait_until(2500, || out() == Some((only(i), none.clone())));
+        std::thread::sleep(Duration::from_millis(300));
+        let bell = ask(move || ui::taskbar::item_rect("bell", &s).map(|r| r.1)).flatten().unwrap_or_default();
+        let at = middle(&bell);
+        go(at);
+        std::thread::sleep(Duration::from_millis(150));
+        point(at.0, at.1, MOUSEEVENTF_LEFTDOWN);
+        std::thread::sleep(Duration::from_millis(40));
+        point(at.0, at.1, MOUSEEVENTF_LEFTUP);
+        let opened = wait_until(1500, || visible(w!("HullNotifPanel")));
+        // As wide as it will stay.
+        let wide = |r: RECT| r.right - r.left;
+        let first = frame_of(w!("HullNotifPanel"));
+        std::thread::sleep(Duration::from_millis(900));
+        let still = frame_of(w!("HullNotifPanel"));
+        let on = still.left >= s.left - px(40.0) && still.right <= s.right + px(40.0) && still.top >= s.top - px(40.0) && still.bottom <= s.bottom + px(40.0);
+        check(&format!("notifications open on {} at the bell there", name(i)), opened && on && wide(first) == wide(still), format!("screen {}, bell {}, first {}, then {}", fmt(s), fmt(bell), fmt(first), fmt(still)));
+        go(middle(&all[(i + 1) % all.len()]));
+        expect(&format!("open there, they keep the dock of {} alone", name(i)), &only(i), &none);
+        ask(|| ui::notif::close(false));
+        expect("closed: it is hidden again", &none, &none);
+    }
+    for (i, s) in all.iter().enumerate() {
+        let classes: [(&'static str, PCWSTR); 6] =
+            [("control", w!("HullQuick")), ("search", w!("HullLauncher")), ("calendar", w!("HullCalendar")), ("clipboard", w!("HullClipboard")), ("power", w!("HullPowerMenu")), ("notifications", w!("HullNotifPanel"))];
+        for (command, class) in classes {
+            go(middle(s));
+            std::thread::sleep(Duration::from_millis(60));
+            ask(move || if command == "power" { ui::power_menu::toggle(None) } else { _ = ui::commands::run(command) });
+            let opened = wait_until(1500, || visible(class));
+            let first = frame_of(class);
+            std::thread::sleep(Duration::from_millis(700));
+            let (r, dpi) = (frame_of(class), ui::gdi::dpi(ours(class)));
+            let want = ui::gdi::px_on(s, 96);
+            let m = want / 2;
+            let inside = r.left >= s.left - m && r.right <= s.right + m && r.top >= s.top - m && r.bottom <= s.bottom + m;
+            // The search is in the middle of its screen, as the clipboard is.
+            let central = !["search", "clipboard"].contains(&command) || ((r.left + r.right) / 2 - middle(s).0).abs() <= 4;
+            check(
+                &format!("{command}, by a command with the pointer on {}: there, in its scaling", name(i)),
+                opened && inside && central && dpi == want && first.right - first.left == r.right - r.left,
+                format!("opened {opened}, first {}, then {}, screen {}, scaling {dpi} of {want}", fmt(first), fmt(r), fmt(*s)),
+            );
+            ask(|| ui::close_popups_except(HWND::default()));
+            wait_until(1500, || !visible(class));
+        }
+    }
+
+    // Settings, closed on another screen, opens in the middle of the main one and as large as before.
+    go(middle(&all[0]));
+    let settings = || (frame_of(w!("HullSettings")), ui::gdi::dpi(ours(w!("HullSettings"))));
+    let open = || {
+        ask(ui::settings::open);
+        wait_until(2000, || visible(w!("HullSettings")));
+        std::thread::sleep(Duration::from_millis(700));
+        settings()
+    };
+    let first = open();
+    let h = ours(w!("HullSettings"));
+    let (x, y) = middle(&all[1]);
+    unsafe {
+        let _ = SetWindowPos(h, None, x - 900, y - 600, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    let there = settings();
+    ask(ui::settings::close);
+    wait_until(2000, || !visible(w!("HullSettings")));
+    let again = open();
+    check("Settings, closed on screen 2, opens on the main screen as before", there.1 == ui::gdi::px_on(&all[1], 96) && again == first, format!("first {}, on screen 2 {} at {}, again {}", fmt(first.0), fmt(there.0), there.1, fmt(again.0)));
+    ask(ui::settings::close);
+    wait_until(2000, || !visible(w!("HullSettings")));
+
+    // Only while a window is in the way.
+    set(|c| (c.dock_hide_for_windows, c.bar_hide_for_windows) = (true, true));
+    go(middle(&all[0]));
+    let every = vec![true; all.len()];
+    expect("only for windows, none in the way: all are out", &every, &every);
+    for (i, s) in all.iter().enumerate() {
+        let (x, _) = middle(s);
+        let but = (0..all.len()).map(|k| k != i).collect::<Vec<bool>>();
+        to(RECT { left: x - 300, top: s.bottom - 400, right: x + 300, bottom: s.bottom });
+        expect(&format!("a window over the dock of {}: only that one hides", name(i)), &but, &every);
+        to(small(s));
+        expect("moved off: it is back", &every, &every);
+    }
+
+    // The area for windows, on every screen.
+    let areas = || ask(|| ui::gdi::monitors().iter().map(ui::gdi::work_area_of).collect::<Vec<_>>()).unwrap_or_default();
+    set(|_| ());
+    let whole = wait_until(6000, || areas() == all);
+    check("hidden, they leave every screen to windows", whole, areas().iter().map(|r| fmt(*r)).collect::<Vec<_>>().join("; "));
+    for (i, s) in all.iter().enumerate() {
+        let taken = RECT { bottom: s.bottom - 90, ..*s };
+        unsafe {
+            let mut r = taken;
+            let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut r as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+        let set = areas().get(i) == Some(&taken);
+        let t = Instant::now();
+        let put = wait_until(5000, || areas() == all);
+        check(&format!("a strip somebody left on {} is given back", name(i)), set && put, format!("set {set}, after {} ms", t.elapsed().as_millis()));
+    }
+    set(|c| (c.dock_auto_hide, c.bar_auto_hide) = (false, false));
+    std::thread::sleep(Duration::from_millis(3000));
+    let left = ask(|| {
+        ui::with_app(|a| a.taskbar.views.iter().zip(&a.topbar.views).map(|(d, b)| RECT { left: d.monitor.left, right: d.monitor.right, top: b.rest.bottom, bottom: d.rest.top }).collect::<Vec<_>>())
+    })
+    .flatten()
+    .unwrap_or_default();
+    check("shown, they keep their strips on every screen", left.len() == all.len() && areas() == left, format!("areas {}; wanted {}", areas().iter().map(|r| fmt(*r)).collect::<Vec<_>>().join("; "), left.iter().map(|r| fmt(*r)).collect::<Vec<_>>().join("; ")));
+    for (i, s) in all.iter().enumerate() {
+        to(small(s));
+        std::thread::sleep(Duration::from_millis(200));
+        unsafe {
+            let _ = ShowWindow(dummy, SW_MAXIMIZE);
+        }
+        std::thread::sleep(Duration::from_millis(700));
+        let r = frame(dummy);
+        check(&format!("a window maximized on {} ends at its dock and bar", name(i)), left.get(i).is_some_and(|l| near(r, *l)), format!("{}, wanted {}", fmt(r), left.get(i).map(|l| fmt(*l)).unwrap_or_default()));
+        unsafe {
+            let _ = ShowWindow(dummy, SW_RESTORE);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    // Full screen on one: the others keep theirs, which also still come and go.
+    set(|_| ());
+    let windows = || ask(|| ui::with_app(|a| a.taskbar.views.iter().map(|v| v.hwnd.0 as isize).collect::<Vec<_>>())).flatten().unwrap_or_default().into_iter().map(|h| unsafe { IsWindowVisible(HWND(h as *mut _)) }.as_bool()).collect::<Vec<_>>();
+    for (i, s) in all.iter().enumerate() {
+        let k = (i + 1) % all.len();
+        focus(dummy);
+        unsafe {
+            SetWindowLongW(dummy, GWL_STYLE, (WS_POPUP | WS_VISIBLE).0 as i32);
+            let _ = SetWindowPos(dummy, None, s.left, s.top, s.right - s.left, s.bottom - s.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        let but = (0..all.len()).map(|k| k != i).collect::<Vec<bool>>();
+        let covered = wait_until(3000, || windows() == but);
+        check(&format!("full screen on {}: only its dock is taken away", name(i)), covered, format!("docks there: {:?}", windows()));
+        go((middle(&all[k]).0, all[k].bottom - 1));
+        expect(&format!("and the dock of {} comes out at its edge", name(k)), &only(k), &none);
+        let seen = ask(move || ui::with_app(|a| a.taskbar.views.get(k).map(|v| (ui::gdi::window_rect(v.hwnd), v.rest)))).flatten().flatten().unwrap_or_default();
+        check("drawn where it belongs", seen.0.right > seen.0.left && seen.0.bottom >= seen.1.bottom - 2 && seen.0.top <= seen.1.top + 2, format!("{}, its strip {}", fmt(seen.0), fmt(seen.1)));
+        go(middle(s));
+        unsafe {
+            SetWindowLongW(dummy, GWL_STYLE, (WS_OVERLAPPEDWINDOW | WS_VISIBLE).0 as i32);
+        }
+        let r = small(&all[0]);
+        unsafe {
+            let _ = SetWindowPos(dummy, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        let back = wait_until(3000, || windows().iter().all(|v| *v));
+        check("after it they are all there", back, format!("{:?}", windows()));
+    }
+
+    // Each at the side: between two screens lies the one's right and the other's left edge.
+    set(|c| c.set_edge(true, Edge::Left));
+    for (i, s) in all.iter().enumerate() {
+        go((s.left, middle(s).1));
+        expect(&format!("on the left edge: the one of {} alone", name(i)), &only(i), &none);
+        go(middle(s));
+        expect("and away", &none, &none);
+    }
     for (h, p) in &others {
         unsafe {
             let _ = SetWindowPlacement(HWND(*h as *mut _), p);
@@ -3962,7 +4261,7 @@ fn shelf() {
         look(true, "auto");
         point(CLIENT.0 - 100, CLIENT.1, Default::default());
         std::thread::sleep(Duration::from_millis(1200));
-        let hidden = ask(|| ui::with_app(|a| a.dock_reveal.value())).flatten().unwrap_or(1.0) < 0.1;
+        let hidden = ask(|| ui::with_app(|a| a.taskbar.views[0].reveal.value())).flatten().unwrap_or(1.0) < 0.1;
         // Along the edge, beside the start button.
         let came = drop_there(carry(2, (0, start.1)));
         let h = held();

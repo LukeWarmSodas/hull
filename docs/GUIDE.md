@@ -568,7 +568,7 @@ saved clipboard entries come back. `--shots <folder> use-settings` tries the Set
 `hull selftest <part>` drives a part with real Windows input or real programs, checks the result and puts everything back.
 
 Your own Hull is safe from them. They work on a copy of your settings, and what they keep goes with them. Most run beside the
-Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes`, `settings`, `dock`, `edges` and `in-the-way` need what only one Hull can have, so it
+Hull that is running; `tray`, `keys`, `takeover`, `panels`, `banner`, `notes`, `settings`, `dock`, `edges`, `in-the-way` and `screens` need what only one Hull can have, so it
 stops for them and Windows' own taskbar shows meanwhile. It starts again when the test ends, also when the test is cut off.
 
 | Command | What it proves |
@@ -586,6 +586,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); the processor and the memory, one above the other, open their own; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest edges` | With the real mouse: the dock, hidden until its edge is touched, comes out in the corners, beside them and in the middle, also when another program has a window above all others there; out, its items are clicked on the last row of the screen; under a full-screen window it stays away |
 | `hull selftest in-the-way` | With a real window, moved about: the dock and the bar that hide only while a window is in their way hide for one that is moved there, maximized or brought back, and are out again when it is moved off, minimized or closed; the edge brings them out over it; with full screen, and with the dock on the left. Your other windows are minimized meanwhile |
+| `hull selftest screens` | Needs a second screen. With the real mouse and a real window: a dock and a bar on each screen come out, hide and make way for windows by themselves; a panel opens on the screen it was asked for on, in that screen's scaling, and keeps only the dock there; maximized windows end at the dock and bar of their screen, and a strip left over on any screen is given back; a full-screen window takes away only its own screen's. Your other windows are minimized meanwhile |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
@@ -651,7 +652,7 @@ way"): the dock or bar stays out as long as no window lies where it is, and slid
 there, is maximized, or fills the screen. It comes back when that window is moved off, minimized or closed, and the
 edge of the screen brings it back as before. The windows that count are those on the dock (not minimized, on this
 desktop), by what is seen of them. Windows says when the one in front moves; for the rest Hull looks once a second. With a
-dock or bar on every screen they still come and go together: the screen the pointer is on decides.
+dock or bar on every screen each looks for windows in its own way only.
 
 ## Pop-ups
 
@@ -837,7 +838,7 @@ when the control centre opens or when the item is on the bar. Some have DDC/CI s
 
 ## More than one screen
 
-Written, not yet tried on a second screen (this machine has one).
+Tried with two screens of different size and scaling (2880 × 1800 at 200%, 3840 × 2160 at 300%): `hull selftest screens`.
 
 - **Every screen** (`[dock] all_monitors`, `[topbar] all_monitors`, off by default): a dock at the bottom and a bar at
   the top of each screen. Screens that come or go are followed.
@@ -847,7 +848,12 @@ Written, not yet tried on a second screen (this machine has one).
   in its place.
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one
   under the pointer.
-- A full-screen app hides only its own screen's bars. Auto-hide wakes from the edge of each screen. A bar
+- **Auto-hide** is each screen's own: touching an edge brings out the dock or bar there and leaves the other screens'
+  hidden. A panel keeps out the one it opened from. The island follows the main screen's bar.
+- Windows makes a taskbar for a screen that comes, and keeps its strip free though Hull hides it. Hull gives the strip back
+  on every screen, as on the main one.
+- The snap layouts opened by a key show on the screen of the window they are for.
+- A full-screen app hides only its own screen's bars. A bar
   that is hidden, or on its way, is never seen on the screen beyond that edge.
 
 ## Idle, and if Hull dies

@@ -41,7 +41,7 @@ thread_local! {
     /// The item a panel is being opened from now, for a moment.
     static ANCHOR: Cell<Option<(Anchor, std::time::Instant)>> = const { Cell::new(None) };
     /// The bar the panel that is open belongs to.
-    static HOST: Cell<Option<Host>> = const { Cell::new(None) };
+    static HOST: Cell<Option<(Host, RECT)>> = const { Cell::new(None) };
 }
 
 /// The anchor for an item (screen pixels) on a bar's or dock's window.
@@ -66,7 +66,7 @@ pub fn forget_anchor() {
 /// end of whichever bar shows; else the top right corner. Its bar is kept shown while it is open (see `host`).
 pub fn panel_anchor(items: &[&str]) -> Anchor {
     let a = clicked().unwrap_or_else(|| default_anchor(items));
-    HOST.with(|h| h.set(a.host));
+    HOST.with(|h| h.set(a.host.map(|h| (h, a.screen))));
     a
 }
 
@@ -74,7 +74,7 @@ pub fn panel_anchor(items: &[&str]) -> Anchor {
 /// bar or the dock of the screen `s`, else nothing (with no `items`, always).
 pub fn icon_anchor(items: &[&str], s: &RECT) -> Option<Anchor> {
     let a = clicked().filter(|_| !items.is_empty()).or_else(|| at_item(items, s));
-    HOST.with(|h| h.set(a.and_then(|a| a.host)));
+    HOST.with(|h| h.set(a.and_then(|a| a.host.map(|h| (h, a.screen)))));
     a
 }
 
@@ -96,20 +96,19 @@ fn default_anchor(items: &[&str]) -> Anchor {
         return a;
     }
     let (dock_empty, bar_empty) = super::config::empty();
-    let c = super::config::get();
-    // The far end of the bar (or the dock), where such items usually sit.
-    let end = |edge: Edge, line: i32, host: Host| {
+    // The far end of the screen's bar (or dock), where such items usually sit; of the main screen's where it has none.
+    let end = |(edge, line, s): (Edge, i32, RECT), host: Host| {
         let item = if edge.vertical() { RECT { left: line, top: s.bottom - 1, right: line, bottom: s.bottom } } else { RECT { left: s.right - 1, top: line, right: s.right, bottom: line } };
         Anchor { item, edge, line, screen: s, host: Some(host) }
     };
     if !bar_empty {
-        if let Some((_, line, _)) = super::topbar::main_line() {
-            return end(c.bar_edge, line, Host::Bar);
+        if let Some(l) = super::topbar::line_on(&s) {
+            return end(l, Host::Bar);
         }
     }
     if !dock_empty {
-        if let Some((_, line, _)) = super::taskbar::main_line() {
-            return end(c.dock_edge, line, Host::Dock);
+        if let Some(l) = super::taskbar::line_on(&s) {
+            return end(l, Host::Dock);
         }
     }
     Anchor { item: RECT { left: s.right - 1, top: s.top, right: s.right, bottom: s.top }, edge: Edge::Top, line: s.top, screen: s, host: None }
@@ -231,8 +230,8 @@ impl Default for Anchor {
     }
 }
 
-/// The bar the open panel belongs to (kept shown while it is open).
-pub fn host() -> Option<Host> {
+/// The bar the open panel belongs to (kept shown while it is open), and its screen.
+pub fn host() -> Option<(Host, RECT)> {
     HOST.with(|h| h.get())
 }
 

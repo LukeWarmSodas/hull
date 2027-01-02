@@ -359,10 +359,10 @@ pub fn hidden(on: bool) {
 fn render(a: &mut App) {
     let hwnd = a.island.hwnd;
     let row = parts(a);
-    let reveal = if a.island.idle_shown { a.bar_reveal.value() } else { 0.0 };
+    let reveal = if a.island.idle_shown { a.topbar.views[0].reveal.value() } else { 0.0 };
     let is = &mut a.island;
     let (w, h) = (is.w.value(), is.h.value());
-    let moving = !is.w.done() || !is.h.done() || a.bar_reveal.moving();
+    let moving = !is.w.done() || !is.h.done() || a.topbar.views[0].reveal.moving();
     is.surf.set_zoom(super::config::get().bar_zoom());
     let geo = Geo::now().sharp(is.surf.scale);
     let pill = R::new((WIN_W - w) / 2.0, geo.gap, w, if is.h.done() { h.min(geo.tall) } else { h });

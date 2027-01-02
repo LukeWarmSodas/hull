@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use super::anim::{self, Curve, Tween};
+use super::autohide::Reveal;
 use super::draw::{self, Canvas, R, Surface, icon, theme};
 use super::config::Edge;
 use super::{App, Mail, gdi, with_app};
@@ -279,6 +280,9 @@ pub struct DockView {
     /// The tile the dragged one would land in front of (none: at the end), and the one it would land behind.
     drop_before: Option<Hit>,
     drop_after: Option<Hit>,
+    /// Whether it is out, when it hides; and whether it was drawn since it slid away (false makes it be drawn again).
+    pub reveal: Reveal,
+    away: bool,
     /// The items on it: (zone 3 to 6, place in the zone, rectangle); and the apps' pill (DIPs; empty when there is none).
     slots: Vec<(usize, usize, R)>,
     pill: R,
@@ -405,6 +409,8 @@ impl DockView {
             drag: None,
             drop_before: None,
             drop_after: None,
+            reveal: Reveal::new(),
+            away: false,
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
@@ -421,8 +427,6 @@ pub struct Taskbar {
     places: Vec<RECT>,
     /// One per screen with a dock; the main one first.
     pub views: Vec<DockView>,
-    /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
-    pub away: Option<usize>,
     /// Small icons (Alt+Tab fallback) and large pictures (the tiles), per window.
     pub icons: HashMap<isize, Option<Picture>>,
     pub pics: HashMap<isize, Option<Picture>>,
@@ -482,7 +486,6 @@ impl Taskbar {
             tasks: Vec::new(),
             places: Vec::new(),
             views: vec![DockView::new(hwnd, gdi::screen())],
-            away: None,
             icons: HashMap::new(),
             pics: HashMap::new(),
             shellhook_msg,
@@ -502,6 +505,11 @@ impl Taskbar {
             wants: Default::default(),
             menu_for: None,
         }
+    }
+
+    /// What is slid away is drawn again too, where it belongs now.
+    pub fn draw_hidden(&mut self) {
+        self.views.iter_mut().for_each(|v| v.away = false);
     }
 
     fn view(&mut self, hwnd: HWND) -> Option<&mut DockView> {
@@ -535,7 +543,11 @@ pub fn sync_screens() {
         unsafe {
             let _ = SetWindowTextW(h, w!("Hull dock"));
         }
-        with_app(|a| a.taskbar.views.push(DockView::new(h, *m)));
+        with_app(|a| {
+            let mut v = DockView::new(h, *m);
+            v.reveal = Reveal::beside(&a.taskbar.views[0].reveal);
+            a.taskbar.views.push(v);
+        });
         super::drop::register(h);
     }
     let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
@@ -612,12 +624,12 @@ fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     // has no edge to touch).
     let (to, covered) = with_app(|a| {
         let main = a.taskbar.hwnd == hwnd;
-        let (covered, s) = a.taskbar.view(hwnd).map_or((false, gdi::screen()), |v| {
+        a.taskbar.view(hwnd).map_or((rc, false), |v| {
             v.rest = rc;
-            (v.hidden_for_fullscreen, if main { gdi::screen() } else { v.monitor })
-        });
-        a.taskbar.away = None;
-        (super::screens::put_at(rc, a.dock_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), covered)
+            v.away = false;
+            let s = if main { gdi::screen() } else { v.monitor };
+            (super::screens::put_at(rc, v.reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), v.hidden_for_fullscreen)
+        })
     })
     .unwrap_or((rc, false));
     if work_area {
@@ -634,11 +646,6 @@ pub fn rest(a: &App) -> RECT {
     a.taskbar.views[0].rest
 }
 
-/// The strip of the dock on `screen`, or the main screen's where that one has none.
-pub fn rest_on(a: &App, screen: &RECT) -> RECT {
-    a.taskbar.views.iter().find(|v| same(&v.monitor, screen)).unwrap_or(&a.taskbar.views[0]).rest
-}
-
 /// The inner side of what a dock draws, in pixels: (edge, line, screen). See `screens::Anchor`.
 pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     let edge = super::config::get().dock_edge;
@@ -646,9 +653,9 @@ pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     (edge, super::topbar::line_of(rest, edge, (visible_thickness() * scale) as i32), screen)
 }
 
-/// The main screen's dock's inner side.
-pub fn main_line() -> Option<(Edge, i32, RECT)> {
-    let h = with_app(|a| a.taskbar.hwnd)?;
+/// The inner side of the dock on `s`, or of the main screen's where that one has none.
+pub fn line_on(s: &RECT) -> Option<(Edge, i32, RECT)> {
+    let h = with_app(|a| a.taskbar.views.iter().find(|v| same(&v.monitor, s)).map_or(a.taskbar.hwnd, |v| v.hwnd))?;
     Some(inner_line(h))
 }
 
@@ -1000,24 +1007,23 @@ fn click_task(h: HWND) {
 
 /// Draws every screen's dock (a redraw of any of them draws them all).
 fn render(a: &mut App) {
-    // Slid away, nobody sees it change: it is drawn as it comes out.
-    let away = a.dock_reveal.away(a.taskbar.views.len());
-    if away.is_some() && away == a.taskbar.away {
-        return;
-    }
-    // What changed meanwhile has changed already when it comes out.
-    let unseen = a.taskbar.away.is_some();
-    a.taskbar.away = away;
     for i in 0..a.taskbar.views.len() {
-        render_view(a, i, unseen);
+        // Slid away, nobody sees it change: it is drawn as it comes out.
+        let v = &mut a.taskbar.views[i];
+        let away = v.reveal.away();
+        // What changed meanwhile has changed already when it comes out.
+        let unseen = std::mem::replace(&mut v.away, away);
+        if !(away && unseen) {
+            render_view(a, i, unseen);
+        }
     }
 }
 
 fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
-    let reveal = a.dock_reveal.value();
-    let reveal_moving = a.dock_reveal.moving();
+    let reveal = a.taskbar.views[vi].reveal.value();
+    let reveal_moving = a.taskbar.views[vi].reveal.moving();
     // The bar's items at the dock's ends.
     let item = |h: Option<Hit>| match h {
         Some(Hit::Item(x)) => Some(x),
@@ -1445,7 +1451,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
 pub fn set_fullscreen(on: Option<RECT>) {
     with_app(|a| {
         // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
-        a.taskbar.away = None;
+        a.taskbar.draw_hidden();
         for v in &mut a.taskbar.views {
             v.cover(on.is_some_and(|m| same(&m, &v.monitor)));
         }
@@ -2709,7 +2715,7 @@ pub fn tile_of_window(w: isize) -> Option<(i32, i32)> {
 
 /// Draws it now, for what needs to know where things are on it (and `selftest speed`).
 pub fn draw_now() {
-    with_app(|a| a.taskbar.away = None);
+    with_app(|a| a.taskbar.draw_hidden());
     with_app(render);
 }
 
