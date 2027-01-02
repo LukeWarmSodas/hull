@@ -294,6 +294,12 @@ Nothing is read or asked for an item that is nowhere. Each opens its own page, b
 | Microphone and camera | Which programs use one of them now, as Windows itself notes it |
 | AI limits | How much of a plan is used (see below) |
 
+**Now playing** is the song's cover, and beside it the title and who plays it: two lines on the dock, one on the bar, and only
+the cover in the small size and at a side of the screen. The large size adds buttons for the song before, pause and the next
+one. A click anywhere else on it pauses and plays; the sign for that lies over the cover under the pointer, and while it is
+paused. A title too long for its place runs to its end once. A song without a cover has a plain picture. When a program still
+shows the cover of the song before, Hull waits a moment and shows the plain one until then.
+
 **Calendars** are only read, from an `.ics` file or an https address (Google Calendar: Settings, your calendar, "Secret address
 in iCal format"; Outlook and iCloud have the same). Repeating events and time zones are understood.
 

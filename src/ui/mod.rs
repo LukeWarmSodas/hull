@@ -65,6 +65,7 @@ pub mod quick_view;
 pub mod settings;
 pub mod shelf;
 pub mod picker;
+pub mod playing;
 pub mod shots;
 pub mod snap_picker;
 pub mod start;

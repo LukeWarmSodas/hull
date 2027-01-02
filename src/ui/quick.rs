@@ -256,9 +256,11 @@ pub struct Quick {
     pub media: Option<Now>,
     /// The title that shows, and since when.
     title: Option<(String, f64)>,
-    /// The thumbnail of what is playing, and the title it belongs to.
+    /// The thumbnail of what is playing, and the song it belongs to (`Now::song`).
     art: Option<(String, std::sync::Arc<sys::image::Image>)>,
     art_asked: String,
+    /// Since when this song is the one that plays.
+    pub media_since: f64,
     power: Option<sys::power::Mode>,
     power_x: Tween,
     pub pres: Presence,
@@ -348,6 +350,7 @@ impl Quick {
             title: None,
             art: None,
             art_asked: String::new(),
+            media_since: 0.0,
             power: None,
             power_x: Tween::new(1.0),
             pres: Presence::new(),
@@ -770,16 +773,17 @@ pub fn refresh_sound() {
     });
 }
 
-/// What is playing changed: keep it, and fetch its thumbnail when the title is new.
+/// What is playing changed: keep it, and fetch its thumbnail when the song is new or Windows told of a change.
 pub fn on_media(m: Option<Now>) {
     let mut refit = false;
     let ask = with_app(|a| {
         let (top, dock) = (a.topbar.hwnd, a.taskbar.hwnd);
         let q = &mut a.quick;
-        let title = m.as_ref().map(|m| m.title.clone()).unwrap_or_default();
-        let ask = !title.is_empty() && q.art_asked != title;
-        if ask {
-            q.art_asked = title.clone();
+        let song = m.as_ref().map(Now::song).unwrap_or_default();
+        let new = q.art_asked != song;
+        let ask = !song.is_empty() && (HEARD.swap(false, Ordering::SeqCst) || new);
+        if new {
+            (q.art_asked, q.media_since) = (song, anim::clock());
         }
         // Asked every two seconds: drawn again only when what plays changed.
         let same = match (&q.media, &m) {
@@ -796,22 +800,35 @@ pub fn on_media(m: Option<Now>) {
             gdi::invalidate(dock);
             refit = true;
         }
-        ask.then_some(title)
+        ask
     })
-    .flatten();
+    .unwrap_or(false);
     if refit {
         super::island::refit();
     }
-    if let Some(title) = ask {
-        spawn("hull-media-art", move || post_mail(Mail::MediaArt(title, sys::media::thumbnail(160))));
+    if ask {
+        spawn("hull-media-art", || super::playing::look_for_cover(|song, img| post_mail(Mail::MediaArt(song, img))));
     }
 }
 
-pub fn on_art(title: String, img: Option<std::sync::Arc<sys::image::Image>>) {
+pub fn on_art(song: String, img: Option<std::sync::Arc<sys::image::Image>>) {
     with_app(|a| {
-        a.quick.art = img.map(|i| (title, i));
-        gdi::invalidate(a.quick.hwnd);
+        let before = a.quick.cover();
+        a.quick.art = img.map(|i| (song, i));
+        if a.quick.cover() != before {
+            for h in [a.quick.hwnd, a.topbar.hwnd, a.taskbar.hwnd] {
+                gdi::invalidate(h);
+            }
+        }
     });
+}
+
+impl Quick {
+    /// The cover of what plays. One of another song is none.
+    pub fn cover(&self) -> Option<std::sync::Arc<sys::image::Image>> {
+        let song = self.media.as_ref()?.song();
+        self.art.as_ref().filter(|(of, _)| *of == song).map(|(_, i)| i.clone())
+    }
 }
 
 pub fn on_power(m: Option<sys::power::Mode>) {
@@ -869,6 +886,9 @@ pub fn follow_media(second: u32) {
     }
 }
 
+/// Windows told of a change: the cover is looked at again with what plays, for it may be the cover that changed.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
 /// Something about what plays changed. Programs tell of the title, the artist and the picture one after the other: it is read
 /// once they are through.
 fn media_heard() {
@@ -879,6 +899,7 @@ fn media_heard() {
     spawn("hull-media", || {
         std::thread::sleep(std::time::Duration::from_millis(150));
         SOON.store(false, Ordering::SeqCst);
+        HEARD.store(true, Ordering::SeqCst);
         post_mail(Mail::Media(sys::media::now()));
     });
 }
@@ -2426,7 +2447,7 @@ fn view_of(a: &App) -> View {
         // Not running, unless the panel says so.
         title_t: f64::MAX,
         title_over: Default::default(),
-        art: q.art.as_ref().filter(|(t, _)| q.media.as_ref().is_some_and(|m| &m.title == t)).map(|(_, i)| i.clone()),
+        art: q.cover(),
         power: q.power,
         power_x: q.power_x.value(),
         power_open: q.power_open,
@@ -3213,7 +3234,10 @@ pub fn film_page(page: usize) {
 
 /// Filming: the picture of what is playing.
 pub fn film_art(title: &str, img: Option<std::sync::Arc<sys::image::Image>>) {
-    with_app(|a| a.quick.art = img.map(|i| (title.to_string(), i)));
+    with_app(|a| {
+        let song = a.quick.media.as_ref().filter(|m| m.title == title).map_or(title.to_string(), Now::song);
+        a.quick.art = img.map(|i| (song, i));
+    });
 }
 
 pub fn shot_scanning(on: bool) {

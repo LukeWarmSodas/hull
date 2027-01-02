@@ -1442,7 +1442,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         v.surf.keep_on(super::screens::bounds(if vi == 0 { gdi::screen() } else { monitor }, off));
         v.surf.present(x - grown.0, y - grown.1, 1.0);
     }
-    if moving {
+    if moving || !v.hidden_for_fullscreen && super::playing::runs_on(hwnd) {
         anim::frame(hwnd);
     }
 }
