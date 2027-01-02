@@ -305,9 +305,17 @@ the theme's corners too.
   or bar that holds its button, also when a shortcut opened it, and the button closes it again.
 
 - **Sizes**: right-click an item, or click it in the picture in Settings. Small is a picture (with a ring for how full
-  something is), medium has the number, large has more: a graph, a name, a slider for the volume and the brightness, the
+  something is), medium has the number, large has more: a graph as a fine line, a name, a slider for the volume and the brightness, the
   buttons of what plays. At the sides of the screen nothing is large, and where a bar is too short for
   everything on it, large items become medium and then small until they fit.
+  An item keeps the room its number can need (100%, for one), so nothing beside it moves as the number changes. Where a song
+  or an event has a longer name than the one before, the items beside it glide to their new places.
+  The number itself is strong, and its unit and what it is of are quieter, here and in the control centre.
+- **The light under the pointer** glides from item to item within a part of the bar or an end of the dock, and fades when the
+  pointer leaves. With Reduce motion it is simply there.
+- **What runs out** turns yellow and then red, as the battery does, on its item, its page and in the control centre: memory at
+  80% and 92%, a disk at 85% and 95%, an AI limit at 80% and 95%. The processor and the graphics card keep their colour, however
+  busy they are.
 
 ## Items that tell something
 

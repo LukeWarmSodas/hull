@@ -52,10 +52,10 @@ fn dock_panel(c: &mut draw::Canvas, r: R) {
 }
 
 /// The start button in `sr`: Windows' four panes, a search glass, Hull's logo or the user's picture. On the dock (`tile`) it is
-/// a tile like the apps'; on the top bar it is a picture among the items, lit by the bar as they are.
-pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc<sys::image::Image>>, open: bool, hover: bool, tile: bool) {
-    let s_on = open || hover;
-    let col = if s_on { theme::text() } else { theme::text_2() };
+/// a tile like the apps', `hover` (0 to 1) as lit as they are under the pointer; on the top bar it is a picture among the items, lit by the bar as they are.
+pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc<sys::image::Image>>, open: bool, hover: f32, tile: bool) {
+    let hover = if open { 1.0 } else { hover.clamp(0.0, 1.0) };
+    let col = theme::text_2().lerp(theme::text(), hover);
     if !tile {
         // As large as the tray's pictures, and the icons as the other items' are: open, the bar lights what is behind them.
         let sq = R::new(sr.cx() - 8.0, sr.cy() - 8.0, 16.0, 16.0);
@@ -70,8 +70,8 @@ pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc
     let g = (sr.w * 0.5).round();
     // Hull's logo and the user's picture fill the whole tile; open or hovered, a lighter wash.
     let full = |c: &mut Canvas| {
-        if s_on {
-            c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if open { 0.18 } else { 0.09 }));
+        if hover > 0.0 {
+            c.rrect(sr.x, sr.y, sr.w, sr.h, sr.w * draw::LOGO_CORNER, theme::text().alpha(if open { 0.18 } else { 0.09 * hover }));
         }
     };
     match (kind, img) {
@@ -84,7 +84,7 @@ pub fn draw_start(c: &mut Canvas, sr: R, kind: &str, img: Option<&std::sync::Arc
             full(c);
         }
         (b, _) => {
-            c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if open { theme::fill_sel().alpha(OPEN) } else if s_on { theme::fill_hover() } else { theme::fill() });
+            c.rrect(sr.x, sr.y, sr.w, sr.h, draw::dock_round(sr.w), if open { theme::fill_sel().alpha(OPEN) } else { theme::fill().lerp(theme::fill_hover(), hover) });
             if b == "search" {
                 c.icon(icon::SEARCH, sr.cx(), sr.cy(), g, col, 1.8);
             } else {
@@ -287,6 +287,11 @@ pub struct DockView {
     slots: Vec<(usize, usize, R)>,
     pill: R,
     glide: Glide,
+    lengths: super::topbar::Lengths,
+    /// The light under the pointer on the items at its ends (the tiles have their own, see `lift`).
+    lights: super::lights::Lights,
+    /// Where the rows of items, the apps' pill and its tiles were drawn.
+    laid: Vec<(usize, f32, f32)>,
 }
 
 /// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
@@ -414,6 +419,9 @@ impl DockView {
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
+            lengths: Default::default(),
+            lights: Default::default(),
+            laid: Vec::new(),
         }
     }
 }
@@ -1015,12 +1023,29 @@ fn render(a: &mut App) {
         // What changed meanwhile has changed already when it comes out.
         let unseen = std::mem::replace(&mut v.away, away);
         if !(away && unseen) {
-            render_view(a, i, unseen);
+            render_view(a, i, unseen, false);
         }
     }
 }
 
-fn render_view(a: &mut App, vi: usize, unseen: bool) {
+/// A dock was asked to draw: all of it, and the others with it, or only what the pointer moved on the items at its ends.
+fn drawn(hwnd: HWND, all: bool) {
+    with_app(|a| {
+        let light = a.taskbar.views.iter().position(|v| v.hwnd == hwnd && !v.reveal.away());
+        match light.filter(|_| !all) {
+            Some(i) => render_view(a, i, false, true),
+            None => render(a),
+        }
+    });
+}
+
+/// Whether the pointer going from one of these to the other changes no more than the light on the items at the ends.
+fn only_items(was: Option<Hit>, is: Option<Hit>) -> bool {
+    [was, is].iter().all(|h| matches!(h, None | Some(Hit::Item(_))))
+}
+
+/// `light`: nothing but the light on the items at the ends moved, and only what that changes is drawn.
+fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
     let launcher_open = a.launcher.open;
     let cfg = super::config::get();
     let reveal = a.taskbar.views[vi].reveal.value();
@@ -1077,6 +1102,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             break;
         }
     }
+    let stretches = v.lengths.follow(&[&cfg.dock_left, &cfg.dock_right, &cfg.dock_far_left, &cfg.dock_far_right], &mut ictx, unseen);
     let lw = super::topbar::row_width(&cfg.dock_left, &ictx);
     let rw = super::topbar::row_width(&cfg.dock_right, &ictx);
     let flw = super::topbar::row_width(&cfg.dock_far_left, &ictx);
@@ -1122,7 +1148,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         v.mag.to(if on { 1.0 } else { 0.0 }, if on { 140 } else { 220 }, Curve::Out);
     }
     let mag = v.mag.value();
-    let mut moving = reveal_moving || desk_moving || !v.mag.done();
+    let mut moving = reveal_moving || desk_moving || stretches || !v.mag.done();
     // The pointer stays where it last was while magnification eases out.
     if let Some(x) = v.mouse_x {
         v.last_x = x;
@@ -1199,6 +1225,27 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         if unseen { dw.set(dim) } else { dw.to(dim, DIM_MS, Curve::Out) }
         moving |= !dw.done();
     }
+    // The start button and the shelf are lit as the tiles are.
+    let [start_lit, shelf_lit] = [Hit::Search, Hit::Shelf].map(|h| {
+        let t = v.lift.entry(tile_key(h)).or_insert_with(|| Tween::new(0.0));
+        if hover == Some(h) { t.to(1.0, 260, Curve::Settle) } else { t.to(0.0, 200, Curve::Out) }
+        moving |= !t.done();
+        t.value()
+    });
+    // The items at the ends: the two islands past the apps, and those beside the apps.
+    let rows = [
+        (5, &cfg.dock_far_left, flw, side + 6.0),
+        (6, &cfg.dock_far_right, frw, len - side - frw - 6.0),
+        (3, &cfg.dock_left, lw, iu + at[0] + glide.off(LEFT)),
+        (4, &cfg.dock_right, rw, iu + at[3] + glide.off(RIGHT)),
+    ];
+    let spot = rows.iter().filter(|r| r.2 > 0.0).find_map(|(z, items, _, u)| super::topbar::light_in_row(items, *u, cross, &ictx).map(|(hit, at)| super::lights::Spot { island: *z, hit, at }));
+    v.lights.follow(dh, spot);
+    ictx.warm = v.lights.warmth();
+    let item_hits = |hits: &[(R, Hit)]| hits.iter().filter_map(|(r, h)| item(Some(*h)).map(|h| (*r, h))).collect::<Vec<_>>();
+    let changed = v.lights.changed(item_hits(&v.hits).into_iter());
+    let (ictx, lights) = (ictx, &v.lights);
+    let laid: Vec<(usize, f32, f32)> = rows.iter().map(|(z, _, w, u)| (*z, *u, *w)).chain([(0, p0, p1)]).chain(tile_u.iter().copied()).collect();
     let lifts: Vec<f32> = shown.iter().map(|t| v.lift.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let dims: Vec<f32> = shown.iter().map(|t| v.dim.get(&tile_key(t.hit)).map_or(0.0, |t| t.value())).collect();
     let tasks = shown.clone();
@@ -1212,7 +1259,9 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         Edge::Left => (1.0, 0.0),
         Edge::Right => (-1.0, 0.0),
     };
-    v.surf.draw(sw, sh, |c| {
+    let mut picture = |c: &mut Canvas| {
+        hits.clear();
+        item_slots.clear();
         if bar_style {
             // One bar along the edge, and its hairline.
             let b = mapr(0.0, 0.0, len, thick);
@@ -1224,30 +1273,22 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             dock_panel(c, pill);
         }
         let mut ihits = Vec::new();
-        // The far ends, each an island of its own (or at the ends of the bar).
-        for (z, items, w, u) in [(5, &cfg.dock_far_left, flw, side), (6, &cfg.dock_far_right, frw, len - side - frw - 12.0)] {
+        // The far ends, each an island of its own (or at the ends of the bar), and the items beside the apps.
+        for (z, items, w, u) in rows {
             if w <= 0.0 {
                 continue;
             }
-            if !bar_style {
-                let p = mapr(u, outer, w + 12.0, thick);
-                to_the_edge(c, edge, total, u + 6.0, w, outer + thick / 2.0);
+            if z >= 5 && !bar_style {
+                let p = mapr(u - 6.0, outer, w + 12.0, thick);
+                to_the_edge(c, edge, total, u, w, outer + thick / 2.0);
                 dock_panel(c, p);
             }
-            for (k, r) in super::topbar::draw_row(c, items, u + 6.0, cross, &ictx, &mut ihits) {
-                item_slots.push((z, k, r));
-            }
-        }
-        // Items beside the apps.
-        for (z, items, w, u) in [(3, &cfg.dock_left, lw, iu + at[0] + glide.off(LEFT)), (4, &cfg.dock_right, rw, iu + at[3] + glide.off(RIGHT))] {
-            if w <= 0.0 {
-                continue;
-            }
+            super::topbar::draw_light(c, &ictx, lights, z);
             for (k, r) in super::topbar::draw_row(c, items, u, cross, &ictx, &mut ihits) {
                 item_slots.push((z, k, r));
             }
         }
-        hits.extend(ihits.into_iter().map(|(r, h)| (r, Hit::Item(h))));
+        hits.extend(ihits.drain(..).map(|(r, h)| (r, Hit::Item(h))));
         if nothing && dragging_item {
             // Out only while something is dragged: where to drop it.
             // The whole bar, or the three islands it can have.
@@ -1312,15 +1353,14 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 to_the_edge(c, edge, total, u, shelf_w, outer + thick / 2.0);
                 dock_panel(c, p);
             }
-            let on = |h: Option<Hit>| h == Some(Hit::Shelf);
-            super::shelf::draw_tile(c, p, mapr(u + 6.0, outer + 6.0, tile_max, tile_max), t, on(hover), on(pressed));
+            super::shelf::draw_tile(c, p, mapr(u + 6.0, outer + 6.0, tile_max, tile_max), t, shelf_lit, pressed == Some(Hit::Shelf));
             hits.push((p, Hit::Shelf));
         }
         if start_w > 0.0 {
             // The start button: Windows' four panes, a search glass, or the user's picture.
             let sr = mapr(iu + at[1] + glide.off(START), outer + 6.0, sizes[0], sizes[0]);
             let press = if pressed == Some(Hit::Search) { 0.97 } else { 1.0 };
-            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| draw_start(c, sr, &cfg.start_button, start_img.as_ref(), launcher_open, hover == Some(Hit::Search), true));
+            c.with_transform(press, sr.cx(), sr.cy(), 0.0, 0.0, |c| draw_start(c, sr, &cfg.start_button, start_img.as_ref(), launcher_open, start_lit, true));
             hits.push((sr, Hit::Search));
         }
         if tasks.is_empty() {
@@ -1425,9 +1465,18 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
                 hits.push((r, hit));
             }
         }
-    });
+    };
+    // Only the pointer moved on the items: what it left and what it is on, as long as everything is where it was.
+    if light && !moving && v.laid == laid && changed.iter().all(|r| v.surf.patch(*r, &mut picture)) {
+        if v.lights.moving() {
+            anim::frame_light(hwnd);
+        }
+        return;
+    }
+    v.surf.draw(sw, sh, &mut picture);
     v.hits = hits;
-    v.slots = item_slots;
+    v.lights.changed(item_hits(&v.hits).into_iter());
+    (v.slots, v.laid) = (item_slots, laid);
     v.pill = pill;
     // The room for tiles to grow into lies on the inner side of the strip.
     let e = v.surf.px(extra);
@@ -1445,6 +1494,8 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
     }
     if moving {
         anim::frame(hwnd);
+    } else if v.lights.moving() {
+        anim::frame_light(hwnd);
     }
 }
 
@@ -2377,13 +2428,12 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             let hit = hit_at(hwnd, x, y);
             let changed = with_app(|a| {
                 let v = a.taskbar.view(hwnd)?;
-                let c = v.hover != hit;
-                v.hover = hit;
-                Some(c)
+                let was = std::mem::replace(&mut v.hover, hit);
+                (was != hit).then(|| only_items(was, hit))
             })
             .flatten();
-            if changed == Some(true) {
-                gdi::invalidate(hwnd);
+            if let Some(light) = changed {
+                if light { gdi::invalidate_light(hwnd) } else { gdi::invalidate(hwnd) }
                 super::peek::hover(match hit {
                     Some(h @ Hit::Task(_)) => tile_rect(hwnd, h).map(|r| (with_app(|a| windows_of(a, hwnd, h)).unwrap_or_default(), super::screens::anchor_of(hwnd, r, true))),
                     _ => None,
@@ -2394,15 +2444,13 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
         }
         _ => {
             // WM_MOUSELEAVE
-            with_app(|a| {
-                if let Some(v) = a.taskbar.view(hwnd) {
-                    v.hover = None;
-                    v.mouse_x = None;
-                }
+            let light = with_app(|a| {
+                let v = a.taskbar.view(hwnd)?;
+                Some(only_items(v.hover.take(), None) & v.mouse_x.take().is_none())
             });
             super::peek::hover(None);
             super::tips::hover(None);
-            gdi::invalidate(hwnd);
+            if light.flatten() == Some(true) { gdi::invalidate_light(hwnd) } else { gdi::invalidate(hwnd) }
         }
     }
     LRESULT(0)
@@ -2447,8 +2495,7 @@ fn track_leave(hwnd: HWND) {
 unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         super::WM_HULL_REDRAW => {
-            gdi::redraw_taken(hwnd);
-            with_app(render);
+            drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
@@ -2495,8 +2542,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     }
     match msg {
         super::WM_HULL_REDRAW => {
-            gdi::redraw_taken(hwnd);
-            with_app(render);
+            drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_RBUTTONUP | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),

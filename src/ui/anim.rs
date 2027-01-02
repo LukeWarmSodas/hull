@@ -14,7 +14,7 @@
 //! Windows timer comes at best 64 times a second, unevenly, and only after everything else: motion stuttered.)
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
@@ -118,6 +118,15 @@ pub fn freeze() {
 
 pub fn thaw() {
     FROZEN.with(|f| f.set(None));
+}
+
+/// The clock stands still, and goes on by this much (ms) when asked: for the tests of what moves.
+#[cfg(test)]
+pub fn later(ms: u32) {
+    if FROZEN.with(|f| f.get()).is_none() {
+        freeze();
+    }
+    FROZEN.with(|f| f.set(f.get().map(|t| t + f64::from(ms) / 1000.0)));
 }
 
 /// Seconds since some moment, standing still while a drawing is made.
@@ -264,6 +273,11 @@ impl Tween {
     }
 }
 
+/// How long the light under the pointer takes from one thing to the next, to come up, and to go out (ms).
+pub const GLIDES: u32 = 130;
+pub const COMES: u32 = 70;
+pub const GOES: u32 = 110;
+
 /// The light under what the pointer is on in a list. It glides from one to the next, and comes and goes in its place; to what
 /// a key chose it goes at once.
 #[derive(Clone, Copy, Debug)]
@@ -285,14 +299,14 @@ impl Glow {
             if by_key || self.lit.value() <= 0.01 {
                 self.y.set(y);
             } else if self.y.target() != y {
-                self.y.to(y, 130, Curve::Out);
+                self.y.to(y, GLIDES, Curve::Out);
             }
         }
         let k = if on { 1.0 } else { 0.0 };
         if by_key {
             self.lit.set(k);
         } else if self.lit.target() != k {
-            self.lit.to(k, if on { 70 } else { 110 }, Curve::Out);
+            self.lit.to(k, if on { COMES } else { GOES }, Curve::Out);
         }
     }
 
@@ -439,7 +453,8 @@ pub fn run(over: f32, t: f64) -> (f32, Run) {
 }
 
 thread_local! {
-    static WANT: RefCell<HashSet<isize>> = RefCell::new(HashSet::new());
+    /// The windows to draw on the next frame: all of each, or only what the pointer moved.
+    static WANT: RefCell<HashMap<isize, bool>> = RefCell::new(HashMap::new());
     static MAIN: RefCell<isize> = const { RefCell::new(0) };
 }
 
@@ -472,6 +487,15 @@ fn pacer() -> &'static Sender<isize> {
 
 /// Asks for `hwnd` to be drawn again on the next frame.
 pub fn frame(hwnd: HWND) {
+    want(hwnd, true);
+}
+
+/// The same where only the light under the pointer still moves (see `gdi::invalidate_light`).
+pub fn frame_light(hwnd: HWND) {
+    want(hwnd, false);
+}
+
+fn want(hwnd: HWND, all: bool) {
     // Nothing is seen while the screen is off: the last picture stands until it comes back.
     if super::idle::screen_off() {
         return;
@@ -479,7 +503,7 @@ pub fn frame(hwnd: HWND) {
     let first = WANT.with(|w| {
         let mut w = w.borrow_mut();
         let was_empty = w.is_empty();
-        w.insert(hwnd.0 as isize);
+        *w.entry(hwnd.0 as isize).or_default() |= all;
         was_empty
     });
     if first {
@@ -489,9 +513,10 @@ pub fn frame(hwnd: HWND) {
 
 /// The next frame: every window that asked draws again.
 pub fn tick() {
-    let want: Vec<isize> = WANT.with(|w| w.borrow_mut().drain().collect());
-    for h in want {
-        super::gdi::invalidate(HWND(h as *mut _));
+    let want: Vec<(isize, bool)> = WANT.with(|w| w.borrow_mut().drain().collect());
+    for (h, all) in want {
+        let h = HWND(h as *mut _);
+        if all { super::gdi::invalidate(h) } else { super::gdi::invalidate_light(h) }
     }
 }
 

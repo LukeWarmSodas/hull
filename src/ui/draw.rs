@@ -771,6 +771,14 @@ thread_local! {
 const WORDS: usize = 512;
 const STYLES: usize = 64;
 
+/// Texts one after the other on a line, each in its own look: a number, and quieter what belongs to it.
+pub type Parts<'a> = Vec<(&'a str, Text)>;
+
+/// The width they take.
+pub fn measure_parts(parts: &[(&str, Text)]) -> f32 {
+    parts.iter().filter(|p| !p.0.is_empty()).map(|(s, t)| measure(s, t)).sum()
+}
+
 /// The width `s` takes on one line.
 pub fn measure(s: &str, t: &Text) -> f32 {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1958,6 +1966,22 @@ fn rf(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
     D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }
 }
 
+/// How wide a graph's line is, and how far apart its readings are.
+const GRAPH_LINE: f32 = 1.5;
+const GRAPH_STEP: f32 = 3.0;
+
+/// The places of the last readings in `r`, as many as it has room for, and where the first of them is. Pure.
+fn graph_line(r: R, values: &[f32]) -> (Vec<(f32, f32)>, f32) {
+    let room = (r.w / GRAPH_STEP) as usize + 1;
+    let last = &values[values.len().saturating_sub(room)..];
+    // The whole width of the line stays inside.
+    let (top, low) = (r.y + GRAPH_LINE / 2.0, r.bottom() - GRAPH_LINE / 2.0);
+    let x = |i: usize| r.right() - (last.len() - 1 - i) as f32 * GRAPH_STEP;
+    let p: Vec<(f32, f32)> = last.iter().enumerate().map(|(i, v)| (x(i), low + (top - low) * v.clamp(0.0, 1.0))).collect();
+    let from = p.first().map_or(r.right(), |p| p.0);
+    (p, if last.len() >= room { r.x } else { from })
+}
+
 impl Canvas<'_> {
     fn paint(&self, c: Color) -> &ID2D1SolidColorBrush {
         unsafe {
@@ -2329,6 +2353,28 @@ impl Canvas<'_> {
         self.pop_clip();
     }
 
+    /// Texts one after the other from the left of `r`; what has no room there is cut off.
+    pub fn parts(&mut self, parts: &[(&str, Text)], r: R) {
+        let mut x = r.x;
+        for (s, t) in parts.iter().filter(|p| !p.0.is_empty()) {
+            let w = measure(s, t);
+            if x >= r.right() {
+                return;
+            }
+            // A hair more than it takes: nothing is cut off for a rounding.
+            self.text(s, x, r.y, (w + 1.0).min(r.right() - x), r.h, t);
+            x += w;
+        }
+    }
+
+    /// The same in the middle of `r`, a little smaller where that makes them fit.
+    pub fn parts_centred(&mut self, parts: &[(&str, Text)], r: R) {
+        let k = (r.w / measure_parts(parts).max(1.0)).clamp(0.76, 1.0);
+        let parts: Vec<(&str, Text)> = parts.iter().map(|(s, t)| (*s, Text { size: t.size * k, ..*t })).collect();
+        let w = measure_parts(&parts).min(r.w);
+        self.parts(&parts, R::new(r.cx() - w / 2.0, r.y, w + 1.0, r.h));
+    }
+
     pub fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, t: &Text) {
         if s.is_empty() || w <= 0.0 {
             return;
@@ -2616,17 +2662,40 @@ impl Canvas<'_> {
         self.knob_arc(cx, cy, out, r, part, c, width);
     }
 
-    /// The last readings of something, 0 to 1 each, as a row of thin bars; the newest at the right.
-    pub fn bars(&mut self, r: R, values: &[f32], c: Color) {
-        const STEP: f32 = 3.0;
-        let n = (r.w / STEP) as usize;
-        let from = values.len().saturating_sub(n);
-        for i in 0..n {
-            // Where there is no reading yet, the ground line alone.
-            let v = (i + values.len()).checked_sub(n).and_then(|k| values.get(k.max(from))).copied().unwrap_or(0.0).clamp(0.0, 1.0);
-            let h = (v * r.h).max(1.5);
-            self.rrect(r.right() - (n - i) as f32 * STEP, r.bottom() - h, 2.0, h, 1.0, if v > 0.0 { c } else { c.alpha(0.35) });
+    /// The last readings of something, 0 to 1 each, as a fine line with a faint fill below it; the newest at the right. Before
+    /// the first one there is the ground line alone.
+    pub fn graph(&mut self, r: R, values: &[f32], c: Color) {
+        // Its lowest part lies on whole pixels: a reading of nothing is a clear line.
+        let ground = (r.bottom() * self.px).round() / self.px;
+        let (p, from) = graph_line(R { h: ground - r.y, ..r }, values);
+        let rest = ground - GRAPH_LINE / 2.0;
+        if from > r.x {
+            self.rect(r.x, ground - GRAPH_LINE, from - r.x, GRAPH_LINE, c.alpha(0.35));
         }
+        let Some((&(x0, _), &(x1, _))) = p.first().zip(p.last()).filter(|_| p.len() > 1) else { return };
+        let v = |x: f32, y: f32| Vector2 { x, y };
+        let along = p[1..].iter().map(|p| v(p.0, p.1)).collect::<Vec<_>>();
+        let draw = || -> windows::core::Result<()> {
+            unsafe {
+                let below = res().d2d.CreatePathGeometry()?;
+                let s = below.Open()?;
+                s.BeginFigure(v(x0, p[0].1), D2D1_FIGURE_BEGIN_FILLED);
+                s.AddLines(&along);
+                s.AddLines(&[v(x1, rest), v(x0, rest)]);
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+                s.Close()?;
+                self.rt.FillGeometry(&below, self.paint(c.alpha(0.16)), None);
+                let line = res().d2d.CreatePathGeometry()?;
+                let s = line.Open()?;
+                s.BeginFigure(v(x0, p[0].1), D2D1_FIGURE_BEGIN_HOLLOW);
+                s.AddLines(&along);
+                s.EndFigure(D2D1_FIGURE_END_OPEN);
+                s.Close()?;
+                self.rt.DrawGeometry(&line, self.paint(c), GRAPH_LINE, &res().round);
+            }
+            Ok(())
+        };
+        let _ = draw();
     }
 
     /// A rounded rectangle filled with a top-to-bottom gradient.
@@ -2841,6 +2910,46 @@ pub fn show(hwnd: HWND, topmost: bool, activate: bool) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn a_graph_keeps_its_last_readings_inside() {
+        let r = R::new(10.0, 20.0, 42.0, 14.0);
+        let (p, from) = graph_line(r, &[0.0, 1.0, 7.0, 0.5]);
+        assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), [43.0, 46.0, 49.0, 52.0], "the newest at the right");
+        assert_eq!(from, 43.0, "nothing is known of before");
+        assert!(p.iter().all(|p| p.1 - GRAPH_LINE / 2.0 >= r.y && p.1 + GRAPH_LINE / 2.0 <= r.bottom()) && p[1].1 == p[2].1);
+        let (p, from) = graph_line(r, &[0.3; 60]);
+        assert_eq!((p.len(), p[0].0, from), (15, 10.0, 10.0));
+        assert_eq!(graph_line(r, &[]), (Vec::new(), 52.0));
+    }
+
+    #[test]
+    fn a_graph_of_nothing_is_still_a_line() {
+        let _held = LOOK.lock();
+        use crate::ui::{config, config::Config, looks};
+        for l in &looks::LOOKS {
+            let mut c = Config::default();
+            looks::apply(&mut c, l);
+            config::publish(&c);
+            // At 100%, where a line is thinnest, and between the pixels.
+            for (scale, y) in [(1.0f32, 20.0), (1.0, 20.5), (1.25, 20.3), (2.0, 20.0)] {
+                let w = (360.0 * scale) as usize;
+                let px = pixels(scale, |c| {
+                    c.rect(0.0, 0.0, 360.0, 250.0, theme::solid());
+                    c.graph(R::new(10.0, y, 42.0, 14.0), &[0.0; 60], theme::accent());
+                });
+                let at = |x: usize, row: usize| [0, 1, 2].map(|k| px[(row * w + x) * 4 + k] as f32 / 255.0);
+                let (Color(r, g, b, _), ground) = (theme::accent(), at(0, 0));
+                let apart = |c: [f32; 3]| c.iter().zip(ground).map(|(a, b)| (a - b).abs()).sum::<f32>();
+                // All along it there is a pixel in the full colour.
+                for x in [12.0, 30.0, 50.0].map(|x| (x * scale) as usize) {
+                    let most = (0..(60.0 * scale) as usize).map(|row| apart(at(x, row))).fold(0.0, f32::max);
+                    assert!(most > apart([b, g, r]) * 0.97, "{} at {scale}, {y}: {most}", l.name);
+                }
+            }
+        }
+        config::publish(&Config::default());
+    }
 
     #[test]
     fn hull_carries_its_font() {

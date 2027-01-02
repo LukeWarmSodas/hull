@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::draw::icon;
+use super::draw::{Color, Parts, Text, icon, theme};
 use super::steps::{self, Step};
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::{
@@ -98,6 +98,52 @@ pub fn now() -> i64 {
 
 // ------------------------------------------------------------------------------------------------------------------ telling
 
+/// Why something should be looked at. Each has one colour, wherever it shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Notice {
+    Nothing,
+    /// An event begins in a moment.
+    Soon,
+    /// The microphone or the camera.
+    InUse,
+    /// What is used up by and by is nearly gone, or as good as gone: the battery's two steps (see `topbar::charge`).
+    Low,
+    Empty,
+}
+
+impl Notice {
+    /// None: the colour it has anyway.
+    pub fn colour(self) -> Option<Color> {
+        match self {
+            Notice::Nothing => None,
+            Notice::Soon => Some(theme::accent()),
+            Notice::InUse | Notice::Low => Some(theme::low()),
+            Notice::Empty => Some(theme::empty()),
+        }
+    }
+
+    /// The colour of a ring, a line or a graph of it.
+    pub fn level(self) -> Color {
+        self.colour().unwrap_or(theme::accent())
+    }
+}
+
+/// How something stands that is `used` up, 0 to 1. By the number that is said, so the two never disagree. The processor and the
+/// graphics card are there to be used: all of them is no reason to look. Pure.
+pub fn standing(id: &str, used: f32) -> Notice {
+    let (low, empty) = match id {
+        "memory" => (80.0, 92.0),
+        "disk" => (85.0, 95.0),
+        "limits" => (80.0, 95.0),
+        _ => return Notice::Nothing,
+    };
+    match (used * 100.0).round() {
+        p if p >= empty => Notice::Empty,
+        p if p >= low => Notice::Low,
+        _ => Notice::Nothing,
+    }
+}
+
 /// What an item says now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tell {
@@ -110,15 +156,15 @@ pub struct Tell {
     pub sub: String,
     /// How full, how far, 0 to 1.
     pub level: Option<f32>,
-    /// It should be looked at.
-    pub warn: bool,
+    /// Whether it should be looked at, and why.
+    pub notice: Notice,
     pub graph: Vec<f32>,
     /// Nothing to show now: it is not on the bar at all.
     pub nothing: bool,
 }
 
 fn say(icon: &'static str, value: impl Into<String>) -> Tell {
-    Tell { icon, value: value.into(), full: String::new(), sub: String::new(), level: None, warn: false, graph: Vec::new(), nothing: false }
+    Tell { icon, value: value.into(), full: String::new(), sub: String::new(), level: None, notice: Notice::Nothing, graph: Vec::new(), nothing: false }
 }
 
 /// The items this module knows.
@@ -130,6 +176,28 @@ pub fn is_mine(id: &str) -> bool {
 
 pub fn percent(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
+}
+
+/// A text cut at its first number: what stands before it ("↓ ", "Tomorrow "), the number with its % or °, and its unit or the
+/// words behind it. Without a number all of it counts as one. Pure.
+pub fn around_number(s: &str) -> (&str, &str, &str) {
+    let b = s.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    // Not one within a word: "Q3".
+    let Some(at) = (0..b.len()).find(|&i| digit(i) && !s[..i].ends_with(char::is_alphanumeric)) else { return ("", s, "") };
+    let from = if s[..at].ends_with('-') { at - 1 } else { at };
+    let mut to = at;
+    while digit(to) || matches!(b.get(to), Some(b'.' | b',' | b':')) && digit(to + 1) {
+        to += 1;
+    }
+    to += s[to..].chars().next().filter(|c| matches!(c, '%' | '°')).map_or(0, char::len_utf8);
+    (&s[..from], &s[from..to], &s[to..])
+}
+
+/// A value to be drawn: its number in `lead`, what belongs to it in `rest`. Without a number all of it leads ("Today").
+pub fn told(s: &str, lead: Text, rest: Text) -> Parts<'_> {
+    let (before, number, after) = around_number(s);
+    vec![(before, rest), (number, lead), (after, rest)]
 }
 
 /// "12%, 3.42 GHz". Pure.
@@ -212,21 +280,21 @@ impl Extras {
         let l = &self.load;
         let now = now();
         match id {
-            "cpu" => Tell { level: Some(l.cpu), sub: cpu_said(l), warn: l.cpu > 0.92, graph: self.graphs[0].clone(), ..say(icon::CPU, percent(l.cpu)) },
+            "cpu" => Tell { level: Some(l.cpu), sub: cpu_said(l), graph: self.graphs[0].clone(), ..say(icon::CPU, percent(l.cpu)) },
             "gpu" => match l.gpu {
-                Some(g) => Tell { level: Some(g), sub: percent(g), warn: g > 0.92, graph: self.graphs[1].clone(), ..say(icon::GPU, percent(g)) },
+                Some(g) => Tell { level: Some(g), sub: percent(g), graph: self.graphs[1].clone(), ..say(icon::GPU, percent(g)) },
                 None => Tell { sub: "Not known yet".into(), ..say(icon::GPU, "") },
             },
             "memory" => Tell {
                 level: Some(l.memory),
                 sub: format!("{} of {}\n{} free", load::size(l.memory_used), load::size(l.memory_total), load::size(l.memory_free())),
-                warn: l.memory > 0.92,
+                notice: standing(id, l.memory),
                 graph: self.graphs[2].clone(),
                 ..say(icon::MEMORY, percent(l.memory))
             },
             "disk" => {
                 let Some(d) = l.disks.iter().find(|d| d.letter == 'C').or(l.disks.first()) else { return Tell { sub: "None".into(), ..say(icon::DISK, "") } };
-                Tell { level: Some(d.full()), full: format!("free on {}:", d.letter), sub: format!("{} free on {}:", load::size(d.free), d.letter), warn: d.full() > 0.93, ..say(icon::DISK, load::size(d.free)) }
+                Tell { level: Some(d.full()), full: format!("free on {}:", d.letter), sub: format!("{} free on {}:", load::size(d.free), d.letter), notice: standing(id, d.full()), ..say(icon::DISK, load::size(d.free)) }
             }
             "network" => Tell { full: format!("↑ {}", load::speed(l.up)), sub: format!("↓ {}  ↑ {}", load::speed(l.down), load::speed(l.up)), graph: self.graphs[3].clone(), ..say(icon::TRAFFIC, format!("↓ {}", load::speed(l.down))) },
             "weather" => match &self.weather {
@@ -256,7 +324,7 @@ impl Extras {
                     let time = time_said(e.start, h24);
                     // One that goes on for days began on an earlier one.
                     let at = if e.all_day { day_said(day.max(today), today) } else if day == today { time } else { format!("{} {time}", day_said(day, today)) };
-                    Tell { full: e.title.clone(), sub: format!("{}, {at}", e.title), warn: !e.all_day && e.start - now <= 10, ..say(icon::CALENDAR, at) }
+                    Tell { full: e.title.clone(), sub: format!("{}, {at}", e.title), notice: if !e.all_day && e.start - now <= 10 { Notice::Soon } else { Notice::Nothing }, ..say(icon::CALENDAR, at) }
                 }
                 // Its icon stays, as a to-do list's does: an item that was just put on the bar and is not seen looks lost.
                 None => Tell { sub: "Nothing this week".into(), ..say(icon::CALENDAR, "") },
@@ -271,7 +339,7 @@ impl Extras {
                 let who = u.mic.first().or(u.camera.first()).cloned().unwrap_or_default();
                 let line = |what: &str, v: &[String]| if v.is_empty() { String::new() } else { format!("{what}: {}", v.join(", ")) };
                 let sub = [line("Microphone", &u.mic), line("Camera", &u.camera)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-                Tell { sub, nothing: !u.any(), warn: true, ..say(if u.camera.is_empty() { icon::MIC } else { icon::CAMERA }, who) }
+                Tell { sub, nothing: !u.any(), notice: Notice::InUse, ..say(if u.camera.is_empty() { icon::MIC } else { icon::CAMERA }, who) }
             }
             _ => {
                 let worst = self.limits.iter().map(Account::worst).fold(0.0, f32::max);
@@ -284,7 +352,7 @@ impl Extras {
                     _ => a.name.clone(),
                 };
                 let sub = self.limits.iter().map(|a| format!("{} {}", name(a), percent(a.worst()))).collect::<Vec<_>>().join(", ");
-                Tell { level: Some(worst), sub, warn: worst > 0.9, ..say(icon::GAUGE, percent(worst)) }
+                Tell { level: Some(worst), sub, notice: standing(id, worst), ..say(icon::GAUGE, percent(worst)) }
             }
         }
     }
@@ -549,7 +617,7 @@ fn follow_load(first: Want) {
 
 /// Whether an item on the bar or the dock looks different now: a graph moves with each reading, a number seldom. Pure.
 fn differs(size: config::Size, was: &Tell, is: &Tell) -> bool {
-    size == config::Size::Large && was.graph != is.graph || (&was.value, &was.full, was.warn) != (&is.value, &is.full, is.warn)
+    size == config::Size::Large && was.graph != is.graph || (&was.value, &was.full, was.notice) != (&is.value, &is.full, is.notice)
 }
 
 fn on_load(a: &mut App, c: &config::Config, l: Load) {
@@ -1079,6 +1147,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_runs_out_has_the_batterys_two_steps() {
+        let of = |id: &str| [0.0, 0.79, 0.8, 0.84, 0.85, 0.91, 0.92, 0.94, 0.95, 1.0].map(|v| standing(id, v));
+        use Notice::{Empty as E, Low as L, Nothing as N};
+        assert_eq!(of("memory"), [N, N, L, L, L, L, E, E, E, E]);
+        assert_eq!(of("disk"), [N, N, N, N, L, L, L, L, E, E]);
+        assert_eq!(of("limits"), [N, N, L, L, L, L, L, L, E, E]);
+        assert!(["cpu", "gpu", "network", "timer"].iter().all(|i| of(i) == [N; 10]), "busy is not running out");
+        // What says 80% is yellow, and what says 79% is not.
+        assert_eq!((percent(0.796), standing("memory", 0.796)), ("80%".into(), L));
+        assert_eq!((percent(0.794), standing("memory", 0.794)), ("79%".into(), N));
+        // An item, its ring and its page ask the same.
+        let mut x = Extras { load: Load { cpu: 1.0, gpu: Some(1.0), memory: 0.93, ..Default::default() }, ..Default::default() };
+        assert_eq!(["cpu", "gpu", "memory"].map(|i| x.tell(i, true).notice), [N, N, E]);
+        x.load.memory = 0.8;
+        assert_eq!(x.tell("memory", true).notice, L);
+    }
+
+    #[test]
+    fn a_number_and_what_belongs_to_it() {
+        for (s, cut) in [
+            ("212 GB", ("", "212", " GB")),
+            ("88.8 MB free", ("", "88.8", " MB free")),
+            ("42%", ("", "42%", "")),
+            ("12%, 3.42 GHz", ("", "12%", ", 3.42 GHz")),
+            ("↓ 3.4M", ("↓ ", "3.4", "M")),
+            ("-3°", ("", "-3°", "")),
+            ("1:05:09", ("", "1:05:09", "")),
+            ("Tomorrow 9:05 PM", ("Tomorrow ", "9:05", " PM")),
+            ("3 to do", ("", "3", " to do")),
+            ("10.0 of 16.0 GB", ("", "10.0", " of 16.0 GB")),
+            ("Today", ("", "Today", "")),
+            ("Q3", ("", "Q3", "")),
+            ("", ("", "", "")),
+        ] {
+            assert_eq!(around_number(s), cut, "{s}");
+        }
+    }
+
+    #[test]
     fn an_asking_that_never_came_back_is_over() {
         let s = |n| Some(Duration::from_secs(n));
         assert!(asking(true, s(0)) && asking(true, s(30)), "Claude Code may take its time");
@@ -1126,7 +1233,7 @@ mod tests {
         keep_load(&mut x, Load { gpu: Some(0.4), ..Default::default() });
         keep_load(&mut x, Load { gpu: Some(0.96), ..Default::default() });
         let t = x.tell("gpu", true);
-        assert_eq!((t.value.as_str(), t.warn, t.graph.as_slice()), ("96%", true, [0.4, 0.96].as_slice()));
+        assert_eq!((t.value.as_str(), t.notice, t.graph.as_slice()), ("96%", Notice::Nothing, [0.4, 0.96].as_slice()));
         keep_load(&mut x, Load::default());
         assert_eq!((x.tell("gpu", true).graph.len(), x.tell("cpu", true).graph.len()), (0, 4), "its graph does not go on after a pause");
     }
