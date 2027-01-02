@@ -281,6 +281,9 @@ the theme's corners too.
   An item keeps the room its number can need (100%, for one), so nothing beside it moves as the number changes. Where a song
   or an event has a longer name than the one before, the items beside it glide to their new places.
   The number itself is strong, and its unit and what it is of are quieter, here and in the control centre.
+- **What runs out** turns yellow and then red, as the battery does, on its item, its page and in the control centre: memory at
+  80% and 92%, a disk at 85% and 95%, an AI limit at 80% and 95%. The processor and the graphics card keep their colour, however
+  busy they are.
 
 ## Items that tell something
 

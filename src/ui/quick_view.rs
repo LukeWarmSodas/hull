@@ -550,8 +550,8 @@ fn button_of(c: &mut draw::Canvas, v: &View, act: Act, sp: &Spec, b: R, size: f3
 
 /// How full it is, around its icon.
 fn level_ring(c: &mut draw::Canvas, v: &View, id: &str, b: R) {
-    if let Some((l, warn)) = v.tell(id).and_then(|t| Some((t.level?, t.warn))) {
-        c.knob_arc(b.cx(), b.cy(), b.w / 2.0, b.w / 2.0 - 1.0, l, if warn { theme::low() } else { theme::accent() }, 2.2);
+    if let Some((l, notice)) = v.tell(id).and_then(|t| Some((t.level?, t.notice))) {
+        c.knob_arc(b.cx(), b.cy(), b.w / 2.0, b.w / 2.0 - 1.0, l, notice.level(), 2.2);
     }
 }
 
@@ -566,7 +566,7 @@ fn tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut Vec<(
         let hot = v.hot(act);
         let lit = if hot { full.alpha(0.88) } else { full };
         c.rrect(r.x, r.y, r.w, r.h, round::CARD, if hot { theme::fill_hover() } else { theme::fill() }.lerp(lit, on));
-        let warn = v.tell(id).is_some_and(|t| t.warn);
+        let marked = v.tell(id).and_then(|t| t.notice.colour());
         // A radio that this PC has not is no more than a picture.
         let gone = matches!((id, v.snap.wifi, v.snap.bluetooth), ("wifi", Some(RadioOn::Missing), _) | ("bluetooth", _, Some(RadioOn::Missing)));
         let col = if gone { theme::faint() } else { theme::text().lerp(over, on) };
@@ -585,7 +585,7 @@ fn tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut Vec<(
             c.rrect(word.x, word.y, word.w, word.h, round::ROW, theme::text().lerp(over, on).alpha(0.14));
         }
         let (says, at) = (brief(v, id, &sp), R::new(r.x + 4.0, r.bottom() - 25.0, r.w - 8.0, 18.0));
-        let word = tile_text().color(if warn { theme::low() } else { col });
+        let word = tile_text().color(marked.unwrap_or(col));
         if extras::is_mine(id) && v.tell(id).is_some_and(|t| !t.value.is_empty()) {
             let quiet = Text { align: 0, ..tile_text() }.w(400).color(theme::muted());
             c.parts_centred(&extras::told(&says, Text { align: 0, ..word }.w(600), quiet), at);
@@ -623,7 +623,7 @@ fn load_tile(c: &mut draw::Canvas, v: &View, id: &'static str, r: R, hits: &mut 
     let act = Act::Toggle(id);
     c.card(r, round::CARD, v.hot(act), 0.0);
     let label = config::control(id).map(|c| c.label).unwrap_or("");
-    let col = if t.warn { theme::low() } else { theme::accent() };
+    let col = t.notice.level();
     // All on one line, as on its page.
     let name = Text::new(12.5, theme::text()).w(500);
     let x = r.x + 40.0;
@@ -762,15 +762,14 @@ fn limits_a_line(a: &sys::limits::Account, w: f32) -> usize {
 /// One limit of a plan: its name, how much is used, and when it starts over. As wide as there is room. `from`: the meter
 /// starts there at least, to be in line with those above and below.
 fn limit_cell(c: &mut draw::Canvas, w: &sys::limits::Window, r: R, from: f32) {
-    let warn = w.used > 0.9;
-    let col = if warn { theme::low() } else { theme::text() };
+    let notice = extras::standing("limits", w.used);
     let t = Text::new(11.5, theme::muted());
     let from = limit_name_w(w).max(from).clamp(26.0, r.w * 0.4);
     c.text(&w.label, r.x, r.y, from - 4.0, r.h, &t);
     let resets = w.resets.map(|t| extras::until(t - sys::limits::unix_now())).unwrap_or_default();
     let m = R::new(r.x + from, r.cy() - 2.5, r.w - from - 66.0, 5.0);
-    meter(c, m, w.used, if warn { theme::low() } else { theme::accent() });
-    c.text(&extras::percent(w.used), m.right(), r.y, 34.0, r.h, &Text::new(11.5, col).w(600).num().right());
+    meter(c, m, w.used, notice.level());
+    c.text(&extras::percent(w.used), m.right(), r.y, 34.0, r.h, &Text::new(11.5, notice.colour().unwrap_or(theme::text())).w(600).num().right());
     c.text(&resets, r.right() - 34.0, r.y, 34.0, r.h, &Text::new(10.5, theme::muted()).num().right());
 }
 
@@ -1735,15 +1734,15 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
                     (icon::DISK, format!("Disk {}:", d.letter), extras::percent(d.full()), format!("{} free", sys::load::size(d.free)), d.full(), None)
                 }
             };
-            let warn = part > 0.92;
-            let col = if warn { theme::low() } else { theme::accent() };
+            let notice = extras::standing(["cpu", "gpu", "memory", "network"].get(*i).unwrap_or(&"disk"), part);
+            let col = notice.level();
             // All on one line: what it is, how much, its last minute, and the share.
             c.icon(ic, r.x + 17.0, r.cy(), 16.0, theme::text_2(), 1.7);
             c.text(&name, r.x + 34.0, r.y, 68.0, r.h, &Text::new(12.5, theme::text()).w(500));
             let at = R::new(r.x + 104.0, r.y, 100.0, r.h);
             // The network has no share: its speeds are its numbers.
             if *i == 3 { fitted_parts(c, &state_of("network", &sub), at) } else { fitted(c, &sub, at, Text::new(11.0, theme::muted()).num()) }
-            c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, if warn { theme::low() } else { theme::text() }).w(600).num().right());
+            c.text(&value, r.right() - 48.0, r.y, 40.0, r.h, &Text::new(12.5, notice.colour().unwrap_or(theme::text())).w(600).num().right());
             let m = R::new(r.x + 206.0, r.y + 7.0, if value.is_empty() { r.w - 214.0 } else { r.w - 214.0 - 46.0 }, r.h - 14.0);
             match g {
                 Some(g) => c.bars(m, &g, col.alpha(0.85)),

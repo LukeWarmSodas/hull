@@ -1027,7 +1027,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     let Some(t) = cx.tell(id) else { return };
     let size = cx.size(id);
     let v = cx.vertical();
-    let marked = t.warn.then(|| if id == "event" { theme::accent() } else { theme::low() });
+    let marked = t.notice.colour();
     // Its picture's colour, and its number's.
     let (ink, lead) = (marked.unwrap_or(theme::text_2()), marked.unwrap_or(theme::text()));
     if id == "in-use" {
@@ -1050,7 +1050,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     let small = |c: &mut draw::Canvas, x: f32, y: f32| match t.level {
         // How full it is, around its picture.
         Some(l) if alone => {
-            c.gauge(x, y, 9.0, l, if t.warn { theme::low() } else { theme::accent() }, 2.0);
+            c.gauge(x, y, 9.0, l, t.notice.level(), 2.0);
             c.icon(t.icon, x, y, 10.0, ink, 1.6);
         }
         _ => c.icon(t.icon, x, y, 15.0, ink, 1.7),
@@ -1074,10 +1074,10 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     if id == "limits" && size == Size::Large && cx.limits.len() > 1 {
         let mut x = slot.x + 6.0;
         for (_, used) in &cx.limits {
-            let col = if *used > 0.9 { theme::low() } else { theme::accent() };
-            c.gauge(x + 9.0, slot.cy(), 6.5, *used, col, 2.2);
+            let notice = extras::standing(id, *used);
+            c.gauge(x + 9.0, slot.cy(), 6.5, *used, notice.level(), 2.2);
             let w = number_room("limits", "", WORDS);
-            c.parts(&told(&extras::percent(*used), WORDS, theme::text()), R::new(x + 21.0, slot.y, w + 8.0, slot.h));
+            c.parts(&told(&extras::percent(*used), WORDS, notice.colour().unwrap_or(theme::text())), R::new(x + 21.0, slot.y, w + 8.0, slot.h));
             x += 24.0 + w + 6.0;
         }
         return;
@@ -1102,7 +1102,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     if size != Size::Large {
         return;
     }
-    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, theme::accent().alpha(0.85));
+    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, t.notice.level().alpha(0.85));
     match id {
         "cpu" | "gpu" | "memory" => graph(c, x - 2.0, &t.graph),
         "network" => {
@@ -1679,7 +1679,7 @@ fn draw_line(c: &mut draw::Canvas, item: &str, r: R, cx: &Ctx, hits: &mut Vec<(R
     let Some(id) = extras::ITEMS.iter().find(|i| **i == item).copied() else { return };
     let Some(t) = cx.tell(id) else { return };
     let h = Hit::Extra(id);
-    let marked = t.warn.then(theme::low);
+    let marked = t.notice.colour();
     button(c, cx, r, cx.hover == Some(h), cx.pressed == Some(h), cx.page_of == Some(id), |c| {
         c.icon(t.icon, r.x + 13.0, r.cy(), 12.0, marked.unwrap_or(theme::text_2()), 1.3);
         c.parts(&told(&t.value, LINE, marked.unwrap_or(theme::text())), R::new(r.x + 22.0, r.y, r.w - 24.0, r.h));
@@ -3039,7 +3039,7 @@ mod tests {
         }
         let mut cfg = config::Config { dock_size: tile.into(), dock_two_rows: two, dock_edge: edge, ..Default::default() };
         cfg.dock_right = ["cpu", "memory", "tray"].map(String::from).to_vec();
-        let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), warn: false, graph: Vec::new(), nothing: false };
+        let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), notice: extras::Notice::Nothing, graph: Vec::new(), nothing: false };
         Ctx {
             hover: None,
             pressed: None,
