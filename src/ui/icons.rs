@@ -116,6 +116,9 @@ fn arrived(got: Vec<(Key, Option<Picture>)>) {
         if a.quick.pres.open {
             gdi::invalidate(a.quick.hwnd);
         }
+        if a.clip.open {
+            gdi::invalidate(a.clip.hwnd);
+        }
     });
 }
 

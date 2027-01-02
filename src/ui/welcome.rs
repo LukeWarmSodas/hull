@@ -248,7 +248,7 @@ fn tips(c: &config::Config, page: usize) -> Vec<Tip> {
         ],
         1 => {
             let mut v = vec![
-                tip("clipboard", "Clipboard history", "The texts and pictures you copied"),
+                tip("clipboard", "Clipboard history", "Texts, pictures and files you copied"),
                 tip("color-picker", "Colour picker", "Copies any colour on the screen"),
                 Tip { id: "window-to-desktop-1", keys: digits(&of("window-to-desktop-1"), &of("window-to-desktop-9")), title: "Window to a desktop", text: "Takes the window in front there, and you with it" },
             ];
@@ -304,8 +304,8 @@ fn render(a: &mut App) {
         c.panel(M, M, W, h, draw::round::PANEL);
         let (x, r) = (M + PAD, M + W - PAD);
         c.keel(R::new(x, M + PAD, 40.0, 40.0), theme::icon());
-        c.text(PAGES[page].0, x + 54.0, M + PAD, W - 120.0, 24.0, &Text::new(17.0, theme::text()).w(600));
-        c.text(PAGES[page].1, x + 54.0, M + PAD + 22.0, W - 120.0, 18.0, &Text::new(12.5, theme::muted()));
+        c.text(PAGES[page].0, x + 54.0, M + PAD, W - 120.0, 24.0, &Text::title());
+        c.text(PAGES[page].1, x + 54.0, M + PAD + 22.0, W - 120.0, 18.0, &Text::detail());
         let mut y = M + PAD + HEAD;
         for t in &rows {
             paint_tip(c, R::new(x, y, r - x, ROW), t, tried.contains(&t.id));
@@ -320,7 +320,7 @@ fn render(a: &mut App) {
                 } else {
                     c.card(b, round::ROW, on, 0.0);
                 }
-                c.text(label, b.x, b.y, b.w, b.h, &Text::new(12.5, if strong { theme::on_accent() } else { theme::text() }).w(500).center());
+                c.text(label, b.x, b.y, b.w, b.h, &Text::body().color(if strong { theme::on_accent() } else { theme::text() }).center());
             });
             if key == Some(hit) {
                 super::quick_view::focus_ring(c, b);
@@ -333,11 +333,11 @@ fn render(a: &mut App) {
             y += BETWEEN;
             c.card(R::new(x, y, r - x, OFFER), round::CARD, false, 0.0);
             let what = if n == 1 { "The app pinned to Windows' taskbar".to_string() } else { format!("The {n} apps pinned to Windows' taskbar") };
-            c.text(&what, x + 14.0, y + IN, r - x - 24.0 - IN - 110.0, 34.0, &Text::new(13.0, theme::text()));
+            c.text(&what, x + 14.0, y + IN, r - x - 24.0 - IN - 110.0, 34.0, &Text::body());
             let b = R::new(r - IN - 110.0, y + IN, 110.0, 34.0);
             if pinned {
                 c.icon(icon::CHECK, b.x + 22.0, b.cy(), 14.0, theme::accent(), 2.0);
-                c.text("On the dock", b.x + 34.0, b.y, b.w - 34.0, b.h, &Text::new(12.5, theme::muted()));
+                c.text("On the dock", b.x + 34.0, b.y, b.w - 34.0, b.h, &Text::detail());
             } else {
                 button(c, b, "Add to dock", Hit::Pin, false);
                 hits.push((b, Hit::Pin));
@@ -374,7 +374,7 @@ fn render(a: &mut App) {
 /// Its keys, what it is, and a tick once it was tried.
 fn paint_tip(c: &mut draw::Canvas, r: R, t: &Tip, tried: bool) {
     let mut kx = r.x;
-    let f = Text::new(11.0, theme::text()).mono();
+    let f = Text::caption().color(theme::text()).mono();
     for k in &t.keys {
         let kw = draw::measure(k, &f).ceil() + 14.0;
         c.rrect(kx, r.cy() - 12.0, kw, 24.0, round::CHIP, theme::fill_hover());
@@ -384,8 +384,8 @@ fn paint_tip(c: &mut draw::Canvas, r: R, t: &Tip, tried: bool) {
     // Keys of one's own can be longer than those Hull comes with.
     let tx = (r.x + KEYS).max(kx + 10.0);
     let tw = r.right() - 28.0 - tx;
-    c.text(t.title, tx, r.cy() - 18.0, tw, 18.0, &Text::new(13.0, theme::text()).w(600));
-    c.text(t.text, tx, r.cy(), tw, 18.0, &Text::new(12.0, theme::muted()));
+    c.text(t.title, tx, r.cy() - 18.0, tw, 18.0, &Text::strong());
+    c.text(t.text, tx, r.cy(), tw, 18.0, &Text::detail());
     if tried {
         c.icon(icon::CHECK, r.right() - 10.0, r.cy(), 16.0, theme::accent(), 2.2);
     }
@@ -415,8 +415,7 @@ fn paint_looks(c: &mut draw::Canvas, r: R, cfg: &config::Config, on: (Option<Hit
             } else if on.0 == Some(hit) {
                 c.rrect(b.x, b.y, b.w, b.h, round::ROW, fg.alpha(0.07));
             }
-            let font = if l.font.is_empty() { "Segoe UI Variable Text" } else { l.font };
-            c.text_in(font, l.name, b.x + 9.0, b.y + 17.0, b.w - 12.0, 12.0, 600, fg);
+            c.text_in(l.font, l.name, b.x + 9.0, b.y + 17.0, b.w - 12.0, Text::label().selected(true).color(fg));
             let d = R::new(b.x + 9.0, b.bottom() - 26.0, 48.0, 18.0);
             c.rrect(d.x, d.y, d.w, d.h, round::CHIP, fg.alpha(0.12));
             for (j, col) in [ac, fg.alpha(0.55), fg.alpha(0.3)].into_iter().enumerate() {
@@ -434,13 +433,13 @@ fn paint_looks(c: &mut draw::Canvas, r: R, cfg: &config::Config, on: (Option<Hit
 /// What Hull should do about newer versions. `on`: the choice that is on; `at`: what the pointer and the keyboard are on.
 fn paint_updates(c: &mut draw::Canvas, r: R, on: usize, at: (Option<Hit>, Option<Hit>), hits: &mut Vec<(R, Hit)>) {
     c.card(r, round::CARD, false, 0.0);
-    c.text("Automatic updates", r.x + 14.0, r.y + 9.0, r.w - 28.0, 18.0, &Text::new(13.0, theme::text()).w(600));
-    c.text(meaning(on), r.x + 14.0, r.y + 28.0, r.w - 28.0, 18.0, &Text::new(12.0, theme::muted()));
+    c.text("Automatic updates", r.x + 14.0, r.y + 9.0, r.w - 28.0, 18.0, &Text::strong());
+    c.text(meaning(on), r.x + 14.0, r.y + 28.0, r.w - 28.0, 18.0, &Text::detail());
     let all = R::new(r.x + IN, r.bottom() - IN - CHOICE, r.w - IN * 2.0, CHOICE);
     c.card(all, round::ROW, false, 0.0);
     // Each as wide as its words, and an equal part of what is left.
-    let words = |i: usize, lit: bool| Text::new(12.0, if lit { theme::text() } else { theme::muted() }).w(if on == i { 600 } else { 500 }).center();
-    let wide: Vec<f32> = UPDATES.iter().map(|u| draw::measure(u, &Text::new(12.0, theme::text()).w(600))).collect();
+    let words = |i: usize, lit: bool| Text::label().selected(on == i).color(if lit { theme::text() } else { theme::muted() }).center();
+    let wide: Vec<f32> = UPDATES.iter().map(|u| draw::measure(u, &Text::label().selected(true))).collect();
     let rest = (all.w - 6.0 - wide.iter().sum::<f32>()) / UPDATES.len() as f32;
     let mut bx = all.x + 3.0;
     let mut ring = None;

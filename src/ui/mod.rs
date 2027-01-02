@@ -22,6 +22,7 @@
 pub mod anim;
 pub mod autohide;
 pub mod backdrop;
+pub mod bin;
 pub mod calc;
 pub mod calendar;
 pub mod capture;
@@ -30,19 +31,24 @@ pub mod ghost;
 pub mod grab;
 pub mod glass;
 pub mod itemdrag;
+pub mod jump;
 pub mod item_menu;
 pub mod codes;
 pub mod commands;
 pub mod config;
+pub mod desk_menu;
 pub mod draw;
 pub mod extras;
 pub mod film;
 pub mod focus;
 pub mod gdi;
 pub mod island;
+mod keyboard;
 pub mod launcher;
+pub mod lights;
 pub mod line;
 pub mod notif;
+pub mod downloads;
 pub mod drop;
 pub mod icons;
 pub mod idle;
@@ -60,15 +66,20 @@ pub mod trayhold;
 pub mod traysync;
 pub mod warm;
 pub mod welcome;
+mod which;
 pub mod quick;
+pub mod quiet;
 pub mod remote;
 pub mod quick_view;
 pub mod settings;
 pub mod shelf;
 pub mod picker;
+pub mod playing;
 pub mod shots;
 pub mod snap_picker;
 pub mod start;
+pub mod starting;
+pub mod steps;
 pub mod switcher;
 pub mod taskbar;
 pub mod tips;
@@ -200,8 +211,6 @@ pub struct App {
     pub update: update_card::UpdateCard,
     /// Most recently activated windows first (from the shell hook).
     pub settings: settings::Settings,
-    pub dock_reveal: autohide::Reveal,
-    pub bar_reveal: autohide::Reveal,
     /// What the items beside Hull's own tell.
     pub extras: extras::Extras,
     pub keep_awake: bool,
@@ -274,6 +283,7 @@ pub fn run(opts: Options) {
         config::load();
     }
     film::prepare();
+    config::read_contrast();
     let mode = sys::mode::detect();
     crate::log!("starting in {:?} mode (shell window: {}) with {:?}", mode, sys::mode::shell_owner(), opts);
     install_ctrl_c();
@@ -317,8 +327,6 @@ pub fn run(opts: Options) {
         welcome: welcome::Welcome::create(),
         update: update_card::UpdateCard::create(),
         settings: settings::Settings::create(),
-        dock_reveal: autohide::Reveal::new(),
-        bar_reveal: autohide::Reveal::new(),
         extras: Default::default(),
         keep_awake: false,
         mru: Vec::new(),
@@ -331,6 +339,7 @@ pub fn run(opts: Options) {
     anim::init(tb_hwnd);
     crate::log!("windows made");
 
+    screens::layout::changed();
     apply_config(&config::get(), true);
     if !shell {
         topbar::first_look(top_hwnd);
@@ -401,6 +410,7 @@ pub fn run(opts: Options) {
     // self-test and a Hull started for pictures leave them alone.
     clipboard::start(clipboard::trying_out() || opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     extras::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
+    sys::chosen::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     shelf::start(opts.use_config && opts.quit_after.is_none() && !std::env::args().any(|a| a == "--shots"));
     let clip_on = hears_copies(&config::get());
     sys::clip::listen(tb_hwnd, clip_on);
@@ -523,9 +533,11 @@ fn follow_volume_of(id: Option<String>) {
     drop(VOLUME.with(|v| v.take()));
     let sub = id.as_ref().and_then(|_| sys::audio::follow(h, WM_HULL_VOLUME).map_err(|e| crate::log!("volume events: {e}")).ok());
     let vol = id.as_ref().and_then(|_| sys::audio::get());
+    let name = id.as_deref().and_then(sys::mixer::output_name);
     VOLUME.with(|v| *v.borrow_mut() = (id, sub));
     with_app(|a| {
         a.taskbar.volume = vol;
+        a.taskbar.output = name;
         gdi::invalidate(a.quick.hwnd);
         gdi::invalidate(a.topbar.hwnd);
         gdi::invalidate(a.taskbar.hwnd);
@@ -544,7 +556,9 @@ pub fn shutdown() {
     sys::desktops::stop();
     sys::power::keep_awake(false);
     sys::clip_store::flush();
+    bin::stop();
     sys::keys::uninstall();
+    sys::desk_click::stop();
     drop(VOLUME.with(|v| v.take()));
     sys::audio::unfollow_output();
     sys::tray::stop();
@@ -606,36 +620,21 @@ fn run_startup_once() {
 
 /// Drag-to-edge snapping: a WinEvent hook for "a move or resize ended", out of context (Windows calls back on this thread).
 static EDGE_SNAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Hull has a part in window drags at all (see `install_drag_hook`).
+pub static DRAGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Window drags: Hull's snap layouts near the top of the screen (beside Explorer, whose snap bar Hull turns off), and in
 /// Shell mode (or with `--edge-snap`) the drop-at-an-edge snapping Explorer would otherwise do.
 fn install_drag_hook(edge: bool) -> windows::Win32::UI::Accessibility::HWINEVENTHOOK {
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
     EDGE_SNAP.store(edge, std::sync::atomic::Ordering::SeqCst);
+    DRAGS.store(true, std::sync::atomic::Ordering::SeqCst);
     unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, id_object: i32, _: i32, _: u32, _: u32) {
         if id_object != OBJID_WINDOW.0 {
             return;
         }
-        if event == EVENT_SYSTEM_MOVESIZESTART {
-            snap_picker::drag_start(hwnd);
-            return;
-        }
-        if event != EVENT_SYSTEM_MOVESIZEEND {
-            return;
-        }
-        if snap_picker::drag_end(hwnd) {
-            crate::log!("drag snap: placed in a layout zone");
-            return;
-        }
-        if !EDGE_SNAP.load(std::sync::atomic::Ordering::SeqCst) || !sys::tasks::is_task(hwnd) {
-            return;
-        }
-        let mut pt = windows::Win32::Foundation::POINT::default();
-        unsafe {
-            let _ = GetCursorPos(&mut pt);
-        }
-        if let Some(edge) = sys::snap::on_move_end(hwnd, pt.x, pt.y) {
-            crate::log!("edge snap: {:?}", edge);
+        if matches!(event, EVENT_SYSTEM_MOVESIZESTART | EVENT_SYSTEM_MOVESIZEEND) {
+            window_dragged(hwnd, event == EVENT_SYSTEM_MOVESIZEEND);
         }
     }
     let h = unsafe {
@@ -643,6 +642,33 @@ fn install_drag_hook(edge: bool) -> windows::Win32::UI::Accessibility::HWINEVENT
     };
     crate::log!("window drags: {}", if h.is_invalid() { "hook failed" } else if edge { "snap layouts at the top, edge snapping" } else { "snap layouts at the top" });
     h
+}
+
+/// A window began to be dragged or resized, or was let go of. Hull's own Settings says so itself: the hook above leaves out
+/// Hull's windows.
+pub fn window_dragged(hwnd: HWND, ended: bool) {
+    if !DRAGS.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if !ended {
+        return snap_picker::drag_start(hwnd);
+    }
+    // It may have been let go of on another screen.
+    taskbar::window_moved();
+    if snap_picker::drag_end(hwnd) {
+        crate::log!("drag snap: placed in a layout zone");
+        return;
+    }
+    if !EDGE_SNAP.load(std::sync::atomic::Ordering::SeqCst) || !sys::tasks::is_task(hwnd) {
+        return;
+    }
+    let mut pt = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+    }
+    if let Some(edge) = sys::snap::on_move_end(hwnd, pt.x, pt.y) {
+        crate::log!("edge snap: {:?}", edge);
+    }
 }
 
 /// What the keyboard layer asked for, on the UI thread.
@@ -945,16 +971,31 @@ fn hears_copies(c: &config::Config) -> bool {
 
 /// The main screen less the strips the dock and the bar keep for themselves.
 fn free_area() -> RECT {
+    free_area_of(&gdi::screen())
+}
+
+/// The same for any screen: one without a dock or a bar keeps nothing for it.
+fn free_area_of(s: &RECT) -> RECT {
     let c = config::get();
     let mut strips = Vec::new();
-    let (dock, bar) = with_app(|a| (taskbar::rest(a), topbar::rest(a))).unwrap_or_default();
-    if c.dock_reserves() && dock.right > dock.left {
+    let (dock, bar) = with_app(|a| {
+        // The main screen's are the first ones, also while it has just changed its size.
+        if taskbar::same(s, &gdi::screen()) {
+            return (a.taskbar.views[0].rest, a.topbar.views[0].rest);
+        }
+        let dock = a.taskbar.views.iter().skip(1).find(|v| taskbar::same(&v.monitor, s)).map(|v| v.rest);
+        let bar = a.topbar.views.iter().skip(1).find(|v| taskbar::same(&v.monitor, s)).map(|v| v.rest);
+        (dock.unwrap_or_default(), bar.unwrap_or_default())
+    })
+    .unwrap_or_default();
+    let layout = screens::layout::on(s);
+    if c.dock_reserve && layout.dock.fixed() && dock.right > dock.left {
         strips.push((c.dock_edge, dock));
     }
-    if c.bar_reserves() && bar.right > bar.left {
+    if c.bar_reserve && layout.bar.fixed() && bar.right > bar.left {
         strips.push((c.bar_edge, bar));
     }
-    sys::appbar::left_over(gdi::screen(), &strips)
+    sys::appbar::left_over(*s, &strips)
 }
 
 /// Shell mode: the work area is the screen less the top bar and the dock (nobody answers appbar messages).
@@ -976,74 +1017,81 @@ fn still_wrong(seen: Option<Wrong>, work: RECT, want: RECT, now: std::time::Inst
     }
 }
 
-/// With Explorer's taskbar hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
-/// or the screen's edge when it hides. Explorer works it out from the strips it gave (`appbar`); while it is behind (its
-/// taskbar still held the bottom edge, or it did not answer), maximized windows would stop at an empty strip: put it right.
+/// With Explorer's taskbars hidden, the usable area on the edges Hull uses is ours to know: where the dock or the bar ends,
+/// or the screen's edge when it hides or there is none. Explorer works it out from the strips it gave (`appbar`); while it is
+/// behind (its taskbar still held the bottom edge, as the one it makes for a screen that has just come does, or it did not
+/// answer), maximized windows would stop at an empty strip: put it right, on every screen.
 pub fn beside_work_area() {
     if !sys::appbar::is_hidden() {
         return;
     }
     let c = config::get();
-    // The edges Hull has been on since it started (the other ones may hold another program's bar). The bottom always: it
-    // was Explorer's.
+    // The edges Hull has been on since it started, on the main screen and on the others (the other ones may hold another
+    // program's bar). The bottom always: it was Explorer's.
     thread_local! {
-        static USED: std::cell::Cell<[bool; 4]> = const { std::cell::Cell::new([false, true, false, false]) };
+        static USED: std::cell::Cell<[[bool; 4]; 2]> = const { std::cell::Cell::new([[false, true, false, false]; 2]) };
     }
     let idx = |e: config::Edge| config::EDGES.iter().position(|x| x.0 == e).unwrap_or(0);
     let used = USED.with(|u| {
         let mut v = u.get();
-        v[idx(c.dock_edge)] = true;
-        v[idx(c.bar_edge)] = true;
+        v[0][idx(c.dock_edge)] = true;
+        v[0][idx(c.bar_edge)] = true;
+        v[1][idx(c.dock_edge)] |= screens::layout::any(|l| l.dock.present) && (c.dock_all_monitors || !c.screens.is_empty());
+        v[1][idx(c.bar_edge)] |= screens::layout::any(|l| l.bar.present) && (c.bar_all_monitors || !c.screens.is_empty());
         u.set(v);
         v
     });
     thread_local! {
-        static MADE: RefCell<Vec<std::time::Instant>> = const { RefCell::new(Vec::new()) };
-        static SEEN: std::cell::Cell<Option<Wrong>> = const { std::cell::Cell::new(None) };
+        /// What was wrong when it was last looked, for each screen, and when it was put right.
+        static SEEN: RefCell<Vec<(RECT, Wrong)>> = const { RefCell::new(Vec::new()) };
+        static MADE: RefCell<Vec<(RECT, std::time::Instant)>> = const { RefCell::new(Vec::new()) };
     }
-    // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
-    if !with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) {
-        SEEN.with(|s| s.set(None));
-        return;
-    }
-    let free = free_area();
-    let mut work = RECT::default();
-    unsafe {
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-    }
-    let want = RECT {
-        top: if used[0] { free.top } else { work.top },
-        bottom: if used[1] { free.bottom } else { work.bottom },
-        left: if used[2] { free.left } else { work.left },
-        right: if used[3] { free.right } else { work.right },
-    };
-    // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
-    // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
-    // is put right, and no more than ten times a minute, so the two never chase each other.
     let now = std::time::Instant::now();
-    let (seen, stayed) = still_wrong(SEEN.with(|s| s.get()), work, want, now);
-    SEEN.with(|s| s.set(seen));
-    if stayed {
-        let go = MADE.with(|m| {
+    let screens = gdi::monitors();
+    let mut seen = SEEN.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    seen.retain(|(s, _)| screens.iter().any(|m| taskbar::same(m, s)));
+    for (i, screen) in screens.iter().enumerate() {
+        let was = seen.iter().position(|(s, _)| taskbar::same(s, screen)).map(|k| seen.swap_remove(k).1);
+        // While a full-screen app covers the dock, the strip is left as it is. What was seen before says nothing afterwards.
+        let there = if i == 0 { with_app(|a| a.taskbar.hwnd).is_some_and(|d| unsafe { IsWindowVisible(d).as_bool() }) } else { !covered().is_some_and(|m| taskbar::same(&m, screen)) };
+        if !there {
+            continue;
+        }
+        let used = used[i.min(1)];
+        let free = free_area_of(screen);
+        let work = gdi::work_area_of(screen);
+        let want = RECT {
+            top: if used[0] { free.top } else { work.top },
+            bottom: if used[1] { free.bottom } else { work.bottom },
+            left: if used[2] { free.left } else { work.left },
+            right: if used[3] { free.right } else { work.right },
+        };
+        // Explorer sets the area itself a moment after a bar took its strip, and moves the windows that were maximized or in
+        // the strip; set from here, no window moves. So only an area that stayed wrong from one tick of the clock to the next
+        // is put right, and no more than ten times a minute, so the two never chase each other.
+        let (wrong, stayed) = still_wrong(was, work, want, now);
+        let go = stayed && MADE.with(|m| {
             let mut m = m.borrow_mut();
-            m.retain(|t| now.duration_since(*t).as_secs() < 60);
-            let go = m.len() < 10;
+            m.retain(|(_, t)| now.duration_since(*t).as_secs() < 60);
+            let go = m.iter().filter(|(s, _)| taskbar::same(s, screen)).count() < 10;
             if go {
-                m.push(now);
-                SEEN.with(|s| s.set(None));
+                m.push((*screen, now));
             }
             go
         });
         if !go {
-            return;
+            seen.extend(wrong.map(|w| (*screen, w)));
+            continue;
         }
         crate::log!("work area: {},{} {},{} put right to {},{} {},{}", work.left, work.top, work.right, work.bottom, want.left, want.top, want.right, want.bottom);
         let mut rc = want;
         unsafe {
+            // Of the screen the rectangle is on.
             let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut rc as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
         }
         tell_work_area_changed();
     }
+    SEEN.with(|s| *s.borrow_mut() = seen);
 }
 
 /// Tells every window but Explorer's that the work area changed (maximized windows fit it again). Not Explorer: told,
@@ -1067,7 +1115,10 @@ fn tell_work_area_changed() {
 
 /// Every dock and bar put in its place again (an edge, a size or what they reserve changed, or Explorer started again).
 pub fn place_bars() {
-    with_app(|a| (a.taskbar.away, a.topbar.away) = (None, None));
+    with_app(|a| {
+        a.taskbar.draw_hidden();
+        a.topbar.draw_hidden();
+    });
     let (shell, top, dock) = with_app(|a| (a.mode == Mode::Shell, a.topbar.hwnd, a.taskbar.hwnd)).unwrap_or_default();
     // The one along the top or bottom first: one at the side goes beside it.
     let c = config::get();
@@ -1091,40 +1142,24 @@ pub fn place_bars() {
     screens::sync();
 }
 
-/// Nothing shows on the dock now.
-fn dock_empty(a: &App) -> bool {
-    let c = config::get();
-    !shelf::stays(a) && (c.dock_is_empty() || (c.start_button == "none" && (3..config::ZONE_COUNT).all(|z| c.zone(z).is_empty()) && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
-}
-
 /// The dock or the bar came to hold nothing, or something again: hidden, or back with its strip.
 pub fn check_empty() {
-    let c = config::get();
-    let changed = with_app(|a| {
-        let ch = config::set_empty(dock_empty(a), c.bar_is_empty());
-        if ch {
-            autohide::configure(a);
-        }
-        ch
-    })
-    .unwrap_or(false);
-    if changed {
-        crate::log!("empty: dock {}, top bar {}", config::empty().0, config::empty().1);
+    if with_app(screens::layout::refresh) == Some(true) {
         place_bars();
     }
 }
 
 /// The screen `s` a dock or bar's strip is taken from: one on a side edge starts beside the other one, when that lies along
 /// the top or bottom and stays shown.
-pub fn beside_other(s: RECT, dock: bool, hwnd: HWND) -> RECT {
+pub fn beside_other(s: RECT, dock: bool) -> RECT {
     let c = config::get();
-    let (dock_empty, bar_empty) = config::empty();
+    let layout = screens::layout::on(&s);
     let (me, other) = if dock { (c.dock_edge, c.bar_edge) } else { (c.bar_edge, c.dock_edge) };
-    let (hidden, everywhere, t) = if dock { (c.bar_auto_hide || bar_empty, c.bar_all_monitors, topbar::thickness()) } else { (c.dock_auto_hide || dock_empty, c.dock_all_monitors, taskbar::thickness()) };
-    if !me.vertical() || other.vertical() || hidden || !(everywhere || taskbar::same(&s, &gdi::screen())) {
+    let (fixed, t) = if dock { (layout.bar.fixed(), topbar::thickness()) } else { (layout.dock.fixed(), taskbar::thickness()) };
+    if !me.vertical() || other.vertical() || !fixed {
         return s;
     }
-    let t = gdi::px(hwnd, t as i32);
+    let t = gdi::px_on(&s, t as i32);
     let mut r = s;
     if other == config::Edge::Top { r.top += t } else { r.bottom -= t }
     r
@@ -1142,6 +1177,7 @@ pub fn apply_layout_change() {
             gdi::invalidate(v.hwnd);
         }
     });
+    bin::follow();
     island::refit();
     settings::refresh();
     redraw_all();
@@ -1150,7 +1186,9 @@ pub fn apply_layout_change() {
 /// Every always-there window draws again (a setting changed, the screen came back on).
 pub fn redraw_all() {
     with_app(|a| {
-        (a.taskbar.away, a.topbar.away, a.island.away) = (None, None, false);
+        a.taskbar.draw_hidden();
+        a.topbar.draw_hidden();
+        a.island.away = false;
         for h in [a.topbar.hwnd, a.island.hwnd, a.taskbar.hwnd, a.quick.hwnd, a.notif.panel, a.launcher.hwnd, a.settings.hwnd, a.welcome.hwnd] {
             gdi::invalidate(h);
         }
@@ -1159,11 +1197,13 @@ pub fn redraw_all() {
 
 /// Applies the settings: auto-hide, shortcuts, and every window redrawn (accent, sizes, clock...).
 pub fn apply_config(c: &config::Config, first: bool) {
+    sys::progress::want(c.dock_progress, || ui_call(|| _ = with_app(|a| gdi::invalidate(a.taskbar.hwnd))));
     let changed_hide = with_app(|a| {
-        let was = (a.dock_reveal.enabled, a.bar_reveal.enabled);
-        config::set_empty(dock_empty(a), c.bar_is_empty());
-        autohide::configure(a);
-        was != (a.dock_reveal.enabled, a.bar_reveal.enabled)
+        let changed = screens::layout::refresh(a);
+        if !changed {
+            autohide::configure(a);
+        }
+        changed
     })
     .unwrap_or(false);
     thread_local! {
@@ -1207,13 +1247,17 @@ pub fn apply_config(c: &config::Config, first: bool) {
         }
     }
     see_through();
-    if c.wallpaper_colours != config::has_wallpaper() {
+    if c.needs_wallpaper() != config::has_wallpaper() {
         wallpaper_changed();
     }
     quick::apply_state(c);
     let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
     sys::keys::set_chords(&commands::taken(c, shell));
+    keyboard::configure(c.keyboard_hints, shell);
     apply_trackpad(c);
+    desk_menu::follow(c);
+    downloads::set(c.island_shows("downloads"));
+    bin::follow();
     // Pinned apps (their logos), and Do not disturb as the settings say.
     taskbar::pins_changed();
     with_app(|a| {
@@ -1289,7 +1333,7 @@ fn follow_kept() {
                     break;
                 }
             }
-            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, see_through)] {
+            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, new_wallpaper), (Kept::Look, look_changed)] {
                 if ids.contains(&(k as usize)) {
                     ui_call(f);
                 }
@@ -1298,22 +1342,97 @@ fn follow_kept() {
     });
 }
 
-/// Whether panels can be glass may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
+/// Windows' look changed: light or dark, and what may be see-through.
+fn look_changed() {
+    quick::look_changed();
+    mode_changed();
+    see_through();
+}
+
+/// Windows may be dark now and was light, or the other way round: the look for it comes on, with all that is its own. In the file
+/// too, where the look that is on is the one that is changed by hand.
+fn mode_changed() {
+    let (c, dark) = (config::get(), sys::status::dark_mode());
+    if c.follow_windows && c.look_dark != dark {
+        apply_config(&config::update(|_| {}), false);
+    } else if c.wallpaper_colours {
+        config::colours_again();
+        redraw_all();
+        island::refit();
+    }
+}
+
+/// A contrast theme of Windows' came, went or is another one.
+pub fn contrast_changed() {
+    if config::read_contrast() {
+        see_through();
+        redraw_all();
+        island::refit();
+    }
+    // The colour beside the picture is one of Windows' too.
+    desktop_changed();
+}
+
+/// Which glass panels have may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
 pub fn see_through() {
-    let was = glass::on();
-    glass::refresh(config::get().glass > 0);
-    if glass::on() != was {
+    let other = fresh_glass();
+    if other {
         redraw_all();
         island::refit();
     }
     // Its page says what is missing.
     settings::refresh();
+    // It may have changed while nothing was made of it.
+    if other || glass::made_of().is_some_and(|d| d.is_empty()) {
+        desktop_changed();
+    }
+}
+
+fn fresh_glass() -> bool {
+    let c = config::get();
+    glass::refresh(c.glass > 0 && config::contrast().is_none(), c.glass_wallpaper)
+}
+
+/// The desktop may look different, or lie on other screens: glass that is made from it is made again if so.
+pub fn desktop_changed() {
+    // Only the last one asked for counts.
+    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Some(had) = glass::made_of() else { return };
+    let screens = gdi::monitors();
+    spawn("hull-desktop", move || {
+        let now = sys::wallpaper::desktops(&screens);
+        if now == had {
+            return;
+        }
+        let made: Vec<_> = now.into_iter().map(|d| (d.clone(), sys::wallpaper::blurred(&d))).collect();
+        ui_call(move || {
+            if ASKED.load(std::sync::atomic::Ordering::Relaxed) != n {
+                return;
+            }
+            glass::hang(made);
+            if fresh_glass() {
+                redraw_all();
+                island::refit();
+            }
+        });
+    });
+}
+
+/// Windows says the wallpaper is another one.
+fn new_wallpaper() {
+    wallpaper_changed();
+    // A slide show writes the setting before the picture is there.
+    spawn("hull-desktop", || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ui_call(desktop_changed);
+    });
 }
 
 /// The wallpaper is another one, or the settings ask for it for the first time: its colours are read.
 pub fn wallpaper_changed() {
     let c = config::get();
-    if !c.wallpaper_colours {
+    if !c.needs_wallpaper() {
         // Nothing needs it: nor is it kept.
         config::set_wallpaper(None);
         return;

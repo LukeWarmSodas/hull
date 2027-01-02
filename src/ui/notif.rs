@@ -11,6 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::anim::{self, Cascade, Curve, Presence, Tween};
 use super::draw::{self, R, Surface, Text, icon, round, theme};
+use super::menu::{self, Entry, Mark};
+use super::steps::{self, Step};
 use super::{App, Mail, gdi, post_mail, with_app};
 use crate::sys::notify::{self, Access, Toast};
 use crate::sys::tray::Balloon;
@@ -47,11 +49,27 @@ pub struct Item {
     pub app_id: String,
     /// When it arrived, as Windows' 100-ns ticks since 1601 (0: not from Windows' list).
     pub when: i64,
+    /// The program of a tray balloon, which has no app ID.
+    pub exe: String,
+    /// The one next step it offers (Hull's own only).
+    pub step: Option<Step>,
 }
 
 impl Item {
     fn from_toast(t: &Toast) -> Item {
-        Item { id: t.id, app: t.app.clone(), title: t.title.clone(), body: t.body.clone(), logo: t.logo.clone(), app_id: t.app_id.clone(), when: t.when }
+        Item { id: t.id, app: t.app.clone(), title: t.title.clone(), body: t.body.clone(), logo: t.logo.clone(), app_id: t.app_id.clone(), when: t.when, ..Default::default() }
+    }
+
+    /// What its app is silenced by: its ID, else its program. None for Hull's own, which were asked for (a timer, an
+    /// appointment), and for one that does not say where it is from. Pure.
+    pub fn sender(&self) -> Option<&str> {
+        let id = if self.app_id.is_empty() { self.exe.as_str() } else { self.app_id.as_str() };
+        (!id.is_empty() && !id.starts_with("Hull.")).then_some(id)
+    }
+
+    /// Its app was told to be quiet.
+    fn is_quiet(&self) -> bool {
+        self.sender().is_some_and(|s| super::quiet::is(&super::config::get(), s))
     }
 }
 
@@ -65,6 +83,7 @@ fn own_icon(app_id: &str) -> Option<&'static str> {
         "Hull.timer" => icon::TIMER,
         "Hull.event" => icon::CALENDAR,
         "Hull.agent" => icon::AGENT,
+        "Hull.limits" => icon::GAUGE,
         _ => return None,
     })
 }
@@ -77,6 +96,15 @@ pub fn tile(c: &mut draw::Canvas, it: &Item, r: R) {
         (None, Some(ic)) => c.icon_tile(ic, r, CORNER),
         (None, None) => c.letter_tile(&it.app, r, CORNER),
     }
+}
+
+/// A card in the list: where it is, its cross and its button (empty when it has none), and whose it is.
+#[derive(Clone, Copy)]
+struct Card {
+    r: R,
+    cross: R,
+    step: R,
+    id: u32,
 }
 
 pub struct Notif {
@@ -96,8 +124,10 @@ pub struct Notif {
     /// The Do not disturb button.
     dnd: R,
     dnd_hover: bool,
-    cards: Vec<(R, R, u32)>,
+    cards: Vec<Card>,
     hover_card: Option<u32>,
+    /// The pointer is on that card's button.
+    hover_step: bool,
     scroll: f32,
     origin: (i32, i32),
     anchor: super::screens::Anchor,
@@ -130,6 +160,7 @@ impl Notif {
             dnd_hover: false,
             cards: Vec::new(),
             hover_card: None,
+            hover_step: false,
             scroll: 0.0,
             origin: (0, 0),
             anchor: Default::default(),
@@ -148,27 +179,55 @@ pub fn look_now() {
     LOOK.ring();
 }
 
-/// How long until the list is read again. Windows does not say when it changes to a program like Hull, but its banner does:
-/// once one was heard to come with a notification, the regular look is only for those that come without a banner. While the
-/// screen is off nobody sees one, and without access there is only that to look for. Pure.
-fn pause(access: Access, screen_off: bool, heard: bool) -> std::time::Duration {
-    std::time::Duration::from_secs(match (access, screen_off) {
-        (_, true) => 600,
-        (Access::Allowed, _) if heard => 10,
-        (Access::Allowed, _) => 3,
+/// Who says that there is a new notification.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Word {
+    /// Windows itself (`notify::follow`).
+    Windows,
+    /// Its banner was heard to come with one.
+    Banner,
+    Nobody,
+}
+
+/// How long until the list is looked at again, unless something is heard before. Where Windows says when it changes, that is
+/// only for whether Hull may still read it; else the look is what finds the notifications that come without a banner. While
+/// the screen is off nobody sees one, and without access there is only that to look for. Pure.
+fn pause(access: Access, screen_off: bool, word: Word) -> std::time::Duration {
+    std::time::Duration::from_secs(match (access, screen_off, word) {
+        (_, true, _) => 600,
+        (Access::Allowed, _, Word::Banner) => 10,
+        (Access::Allowed, _, Word::Nobody) => 3,
         _ => 30,
     })
 }
 
+/// How long Windows' word that no notification came is taken for it (seconds), once it was seen to tell of one, and before.
+const SURE: [u64; 2] = [600, 120];
+
 /// Follows Windows' notification list, and whether Hull may read it (the user can say so in Windows' settings at any time).
 pub fn start_watcher() {
     super::spawn("hull-notify", || {
+        // In the dark nobody waits for it: it is read when the screen comes on.
+        let follows = notify::follow(|| {
+            if !super::idle::screen_off() {
+                look_now();
+            }
+        });
+        post_mail(Mail::Log(format!("notifications: {}", if follows { "Windows tells of them" } else { "looked for" })));
         let mut access = None;
         let (mut newest, mut rung, mut heard) = (0, false, false);
+        // The list as it was read last, and when that was; whether its texts may have changed since.
+        let mut last: Option<(Vec<Toast>, std::time::Instant)> = None;
+        let mut stale = false;
+        // Windows' stamp before the look before this one, and how often there was a new notification that it had not told of.
+        let (mut stamp, mut untold) = (notify::stamp(), 0);
+        // It was seen to tell of one; and when the list itself was looked at last.
+        let (mut proven, mut looked) = (false, std::time::Instant::now());
         loop {
             let now = notify::access();
             if access != Some(now) {
                 access = Some(now);
+                last = None;
                 post_mail(Mail::Log(format!("notifications: access {now:?}")));
                 post_mail(Mail::Access(now));
                 if now != Access::Allowed {
@@ -177,19 +236,57 @@ pub fn start_watcher() {
             }
             let mut news = false;
             if now == Access::Allowed {
-                if let Ok(list) = notify::list() {
-                    let last = list.iter().map(|t| t.when).max().unwrap_or(0);
-                    news = last > newest;
-                    heard |= rung && newest > 0 && news;
-                    newest = newest.max(last);
-                    post_mail(Mail::Toasts(list));
+                let before = notify::stamp();
+                // Windows unpacks every notification for a look at them: one that nobody rang for is left out while the stamp is
+                // the same, but for now and then.
+                let word_kept = follows && untold == 0 && before == stamp && looked.elapsed().as_secs() < SURE[!proven as usize];
+                if rung || stale || last.is_none() || !word_kept {
+                    looked = std::time::Instant::now();
+                    if let Ok(ids) = notify::ids() {
+                        let latest = ids.iter().map(|i| i.1).max().unwrap_or(0);
+                        news = latest > newest;
+                        heard |= rung && newest > 0 && news;
+                        if news && newest > 0 {
+                            let told = notify::stamp() != stamp;
+                            proven |= told;
+                            untold += !told as u32;
+                        }
+                        newest = newest.max(latest);
+                        stale |= rung;
+                        let same = last.as_ref().is_some_and(|l| same_ones(&l.0, &ids));
+                        // One that changes its text many times a second is not read as often.
+                        let again = stale && last.as_ref().is_none_or(|l| !rung || l.1.elapsed().as_secs() >= 3);
+                        let mut tell = rung;
+                        if !same || again {
+                            if let Ok(list) = notify::list() {
+                                last = Some((list, std::time::Instant::now()));
+                                stale = false;
+                                tell = true;
+                            }
+                        }
+                        // Whoever rang waits for it, also when nothing is new.
+                        if let Some((list, _)) = last.as_ref().filter(|_| tell) {
+                            post_mail(Mail::Toasts(list.clone()));
+                        }
+                    }
                 }
+                stamp = before;
             }
+            let word = match (follows && untold < 2, heard) {
+                (true, _) => Word::Windows,
+                (_, true) => Word::Banner,
+                _ => Word::Nobody,
+            };
             // The banner can be a moment ahead of the list.
-            let again = rung && !news && now == Access::Allowed;
-            rung = LOOK.wait(if again { std::time::Duration::from_secs(1) } else { pause(now, super::idle::screen_off(), heard) });
+            let soon = now == Access::Allowed && (stale || rung && !news);
+            rung = LOOK.wait(if soon { std::time::Duration::from_secs(1) } else { pause(now, super::idle::screen_off(), word) });
         }
     });
+}
+
+/// Whether these are the notifications of the list that was read. Pure.
+fn same_ones(list: &[Toast], ids: &[(u32, i64)]) -> bool {
+    list.len() == ids.len() && ids.iter().all(|i| list.iter().any(|t| (t.id, t.when) == *i))
 }
 
 pub fn on_access(a: Access) {
@@ -237,11 +334,12 @@ pub fn on_list(list: Vec<Toast>) {
         a.notif.first_poll = false;
         let ids: Vec<u32> = list.iter().map(|t| t.id).collect();
         // Polled every few seconds: nothing to draw when the list is the same.
-        let changed = a.notif.seen != ids || a.notif.items.is_empty() != list.is_empty();
+        let ours = steps::ours(&a.notif.items);
+        let changed = a.notif.seen != ids || (a.notif.items.len() == ours.len()) != list.is_empty();
         a.notif.seen = ids;
-        // Newest first, as Windows gives them; minus the ones dismissed here.
+        // Newest first, as Windows gives them; minus the ones dismissed here. Hull's own before them.
         let gone = &a.notif.dismissed;
-        a.notif.items = list.iter().filter(|t| !gone.contains(&t.id)).map(Item::from_toast).collect();
+        a.notif.items = ours.into_iter().chain(list.iter().filter(|t| !gone.contains(&t.id)).map(Item::from_toast)).collect();
         a.taskbar.toast_count = a.notif.items.len();
         if changed {
             super::taskbar::refresh_badges(a);
@@ -259,7 +357,7 @@ pub fn on_list(list: Vec<Toast>) {
         // A screenshot that waits on its card needs no words beside it.
         let shown = super::capture::just_shown();
         for t in new.into_iter().filter(|t| !(shown && t.app_id.starts_with(SNIPPING_TOOL))) {
-            super::popup::note(Item::from_toast(&t));
+            pop_up(Item::from_toast(&t));
         }
     }
 }
@@ -267,7 +365,14 @@ pub fn on_list(list: Vec<Toast>) {
 pub fn banner_from_balloon(b: Balloon) {
     super::extras::on_note(&b.title, &b.text, &b.app);
     if with_app(|a| notes_on(a)).unwrap_or(false) {
-        super::popup::note(Item { app: b.app, title: b.title, body: b.text, ..Default::default() });
+        pop_up(Item { app: b.app, title: b.title, body: b.text, exe: b.exe, ..Default::default() });
+    }
+}
+
+/// Shows another app's notification, unless that app is to be quiet.
+fn pop_up(item: Item) {
+    if !item.is_quiet() {
+        super::popup::note(item);
     }
 }
 
@@ -325,9 +430,8 @@ fn list_h(n: usize) -> f32 {
 }
 
 /// The panel's height (DIPs): the whole list, up to about two thirds of the screen; beyond that it scrolls.
-fn panel_h(n: usize, scale: f32) -> f32 {
-    let work = gdi::work_area();
-    let max_h = ((work.bottom - work.top) as f32 / scale * 0.68).max(260.0);
+fn panel_h(n: usize, s: &windows::Win32::Foundation::RECT, scale: f32) -> f32 {
+    let max_h = ((s.bottom - s.top) as f32 / scale * 0.68).max(260.0);
     (HEAD + list_h(n) + PAD).min(max_h)
 }
 
@@ -344,9 +448,10 @@ fn render(a: &mut App) {
         }
         return;
     }
+    n.surf.go_to(&n.anchor.screen);
     let items = n.items.clone();
     let list_h = list_h(items.len());
-    let h = panel_h(items.len(), n.surf.scale);
+    let h = panel_h(items.len(), &n.anchor.screen, n.surf.scale);
     let view = h - HEAD - PAD;
     n.scroll = n.scroll.clamp(0.0, (list_h - view).max(0.0));
     n.list = (list_h, view);
@@ -361,6 +466,7 @@ fn render(a: &mut App) {
     // A finger rests on nothing, so what a pointer would find by that shows.
     let touched = super::touch::used();
     let carried = n.carried.as_ref().map(|c| (c.0, c.1.value()));
+    let hover_step = n.hover_step;
     let mut cards = Vec::new();
     let mut clear = R::default();
     let mut dnd = R::default();
@@ -377,9 +483,8 @@ fn render(a: &mut App) {
             let x0 = M + PAD;
             let inner = W - PAD * 2.0;
             let by = M + (HEAD - BUTTON) / 2.0;
-            c.text("Notifications", x0 + 4.0, M, 200.0, HEAD, &Text::new(13.5, theme::text()).w(600));
             if !items.is_empty() {
-                let t = Text::new(12.0, if hover { theme::text() } else { theme::muted() }).w(500).center();
+                let t = Text::label().color(if hover { theme::text() } else { theme::muted() }).center();
                 let cw = draw::measure("Clear all", &t) + 20.0;
                 clear = R::new(M + W - PAD - cw, by, cw, BUTTON);
                 c.card(clear, round::ROW, hover, 0.0);
@@ -388,7 +493,7 @@ fn render(a: &mut App) {
             // Do not disturb, beside it: nothing pops up while it is on, and everything still lands here.
             {
                 let col = if quiet { theme::on_accent() } else if dnd_hover { theme::text() } else { theme::muted() };
-                let t = Text::new(12.0, col).w(500);
+                let t = Text::label().color(col);
                 let tw = draw::measure("Do not disturb", &t);
                 let right = if items.is_empty() { M + W - PAD } else { clear.x - 6.0 };
                 dnd = R::new(right - tw - 36.0, by, tw + 36.0, BUTTON);
@@ -400,17 +505,20 @@ fn render(a: &mut App) {
                 c.icon(if quiet { icon::DND_F } else { icon::DND }, dnd.x + 15.0, dnd.cy(), 13.0, col, 1.8);
                 c.text("Do not disturb", dnd.x + 26.0, dnd.y, tw + 4.0, dnd.h, &t);
             }
+            let room = dnd.x - x0 - 12.0;
+            let title = if draw::measure("Notifications", &Text::title()) <= room { Text::title() } else { Text::strong() };
+            c.text("Notifications", x0 + 4.0, M, room, HEAD, &title);
             let top = M + HEAD;
             if items.is_empty() {
                 let cy = top + 30.0;
                 c.knob(M + W / 2.0, cy, 22.0, theme::fill(), None);
                 c.icon(icon::BELL, M + W / 2.0, cy, 20.0, theme::muted(), 1.7);
-                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::new(13.0, theme::text()).w(500).center());
+                c.text("No notifications", M, cy + 30.0, W, 20.0, &Text::body().center());
                 let sub = match access {
                     Some(Access::Allowed) | None => "You're all caught up.",
                     _ => "Hull can't read notifications: allow it under Settings › Privacy › Notifications.",
                 };
-                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::new(11.5, theme::muted()).center().wrap());
+                c.text(sub, M + 24.0, cy + 50.0, W - 48.0, 34.0, &Text::caption().center().wrap());
                 return;
             }
             c.scrolled(R::new(M, top, W, view), scroll, list_h - view - scroll, |c| {
@@ -423,7 +531,9 @@ fn render(a: &mut App) {
                         let over = hover_card == Some(it.id);
                         // Pushed aside by a finger, it fades as it goes.
                         let aside = carried.filter(|x| x.0 == it.id).map_or(0.0, |x| x.1);
-                        let x = R::new(r.right() - 30.0, r.cy() - 11.0, 22.0, 22.0);
+                        let step = it.step.as_ref().map(|s| (s, steps::place(s, r, BUTTON)));
+                        let right = step.as_ref().map_or(r.right(), |s| s.1.x);
+                        let x = R::new(right - 30.0, r.cy() - 11.0, 22.0, 22.0);
                         c.with_transform(1.0, 0.0, 0.0, aside, (1.0 - come) * 14.0, |c| c.veiled(come * (1.0 - aside.abs() / W).clamp(0.0, 1.0), |c| {
                             c.card(r, round::CARD, over, 0.0);
                             let pic = R::new(r.x + 10.0, r.cy() - PIC / 2.0, PIC, PIC);
@@ -433,20 +543,23 @@ fn render(a: &mut App) {
                                 c.knob(x.cx(), x.cy(), 11.0, theme::fill_hover().alpha(1.6), None);
                                 c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, theme::text_2(), 1.8);
                             }
+                            if let Some((s, b)) = &step {
+                                steps::draw(c, s, *b, over && hover_step);
+                            }
                             // Its title with the app's name at the end of that line, and under them one line of the rest.
                             let tx = pic.right() + 11.0;
-                            let end = if over || touched { x.x - 6.0 } else { r.right() - 12.0 };
-                            let at = Text::new(11.0, theme::muted());
-                            let aw = if over || touched || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
+                            let end = if over || touched { x.x - 6.0 } else { right - 12.0 };
+                            let at = Text::caption();
+                            let aw = if over || touched || step.is_some() || it.app.is_empty() { 0.0 } else { (draw::measure(&it.app, &at) + 1.0).min(110.0) };
                             let (ty, tall) = if it.body.is_empty() { (r.y, r.h) } else { (r.y + 6.0, 22.0) };
-                            c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::new(12.5, theme::text()).w(600));
+                            c.text(&it.title, tx, ty, end - tx - aw - if aw > 0.0 { 10.0 } else { 0.0 }, tall, &Text::strong());
                             if aw > 0.0 {
                                 c.text(&it.app, end - aw, ty, aw, tall, &at.right());
                             }
-                            c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::new(11.5, theme::muted()));
+                            c.text(it.body.lines().next().unwrap_or(""), tx, r.y + 24.5, end - tx, 22.0, &Text::detail());
                         }));
                         if y >= top - 1.0 {
-                            cards.push((r, super::touch::roomy(x), it.id));
+                            cards.push(Card { r, cross: super::touch::roomy(x), step: step.map(|s| s.1).unwrap_or_default(), id: it.id });
                         }
                     }
                     y += CARD + GAP;
@@ -458,7 +571,7 @@ fn render(a: &mut App) {
                 let ty = top + (view - th) * (scroll / (list_h - view));
                 let w = if dragging_bar { 5.0 } else { 3.0 };
                 bar = R::new(M + W - 9.0, ty, 8.0, th);
-                c.rrect(M + W - 4.5 - w / 2.0, ty + 2.0, w, th - 4.0, w / 2.0, if dragging_bar { theme::muted() } else { theme::faint() });
+                c.rrect(M + W - 4.5 - w / 2.0, ty + 2.0, w, th - 4.0, w / 2.0, if dragging_bar { theme::muted() } else { theme::pale() });
             }
         });
     });
@@ -487,7 +600,7 @@ fn render(a: &mut App) {
 fn card_at(x: i32, y: i32) -> Option<u32> {
     with_app(|a| {
         let (dx, dy) = a.notif.surf.dip(x, y);
-        a.notif.cards.iter().find(|c| c.0.contains(dx, dy)).map(|c| c.2)
+        a.notif.cards.iter().find(|c| c.r.contains(dx, dy)).map(|c| c.id)
     })
     .flatten()
 }
@@ -498,7 +611,7 @@ pub fn spots(a: &App) -> Vec<super::pad::Spot> {
     let spot = |r: R, what: &str| super::pad::Spot::new(n.panel, n.origin, n.surf.scale, r, &what);
     let end = M + HEAD + n.list.1 + 1.0;
     // It begins on the newest one.
-    let cards = n.cards.iter().filter(|c| c.0.bottom() <= end).map(|c| spot(c.0, &format!("card {}", c.2)));
+    let cards = n.cards.iter().filter(|c| c.r.bottom() <= end).map(|c| spot(c.r, &format!("card {}", c.id)));
     cards.chain([(n.dnd, "dnd"), (n.clear, "clear")].into_iter().filter(|b| b.0.w > 0.0).map(|b| spot(b.0, b.1))).collect()
 }
 
@@ -506,7 +619,7 @@ pub fn spots(a: &App) -> Vec<super::pad::Spot> {
 /// at `to` (places in the window, pixels).
 pub fn goes_on(a: &App, was: Option<(i32, i32)>, to: Option<(i32, i32)>, down: bool) -> bool {
     let n = &a.notif;
-    let card = |p: Option<(i32, i32)>| p.is_some_and(|p| n.cards.iter().any(|c| { let (x, y) = n.surf.dip(p.0, p.1); c.0.contains(x, y) }));
+    let card = |p: Option<(i32, i32)>| p.is_some_and(|p| n.cards.iter().any(|c| { let (x, y) = n.surf.dip(p.0, p.1); c.r.contains(x, y) }));
     let more = if down { n.scroll < n.list.0 - n.list.1 - 0.5 } else { n.scroll > 0.5 };
     more && card(was) && !card(to)
 }
@@ -605,9 +718,19 @@ pub fn what_opens(app_id: &str, app: &str, windows: &[(Option<String>, Option<St
 pub fn open(item: &Item) -> bool {
     // Hull's own.
     match item.app_id.as_str() {
-        "Hull.timer" | "Hull.agent" => return true,
+        // Seen: that is all there is to it.
+        "Hull.timer" | "Hull.agent" => {
+            take_out(item.id);
+            return true;
+        }
+        // Its call is still to be joined: it stays in the panel.
         "Hull.event" => {
+            close(false);
             super::calendar::open();
+            return true;
+        }
+        "Hull.limits" => {
+            super::quick::toggle_detail("limits");
             return true;
         }
         _ => {}
@@ -638,7 +761,7 @@ pub fn open(item: &Item) -> bool {
         None => false,
         Some(Ok(h)) => {
             // Of several, the one used last.
-            crate::sys::tasks::activate(super::taskbar::latest_of(h));
+            crate::sys::tasks::activate(super::taskbar::latest_of_app(h));
             true
         }
         Some(Err(Some(entry))) => {
@@ -669,12 +792,61 @@ fn done(item: &Item) {
 /// Windows' Snipping Tool: its notifications are about the screenshot just taken.
 const SNIPPING_TOOL: &str = "Microsoft.ScreenSketch_";
 
-/// A right click on a notification. A screenshot's opens the picture in Snipping Tool's editor (Snipping Tool alone when
-/// the picture was not saved); others do nothing: returns false.
-pub fn edit(item: &Item) -> bool {
-    if !item.app_id.starts_with(SNIPPING_TOOL) {
+const OPEN_PICTURE: u32 = 1;
+const KEEP_QUIET: u32 = 2;
+const SPEAK_AGAIN: u32 = 3;
+
+/// What a right click on a notification offers. `quiet`: its app is silenced already. Pure.
+fn choices(item: &Item, quiet: bool) -> Vec<Entry> {
+    let mut v = Vec::new();
+    if item.app_id.starts_with(SNIPPING_TOOL) {
+        v.push(Entry::item(OPEN_PICTURE, icon::PENCIL, "Open the picture"));
+    }
+    if item.sender().is_some() {
+        v.push(if quiet { Entry::item(SPEAK_AGAIN, icon::BELL, "Show its pop-ups again") } else { Entry::item(KEEP_QUIET, icon::DND, "Keep this app quiet") });
+    }
+    v
+}
+
+/// A right click on a notification, in its pop-up or in the panel: its menu, at the pointer. `opened` runs when what it is
+/// about has come up, `closed` however the menu closes (before that). False: there is nothing to offer.
+pub fn menu(item: Item, opened: impl FnOnce() + 'static, closed: impl FnOnce() + 'static) -> bool {
+    let rows = choices(&item, item.is_quiet());
+    if rows.is_empty() {
         return false;
     }
+    let mark = item.logo.clone().map(Mark::Logo).or_else(|| own_icon(&item.app_id).map(Mark::Icon));
+    let name = if item.app.is_empty() { util::file_name(item.sender().unwrap_or_default()).to_string() } else { item.app.clone() };
+    let (x, y) = gdi::pointer();
+    let pick = {
+        let name = name.clone();
+        move |what| match what {
+            OPEN_PICTURE => {
+                if edit(&item) {
+                    opened();
+                }
+            }
+            _ => keep_quiet(&item, &name, what == KEEP_QUIET),
+        }
+    };
+    menu::open((name, String::new(), mark), rows, menu::At::Point(x, y), pick, closed);
+    true
+}
+
+/// From now on this notification's app only reaches the panel, or its pop-ups show again.
+fn keep_quiet(item: &Item, name: &str, on: bool) {
+    let Some(id) = item.sender() else { return };
+    super::config::update(|c| super::quiet::set(c, id, name, on));
+    super::settings::refresh();
+    if on {
+        super::popup::drop_those(Item::is_quiet);
+    }
+    super::island::hint(if on { icon::DND } else { icon::BELL }, if on { format!("{name} is quiet now") } else { format!("{name} shows its pop-ups again") });
+}
+
+/// Opens a screenshot's picture in Snipping Tool's editor (Snipping Tool alone when the picture was not saved). False:
+/// nothing came up.
+fn edit(item: &Item) -> bool {
     let Some(file) = screenshot_of(item.when) else { return open(item) };
     match crate::sys::apps::open_uri(&editor_address(&file.to_string_lossy())) {
         Ok(()) => {
@@ -736,6 +908,13 @@ pub fn clear_all() {
     dismiss(None);
 }
 
+/// Takes one of Hull's own out of the panel (0: it is not in there).
+pub fn take_out(id: u32) {
+    if id != 0 {
+        dismiss(Some(id));
+    }
+}
+
 /// Dismisses one notification (`Some(id)`) or all: gone from the panel at once, and removed from Windows' list where it
 /// allows that.
 fn dismiss(one: Option<u32>) {
@@ -745,7 +924,7 @@ fn dismiss(one: Option<u32>) {
             Some(id) => vec![id],
             None => n.items.iter().map(|i| i.id).collect(),
         };
-        n.dismissed.extend(ids.iter().copied());
+        n.dismissed.extend(ids.iter().copied().filter(|id| !steps::is_ours(*id)));
         n.items.retain(|i| !ids.contains(&i.id));
         a.taskbar.toast_count = n.items.len();
         gdi::invalidate(n.panel);
@@ -754,7 +933,9 @@ fn dismiss(one: Option<u32>) {
         ids
     })
     .unwrap_or_default();
-    if SAMPLES.load(std::sync::atomic::Ordering::SeqCst) {
+    // Hull's own are nowhere else.
+    let ids: Vec<u32> = ids.into_iter().filter(|id| !steps::is_ours(*id)).collect();
+    if ids.is_empty() || SAMPLES.load(std::sync::atomic::Ordering::SeqCst) {
         return; // sample notifications: Windows' real list is never touched
     }
     super::spawn("hull-notify-clear", move || {
@@ -796,12 +977,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             let changed = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
                 let h = a.notif.clear.contains(dx, dy);
-                let card = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).map(|(_, _, id)| *id);
+                let on = a.notif.cards.iter().find(|c| c.r.contains(dx, dy)).copied();
+                let (card, step) = (on.map(|c| c.id), on.is_some_and(|c| c.step.contains(dx, dy)));
                 let d = a.notif.dnd.contains(dx, dy);
-                let c = h != a.notif.clear_hover || d != a.notif.dnd_hover || card != a.notif.hover_card;
+                let c = h != a.notif.clear_hover || d != a.notif.dnd_hover || (card, step) != (a.notif.hover_card, a.notif.hover_step);
                 a.notif.dnd_hover = d;
                 a.notif.clear_hover = h;
-                a.notif.hover_card = card;
+                (a.notif.hover_card, a.notif.hover_step) = (card, step);
                 c
             });
             if changed == Some(true) {
@@ -834,13 +1016,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             if scrolled {
                 return LRESULT(0);
             }
-            let (on_clear, card_x, card) = with_app(|a| {
+            let (on_clear, on_cross, on_step, card) = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
-                let x = a.notif.cards.iter().find(|(_, x, _)| x.contains(dx, dy)).map(|(_, _, id)| *id);
-                let card = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).and_then(|(_, _, id)| a.notif.items.iter().find(|i| i.id == *id).cloned());
-                (a.notif.clear.contains(dx, dy), x, card)
+                let on = a.notif.cards.iter().find(|c| c.r.contains(dx, dy));
+                let card = on.and_then(|c| a.notif.items.iter().find(|i| i.id == c.id).cloned());
+                (a.notif.clear.contains(dx, dy), on.is_some_and(|c| c.cross.contains(dx, dy)), on.is_some_and(|c| c.step.contains(dx, dy)), card)
             })
-            .unwrap_or((false, None, None));
+            .unwrap_or((false, false, false, None));
             let on_dnd = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
                 a.notif.dnd.contains(dx, dy)
@@ -852,10 +1034,14 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             }
             if on_clear {
                 dismiss(None);
-            } else if let Some(id) = card_x {
-                dismiss(Some(id));
             } else if let Some(it) = card {
-                open(&it);
+                if on_cross {
+                    dismiss(Some(it.id));
+                } else if on_step {
+                    steps::take(&it);
+                } else {
+                    open(&it);
+                }
             }
             LRESULT(0)
         }
@@ -863,12 +1049,18 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             let (x, y) = util::lparam_point(lparam);
             let card = with_app(|a| {
                 let (dx, dy) = a.notif.surf.dip(x, y);
-                let id = a.notif.cards.iter().find(|(r, _, _)| r.contains(dx, dy)).map(|c| c.2)?;
+                let id = a.notif.cards.iter().find(|c| c.r.contains(dx, dy))?.id;
                 a.notif.items.iter().find(|i| i.id == id).cloned()
             })
             .flatten();
             if let Some(it) = card {
-                edit(&it);
+                // Closed, the panel has the keyboard again, unless something else took it.
+                menu(it, || {}, || {
+                    let back = with_app(|a| (a.notif.pres.open && unsafe { GetForegroundWindow() } == a.menu.hwnd).then_some(a.notif.panel)).flatten();
+                    if let Some(h) = back {
+                        crate::sys::tasks::activate(h);
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -882,7 +1074,9 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             LRESULT(0)
         }
         WM_ACTIVATE => {
-            if util::loword(wparam.0) as u32 == WA_INACTIVE {
+            // Not for a menu opened from here.
+            let to = HWND(lparam.0 as *mut _);
+            if util::loword(wparam.0) as u32 == WA_INACTIVE && with_app(|a| a.menu.hwnd != to).unwrap_or(true) {
                 close(true);
             }
             LRESULT(0)
@@ -923,11 +1117,12 @@ mod tests {
 
     #[test]
     fn the_list_is_read_less_often_when_windows_tells() {
-        let s = |a, off, heard| pause(a, off, heard).as_secs();
-        assert!(s(Access::Allowed, false, false) < s(Access::Allowed, false, true));
-        assert!(s(Access::Allowed, true, false) > 60 && s(Access::Denied, true, false) > 60, "nobody is looking");
-        for a in [Access::Denied, Access::Unspecified, Access::Unavailable] {
-            assert!(s(a, false, true) <= 60, "access given later is noticed");
+        let s = |a, off, word| pause(a, off, word).as_secs();
+        assert!(s(Access::Allowed, false, Word::Nobody) < s(Access::Allowed, false, Word::Banner));
+        assert!(s(Access::Allowed, false, Word::Banner) < s(Access::Allowed, false, Word::Windows));
+        assert!(s(Access::Allowed, true, Word::Nobody) > 60 && s(Access::Denied, true, Word::Nobody) > 60, "nobody is looking");
+        for a in [Access::Allowed, Access::Denied, Access::Unspecified, Access::Unavailable] {
+            assert!(s(a, false, Word::Windows) <= 60, "access given or taken later is noticed");
         }
     }
 
@@ -939,8 +1134,34 @@ mod tests {
         assert!(!goes(10.0, 2000.0), "a tap that slid");
     }
 
+    #[test]
+    fn the_same_notifications_are_not_read_again() {
+        let t = |id, when| Toast { id, when, app: String::new(), title: String::new(), body: String::new(), logo: None, app_id: String::new() };
+        let list = [t(2, 20), t(1, 10)];
+        assert!(same_ones(&list, &[(1, 10), (2, 20)]), "in any order");
+        assert!(!same_ones(&list, &[(1, 10)]), "one went");
+        assert!(!same_ones(&list, &[(1, 10), (3, 30)]), "another one");
+        assert!(!same_ones(&list, &[(1, 10), (2, 30)]), "the same number again, for a new one");
+        assert!(same_ones(&[], &[]));
+    }
+
     fn entry(name: &str, target: Target) -> Entry {
         Entry { name: name.into(), target, is_app: true, link: None }
+    }
+
+    #[test]
+    fn what_a_right_click_offers() {
+        let of = |app_id: &str, exe: &str, quiet| {
+            let item = Item { app_id: app_id.into(), exe: exe.into(), ..Default::default() };
+            choices(&item, quiet).into_iter().map(|e| if let menu::Entry::Item { id, .. } = e { id } else { 0 }).collect::<Vec<_>>()
+        };
+        assert_eq!(of("Microsoft.ScreenSketch_8wekyb3d8bbwe!App", "", false), [OPEN_PICTURE, KEEP_QUIET], "the picture first");
+        assert_eq!(of("Studio.App_abc!App", "", false), [KEEP_QUIET]);
+        assert_eq!(of("Studio.App_abc!App", "", true), [SPEAK_AGAIN]);
+        assert_eq!(of("", r"C:\Apps\tray.exe", false), [KEEP_QUIET], "a balloon, by its program");
+        for own in ["Hull.timer", "Hull.event", "Hull.agent", "Hull.code", ""] {
+            assert!(of(own, "", false).is_empty(), "{own}: asked for, or nobody to silence");
+        }
     }
 
     #[test]

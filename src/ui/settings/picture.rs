@@ -63,6 +63,10 @@ fn zone_bits(c: &Config, z: usize) -> Vec<Bit> {
     let n = c.zone(z).len();
     let mut v = Vec::new();
     for i in 0..n {
+        // Switched off, the start button is nowhere.
+        if c.start_button == "none" && c.zone(z)[i] == "start" {
+            continue;
+        }
         v.push(Bit::Gap(z, i));
         v.push(Bit::Tile(Part::Item(z, i)));
     }
@@ -156,7 +160,8 @@ pub fn picture(c: &Config, frame: R) -> Picture {
         }
     };
     let mut main = zone_bits(c, 3);
-    if c.start_button != "none" {
+    // Beside the apps, unless it is one of the items.
+    if c.start_by_apps() {
         main.push(Bit::Tile(Part::Start));
     }
     if c.dock_apps {
@@ -200,6 +205,34 @@ mod tests {
     const F: R = R { x: 100.0, y: 50.0, w: 600.0, h: 230.0 };
 
     #[test]
+    fn the_start_button_is_beside_the_apps_until_it_is_an_item() {
+        let mut c = Config::default();
+        assert!(picture(&c, F).dock.tiles.iter().any(|t| t.part == Part::Start));
+        c.place_item("start", Some((0, 0)));
+        let p = picture(&c, F);
+        assert!(!p.dock.tiles.iter().any(|t| t.part == Part::Start), "not twice");
+        assert!(p.bar.tiles.iter().any(|t| t.part == Part::Item(0, 0)), "on the top bar's left");
+        // With nothing else on the dock, the dock holds nothing: the button is on the bar.
+        c.dock_apps = false;
+        assert!(c.dock_is_empty());
+        c.place_item("start", None);
+        assert!(!c.dock_is_empty(), "back beside where the apps would be");
+        // Switched off, it is no item either: a bar or a dock with nothing else on it is empty.
+        for z in 0..crate::ui::config::ZONE_COUNT {
+            let mut c = Config { start_button: "none".into(), dock_apps: false, ..Config::default() };
+            for i in crate::ui::config::BAR_ITEMS {
+                c.place_item(i.0, None);
+            }
+            c.place_item("start", Some((z, 0)));
+            assert!(c.bar_is_empty() && c.dock_is_empty(), "zone {z}");
+            let p = picture(&c, F);
+            assert!(p.bar.tiles.is_empty() && p.dock.tiles.is_empty(), "zone {z}");
+            c.start_button = "windows".into();
+            assert_eq!((c.bar_is_empty(), c.dock_is_empty()), (z > 2, z <= 2), "zone {z}");
+        }
+    }
+
+    #[test]
     fn everything_fits_inside() {
         let mut c = Config::default();
         // Every item on one zone, on each edge in turn.
@@ -209,7 +242,7 @@ mod tests {
                 c.place_item(i.0, Some((z, usize::MAX)));
             }
             let p = picture(&c, F);
-            assert_eq!(p.dock.tiles.len(), crate::ui::config::BAR_ITEMS.len() + 2, "every item, the start button and the apps");
+            assert_eq!(p.dock.tiles.len(), crate::ui::config::BAR_ITEMS.len() + 1, "every item (the start button is one of them here) and the apps");
             if e.vertical() {
                 continue; // Smallest tiles: it may run over, along its edge only.
             }

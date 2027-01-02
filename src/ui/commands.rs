@@ -361,13 +361,20 @@ fn to_desktop(fg: HWND, to: usize) {
     });
 }
 
-/// Lets go of a USB drive and says how it went.
+/// Lets go of a USB drive and says how it went: in the control centre, where it was asked for there, and on the island.
 pub fn eject(d: sys::eject::Drive) {
+    super::extras::letting_go(d.number, super::extras::LettingGo::Asked);
     super::spawn("hull-eject", move || {
         let r = sys::eject::eject(&d);
         super::ui_call(move || match r {
-            Ok(()) => super::island::hint(icon::USB, format!("{} can be unplugged", d.label())),
-            Err(e) => super::island::hint(icon::WARN, e),
+            Ok(()) => {
+                super::extras::letting_go(d.number, super::extras::LettingGo::Done);
+                super::island::hint(icon::USB, format!("{} can be unplugged", d.label()));
+            }
+            Err(e) => {
+                super::extras::letting_go(d.number, super::extras::LettingGo::Not(super::extras::without_name(&e, &d.label())));
+                super::island::hint(icon::WARN, e);
+            }
         });
     });
 }
