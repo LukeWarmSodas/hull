@@ -138,7 +138,7 @@ fn size(g: &Ghost) -> (f32, f32) {
 }
 
 fn label_t() -> Text {
-    Text::new(12.5, theme::text()).w(600)
+    Text::strong()
 }
 
 fn render(a: &mut App) {

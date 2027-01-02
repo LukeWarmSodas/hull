@@ -469,7 +469,7 @@ fn render(a: &mut App) {
                 // The × only where the pointer is, so a row of windows reads as their names.
                 let close = one || on;
                 let col = if one || on || wins[i] == front { theme::text() } else { theme::text_2() };
-                c.text(&titles[i], tx, cell.y + 4.0, cell.right() - if close { 36.0 } else { 10.0 } - tx, 26.0, &Text::new(12.5, col).w(if wins[i] == front { 600 } else { 500 }));
+                c.text(&titles[i], tx, cell.y + 4.0, cell.right() - if close { 36.0 } else { 10.0 } - tx, 26.0, &Text::body().selected(wins[i] == front).color(col));
                 if close {
                     let x = close_at(*cell);
                     if on_close {
@@ -481,7 +481,7 @@ fn render(a: &mut App) {
                 let pic = pic(*cell);
                 c.rrect(pic.x, pic.y, pic.w, pic.h, round::CHIP, theme::fill());
                 if bare[i] {
-                    c.text("Minimized", pic.x, pic.y, pic.w, pic.h, &Text::new(12.0, theme::muted()).center());
+                    c.text("Minimized", pic.x, pic.y, pic.w, pic.h, &Text::detail().center());
                 }
             }
         });

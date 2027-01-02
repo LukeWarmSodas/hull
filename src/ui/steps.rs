@@ -52,7 +52,7 @@ pub fn place(s: &Step, r: R, high: f32) -> R {
 }
 
 fn text(hot: bool) -> Text {
-    Text::new(12.0, if hot { theme::text() } else { theme::text_2() }).w(500).center()
+    Text::label().color(if hot { theme::text() } else { theme::text_2() }).center()
 }
 
 pub fn draw(c: &mut draw::Canvas, s: &Step, r: R, hot: bool) {

@@ -311,14 +311,14 @@ fn render(a: &mut App) {
             }
             cv.image(img, r, round::CHIP, 1.0);
             let x = well.right() + 14.0;
-            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::new(13.0, theme::text()).w(600));
-            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::new(11.5, theme::muted()).num());
+            cv.text("Screenshot", x, M + 11.0, 120.0, 20.0, &Text::strong());
+            cv.text(&format!("{} × {}", size.0, size.1), x, M + 27.0, 120.0, 22.0, &Text::caption().num());
             for (i, (h, ic)) in [(Hit::Draw, icon::PENCIL), (Hit::Save, icon::SAVE)].into_iter().enumerate() {
                 let b = R::new(x + i as f32 * 38.0, M + H - PAD - 32.0, 32.0, 32.0);
                 button(cv, b, ic, hover == Some(h));
                 hits.push((b, h));
             }
-            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::new(11.0, theme::muted()));
+            cv.text("Drag it anywhere", x + 80.0, M + H - PAD - 32.0, W - (x + 80.0 - M) - 6.0, 32.0, &Text::caption());
             draw_close(cv, hover, &mut hits);
         });
     });
@@ -361,15 +361,15 @@ fn draw_files(cv: &mut Canvas, pic: Option<&(Arc<Image>, bool)>, name: &str, siz
         }
     }
     let x = well.right() + 14.0;
-    let t = Text::new(13.0, theme::text()).w(600);
+    let t = Text::strong();
     let w = M + W - 44.0 - x;
     cv.text(&shortened(name, w, |s| draw::measure(s, &t)), x, M + 11.0, w + 2.0, 20.0, &t);
-    cv.text(size, x, M + 27.0, w, 22.0, &Text::new(11.5, theme::muted()).num());
+    cv.text(size, x, M + 27.0, w, 22.0, &Text::caption().num());
     let b = R::new(x, M + H - PAD - 32.0, 32.0, 32.0);
     button(cv, b, icon::FOLDER, hover == Some(Hit::Folder));
     hits.push((b, Hit::Folder));
     let say = if several { "Drag them anywhere" } else { "Click to open, or drag it" };
-    cv.text(say, x + 42.0, b.y, M + W - 8.0 - (x + 42.0), 32.0, &Text::new(11.0, theme::muted()));
+    cv.text(say, x + 42.0, b.y, M + W - 8.0 - (x + 42.0), 32.0, &Text::caption());
     draw_close(cv, hover, hits);
 }
 

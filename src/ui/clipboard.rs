@@ -722,7 +722,7 @@ fn lay_out(c: &mut Clip, w: f32) {
         return;
     }
     let q = look::lower(c.query.trim());
-    let t = if kind == Kind::Code { Text::new(12.5, theme::text()).mono() } else { Text::new(13.5, theme::text()) };
+    let t = if kind == Kind::Code { Text::body().mono() } else { Text::body() };
     let blocks: Vec<Block> = look::pieces(&text).into_iter().filter_map(|p| draw::block(p, &t, w, &look::found(p, &q))).collect();
     // The first place the search found, to go to.
     let (mut h, mut first) = (0.0, None);
@@ -791,7 +791,7 @@ fn button(c: &mut Canvas, label: &str, r: R, hot: bool, danger: bool) {
     } else {
         c.card(r, round::ROW, hot, 0.0);
     }
-    c.text(label, r.x, r.y, r.w, r.h, &Text::new(12.5, ink).w(500).center());
+    c.text(label, r.x, r.y, r.w, r.h, &Text::body().color(ink).center());
 }
 
 // -------------------------------------------------------------------------------------------------------------- drawing
@@ -837,7 +837,7 @@ fn render(a: &mut App) {
                 for (k, i) in view.iter().enumerate().filter(|_| on) {
                     let y = list.y + row_y(k, pins) - sc;
                     if pins > 0 && (k == 0 || k == pins) {
-                        cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + EDGE + 8.0, y - TITLE, 120.0, TITLE, &Text::new(11.5, theme::muted()).w(600));
+                        cv.text(if k < pins { "Pinned" } else { "Recent" }, list.x + EDGE + 8.0, y - TITLE, 120.0, TITLE, &Text::label().selected(true).color(theme::text_2()));
                     }
                     if y + ROW > list.y && y < list.bottom() {
                         let e = &items[*i];
@@ -887,8 +887,8 @@ fn render(a: &mut App) {
                         ("Nothing found", "Try other words, or \"picture\" for pictures.")
                     };
                     cv.icon(icon::CLIPBOARD, side.cx(), side.cy() - 34.0, 28.0, theme::pale(), 1.4);
-                    cv.text(say, side.x + 20.0, side.cy() - 6.0, side.w - 40.0, 22.0, &Text::new(14.0, theme::text_2()).w(500).center());
-                    cv.text(more, side.x + 20.0, side.cy() + 16.0, side.w - 40.0, 20.0, &Text::new(12.5, theme::muted()).center());
+                    cv.text(say, side.x + 20.0, side.cy() - 6.0, side.w - 40.0, 22.0, &Text::body().color(theme::text_2()).center());
+                    cv.text(more, side.x + 20.0, side.cy() + 16.0, side.w - 40.0, 20.0, &Text::detail().center());
                 }
             }
             foot(cv, h, chosen.as_ref());
@@ -910,7 +910,7 @@ fn render(a: &mut App) {
 fn head(cv: &mut Canvas, query: &str, caret: bool, end: f32) {
     let cy = M + HEAD / 2.0;
     cv.icon(icon::CLIPBOARD, M + EDGE + 21.0, cy, 18.0, theme::muted(), 1.7);
-    let t = Text::new(15.0, theme::text());
+    let t = Text::field();
     let tx = M + EDGE + 44.0;
     let tw = (end - tx).max(0.0);
     if query.is_empty() {
@@ -931,14 +931,14 @@ fn clear_button(cv: &mut Canvas, w: f32, hover: Option<Hit>, hits: &mut Vec<(R, 
     if on {
         cv.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_hover());
     }
-    cv.text("Clear", r.x, r.y, r.w, r.h, &Text::new(12.5, if on { theme::text() } else { theme::muted() }).center().w(500));
+    cv.text("Clear", r.x, r.y, r.w, r.h, &Text::body().color(if on { theme::text() } else { theme::muted() }).center());
     hits.push((r, Hit::Clear));
 }
 
 /// All, or one kind alone, in a row that ends at `right`. Returns where it begins.
 fn kinds(cv: &mut Canvas, right: f32, only: Only, hover: Option<Hit>, hits: &mut Vec<(R, Hit)>) -> f32 {
-    let t = Text::new(12.0, theme::muted()).center();
-    let wide = Only::EACH.map(|o| draw::measure(o.name(), &t.w(600)) + 20.0);
+    let t = Text::detail().center();
+    let wide = Only::EACH.map(|o| draw::measure(o.name(), &t.selected(true)) + 20.0);
     let all = R::new(right - wide.iter().sum::<f32>() - 6.0, M + HEAD / 2.0 - 15.0, wide.iter().sum::<f32>() + 6.0, 30.0);
     cv.card(all, round::ROW, false, 0.0);
     let mut x = all.x + 3.0;
@@ -948,7 +948,7 @@ fn kinds(cv: &mut Canvas, right: f32, only: Only, hover: Option<Hit>, hits: &mut
         if on || hot {
             cv.rrect(r.x, r.y, r.w, r.h, round::CHIP, if on { theme::fill_sel().alpha(1.5) } else { theme::fill() });
         }
-        cv.text(o.name(), r.x, r.y, r.w, r.h, &t.color(if on || hot { theme::text() } else { theme::muted() }).w(if on { 600 } else { 500 }));
+        cv.text(o.name(), r.x, r.y, r.w, r.h, &t.color(if on || hot { theme::text() } else { theme::muted() }).selected(on));
         hits.push((r, Hit::Kind(o)));
         x += w;
     }
@@ -966,7 +966,7 @@ fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, 
         let x = b.right() + 10.0;
         let line = look::line(e, q);
         let marks = if e.body.text().is_some() { look::found(&line, q) } else { Vec::new() };
-        cv.text_marked(&line, x, r.y, r.right() - x - if on { 70.0 } else { 10.0 }, r.h, &Text::new(13.0, theme::text()), &marks);
+        cv.text_marked(&line, x, r.y, r.right() - x - if on { 70.0 } else { 10.0 }, r.h, &Text::body(), &marks);
     });
     hits.push((r, Hit::Row(e.id)));
     if !on {
@@ -1001,12 +1001,12 @@ fn files_shown(cv: &mut Canvas, side: R, paths: &[String], there: Option<&[bool]
             cv.veiled(if gone { 0.5 } else { 1.0 }, |cv| file_icon(cv, b, p));
             let (x, w) = (b.right() + 12.0, r.right() - b.right() - 12.0);
             let marks = if q.contains('\\') { Vec::new() } else { look::found(name, q) };
-            cv.text_marked(name, x, r.y + 5.0, w, 20.0, &Text::new(13.0, if gone { theme::muted() } else { theme::text() }), &marks);
-            cv.text(if gone { "Not there any more" } else { folder }, x, r.y + 23.0, w, 17.0, &Text::new(11.5, theme::muted()));
+            cv.text_marked(name, x, r.y + 5.0, w, 20.0, &Text::body().color(if gone { theme::muted() } else { theme::text() }), &marks);
+            cv.text(if gone { "Not there any more" } else { folder }, x, r.y + 23.0, w, 17.0, &Text::caption());
         }
         if paths.len() > FILES {
             let y = side.y + PAD * 2.0 + FILES as f32 * FILE - sc;
-            cv.text(&format!("and {} more", look::thousands(paths.len() - FILES)), side.x + 58.0, y, side.w - 78.0, FILE, &Text::new(12.5, theme::muted()));
+            cv.text(&format!("and {} more", look::thousands(paths.len() - FILES)), side.x + 58.0, y, side.w - 78.0, FILE, &Text::detail());
         }
     });
     scroll_bar(cv, side.right() - 7.5, side.y + 12.0, side.h - 12.0, all - 12.0, sc);
@@ -1064,7 +1064,7 @@ fn about(cv: &mut Canvas, r: R, e: &Entry, hover: Option<Hit>, hits: &mut Vec<(R
         hits.push((b, hit));
         right = b.x - 10.0;
     }
-    cv.text(&look::about(e, k), r.x + 20.0, r.y, right - r.x - 20.0, r.h, &Text::new(12.0, theme::muted()).num());
+    cv.text(&look::about(e, k), r.x + 20.0, r.y, right - r.x - 20.0, r.h, &Text::detail().num());
 }
 
 /// The keys, for what is chosen.
@@ -1111,8 +1111,8 @@ fn question(cv: &mut Canvas, w: f32, h: f32, ask: Ask, items: &[Entry], hover: O
     hits.push((R::new(M, M, w, h), Hit::Veil));
     let r = R::new(M + w / 2.0 - 170.0, M + h / 2.0 - 72.0, 340.0, 144.0);
     cv.panel(r.x, r.y, r.w, r.h, round::SMALL);
-    cv.text(&title, r.x + 20.0, r.y + 18.0, r.w - 40.0, 24.0, &Text::new(15.0, theme::text()).w(600));
-    cv.text(say, r.x + 20.0, r.y + 44.0, r.w - 40.0, 22.0, &Text::new(12.5, theme::muted()));
+    cv.text(&title, r.x + 20.0, r.y + 18.0, r.w - 40.0, 24.0, &Text::title());
+    cv.text(say, r.x + 20.0, r.y + 44.0, r.w - 40.0, 22.0, &Text::detail());
     let bw = (r.w - 48.0) / 2.0;
     let (no, go) = (R::new(r.x + 20.0, r.bottom() - 54.0, bw, 34.0), R::new(r.x + 28.0 + bw, r.bottom() - 54.0, bw, 34.0));
     button(cv, "Cancel", no, hover == Some(Hit::No), false);

@@ -215,11 +215,11 @@ fn section(h: f32, i: usize) -> f32 {
 }
 
 fn chip_text() -> Text {
-    Text::new(12.5, theme::text()).w(500)
+    Text::body()
 }
 
 fn seg_text() -> Text {
-    Text::new(12.0, theme::text()).w(600)
+    Text::label().selected(true)
 }
 
 fn seg_width(opts: &[&str]) -> f32 {
@@ -231,12 +231,12 @@ fn button_width(label: &str) -> f32 {
 }
 
 fn name_text() -> Text {
-    Text::new(13.5, theme::text()).w(500)
+    Text::body()
 }
 
 /// What a group of rows is called, above its card.
 fn head_text() -> Text {
-    Text::new(12.5, theme::muted()).w(600)
+    Text::strong().color(theme::text_2())
 }
 
 /// A setting or something like it, which lies on a card with the ones beside it.
@@ -302,7 +302,7 @@ impl Page<'_> {
                 c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill_sel());
             }
             c.icon(ic, r.x + 20.0, r.cy(), 15.0, if on { theme::accent().lerp(theme::text(), 0.25) } else { theme::muted() }, 1.7);
-            c.text(name, r.x + 38.0, r.y, r.w - 44.0, r.h, &Text::new(13.0, theme::text()).w(if on { 600 } else { 400 }));
+            c.text(name, r.x + 38.0, r.y, r.w - 44.0, r.h, &Text::body().selected(on));
             self.add(r, Ctl::Section(i));
         }
         if M + h - 44.0 <= y + step {
@@ -313,7 +313,7 @@ impl Page<'_> {
         } else {
             let y = M + h - 40.0;
             c.app_mark(R::new(M + 20.0, y, 20.0, 20.0));
-            c.text(&format!("Hull {}", env!("CARGO_PKG_VERSION")), M + 48.0, y, 120.0, 20.0, &Text::new(12.0, theme::muted()));
+            c.text(&format!("Hull {}", env!("CARGO_PKG_VERSION")), M + 48.0, y, 120.0, 20.0, &Text::detail());
         }
     }
 
@@ -329,8 +329,8 @@ impl Page<'_> {
             c.card(r, round::ROW, live && self.hot(Ctl::Update), 0.0);
             c.app_mark(R::new(r.x + 10.0, r.cy() - 11.0, 22.0, 22.0));
             let x = r.x + 42.0;
-            c.text(&title, x, r.y + 4.0, r.right() - x - 6.0, 17.0, &Text::new(12.5, theme::text()).w(600));
-            c.text(sub, x, r.y + 20.0, r.right() - x - 6.0, 15.0, &Text::new(11.0, theme::muted()));
+            c.text(&title, x, r.y + 4.0, r.right() - x - 6.0, 17.0, &Text::strong());
+            c.text(sub, x, r.y + 20.0, r.right() - x - 6.0, 15.0, &Text::caption());
         });
         if live {
             self.add(r, Ctl::Update);
@@ -347,7 +347,7 @@ impl Page<'_> {
         // What can be done now, and nothing else: undo after a change, reset on a page that has changes.
         let mut quiet = |p: &mut Self, label: &str, ic: &'static str, ctl: Ctl| {
             let hot = p.hot(ctl);
-            let t = Text::new(12.5, if hot { theme::text() } else { theme::muted() }).w(500);
+            let t = Text::body().color(if hot { theme::text() } else { theme::muted() });
             let bw = draw::measure(label, &t) + 40.0;
             let r = R::new(right - bw, cr.y, bw, 30.0);
             if hot {
@@ -372,7 +372,7 @@ impl Page<'_> {
         }
         self.add(cr, Ctl::Close);
         let title = if finding { "Search" } else { PAGES[self.s.page].1 };
-        c.text(title, self.cx, M + 14.0, (right - self.cx - 8.0).max(40.0), 30.0, &Text::new(20.0, theme::text()).w(600));
+        c.text(title, self.cx, M + 14.0, (right - self.cx - 8.0).max(40.0), 30.0, &Text::page_title());
     }
 
     /// A card of its own under the page, as wide as the page's.
@@ -380,7 +380,7 @@ impl Page<'_> {
         let r = self.wide(r.y + 2.0, r.h - 16.0);
         c.card(r, round::CARD, false, 1.0);
         let bw = button_width("Restart now");
-        c.text("Restart Hull to apply your changes.", self.cx, r.y, r.w - bw - PAD * 3.0, r.h, &Text::new(13.0, theme::text()));
+        c.text("Restart Hull to apply your changes.", self.cx, r.y, r.w - bw - PAD * 3.0, r.h, &Text::body());
         self.button(c, R::new(r.right() - 6.0 - bw, r.cy() - 15.0, bw, 30.0), "Restart now", Ctl::Restart, true);
     }
 
@@ -425,7 +425,7 @@ impl Page<'_> {
             } else if self.hot(ctl(j)) {
                 c.rrect(sr.x, sr.y, sr.w, sr.h, round::CHIP, theme::fill());
             }
-            c.text(o, sr.x, sr.y, sr.w, sr.h, &Text::new(12.0, if on || self.hot(ctl(j)) { theme::text() } else { theme::muted() }).w(if on { 600 } else { 500 }).center());
+            c.text(o, sr.x, sr.y, sr.w, sr.h, &Text::label().selected(on).color(if on || self.hot(ctl(j)) { theme::text() } else { theme::muted() }).center());
             self.hits.push((sr, ctl(j)));
             if on {
                 self.stops.push((sr, ctl(j)));
@@ -436,7 +436,7 @@ impl Page<'_> {
 
     /// What a field holds, or `empty`; while typing, its end stays in sight, with the caret after it.
     fn field_text(&self, c: &mut Canvas, r: R, value: &str, empty: &str, typing: bool, mono: bool) {
-        let t = |col: Color| if mono { Text::new(12.5, col).mono() } else { Text::new(13.0, col) };
+        let t = |col: Color| if mono { Text::body().color(col).mono() } else { Text::body().color(col) };
         c.push_clip(r);
         let w = if value.is_empty() { 0.0 } else { draw::measure(value, &t(theme::text())) };
         let x = if typing { r.x - (w + 4.0 - r.w).max(0.0) } else { r.x };
@@ -517,7 +517,7 @@ impl Page<'_> {
     fn rows(&mut self, c: &mut Canvas, list: &[Row], top: f32) -> f32 {
         let mut y = top;
         if list.is_empty() {
-            let t = Text::new(13.5, theme::text()).wrap();
+            let t = Text::body().wrap();
             c.text("No setting matches. Try another word, such as “hide”, “corners” or “trackpad”.", self.cx, y + 6.0, self.cw, 44.0, &t);
             return y + 50.0;
         }
@@ -558,7 +558,7 @@ impl Page<'_> {
                 }
                 Row::Warn(t, label, key) => self.warn(c, t, label, key, y),
                 Row::Note(t) => {
-                    let f = Text::new(12.5, theme::muted()).wrap();
+                    let f = Text::detail().wrap();
                     let h = height(t, &f, self.cw);
                     c.text(t, self.cx, y, self.cw, h + 2.0, &f);
                     y + h + 8.0
@@ -627,8 +627,8 @@ impl Page<'_> {
             x -= if i > 0 { 6.0 } else { 12.0 };
         }
         let w = x - tile.right() - 12.0;
-        c.text(title, tile.right() + 12.0, cy - 19.0, w, 20.0, &Text::new(13.5, theme::text()).w(500));
-        c.text(sub, tile.right() + 12.0, cy + 1.0, w, 18.0, &Text::new(12.0, theme::muted()).num());
+        c.text(title, tile.right() + 12.0, cy - 19.0, w, 20.0, &Text::body());
+        c.text(sub, tile.right() + 12.0, cy + 1.0, w, 18.0, &Text::detail().num());
         y + ACCOUNT
     }
 
@@ -648,7 +648,7 @@ impl Page<'_> {
     }
 
     fn warn(&mut self, c: &mut Canvas, t: &str, label: &str, key: &'static str, y: f32) -> f32 {
-        let f = Text::new(12.5, theme::text()).wrap();
+        let f = Text::body().wrap();
         let bw = button_width(label);
         let tw = self.cw + PAD * 2.0 - 62.0 - bw;
         let h = (height(t, &f, tw) + 18.0).max(42.0);
@@ -669,7 +669,7 @@ impl Page<'_> {
         const GAP: f32 = 8.0;
         const EDGE: f32 = 8.0;
         let about = looks::current(self.cfg).map(|l| l.about).unwrap_or("This one is your own mix. A theme sets the colours, fonts and corners together.");
-        let t = Text::new(12.5, theme::muted()).wrap();
+        let t = Text::detail().wrap();
         let ah = height(about, &t, self.cw);
         let (lines, all) = (LOOKS.len().div_ceil(n) as f32, self.wide(y, 0.0));
         let (gw, gh) = ((all.w - EDGE * 2.0 - GAP * (n - 1) as f32) / n as f32, 80.0);
@@ -693,8 +693,7 @@ impl Page<'_> {
                 } else if hot {
                     c.rrect(r.x, r.y, r.w, r.h, round::ROW, fg.alpha(0.07));
                 }
-                let font = if l.font.is_empty() { "Segoe UI Variable Text" } else { l.font };
-                c.text_in(font, l.name, r.x + 12.0, r.y + 20.0, r.w - if chosen { 34.0 } else { 18.0 }, 13.0, 600, fg);
+                c.text_in(l.font, l.name, r.x + 12.0, r.y + 20.0, r.w - if chosen { 34.0 } else { 18.0 }, Text::strong().color(fg));
                 // Its dock: a tile that is on, others, and the dot of one that runs.
                 let d = R::new(r.x + 12.0, r.bottom() - 34.0, 68.0, 22.0);
                 c.rrect(d.x, d.y, d.w, d.h, round::CHIP, fg.alpha(0.12));
@@ -751,7 +750,7 @@ impl Page<'_> {
                 let lit = self.hot(Ctl::Info(what)) || (self.s.help && self.s.focus.and_then(what_of) == Some(what));
                 let col = if lit { theme::text() } else { theme::muted() };
                 c.knob(r.cx(), r.cy(), 7.5, if lit { theme::fill_sel().alpha(1.5) } else { theme::fill() }, None);
-                c.text("i", r.x, r.y, r.w, r.h, &Text::new(10.5, col).w(600).center());
+                c.text("i", r.x, r.y, r.w, r.h, &Text::caption().selected(true).color(col).center());
                 if lit {
                     self.tip = Some((r, s.info.clone()));
                 }
@@ -780,7 +779,7 @@ impl Page<'_> {
         let ctl = Ctl::Reset(what);
         let r = R::new(x, cy - 11.0, 22.0, 22.0);
         if self.hot(ctl) {
-            let t = Text::new(12.0, theme::text()).w(500);
+            let t = Text::label();
             c.icon(icon::RESET, r.cx(), r.cy(), 12.0, theme::text(), 1.8);
             c.text("Reset", r.right(), r.y, 60.0, r.h, &t);
         } else {
@@ -816,7 +815,7 @@ impl Page<'_> {
                 let size = if self.hot(ctl) || self.down(ctl) { 9.0 } else { 8.0 };
                 c.knob(t.x + t.w * k, cy, size, theme::text(), None);
                 let label = if v == 0 { "Off".to_string() } else { format!("{v}%") };
-                c.text(&label, r.x, t.y, 38.0, t.h, &Text::new(12.0, theme::muted()).num().right());
+                c.text(&label, r.x, t.y, 38.0, t.h, &Text::detail().num().right());
                 self.add(t, ctl);
             }
             Kind::Colour => {
@@ -825,9 +824,9 @@ impl Page<'_> {
                 c.card(r, round::ROW, self.hot(ctl) || open, 0.0);
                 c.rrect(r.x + 8.0, cy - 9.0, 18.0, 18.0, 5.0, hex(model::colour_value(cfg, key), 1.0));
                 if key == "icon_color" && cfg.icon_color.is_none() {
-                    c.text("The accent", r.x + 36.0, r.y, r.w - 60.0, r.h, &Text::new(12.5, theme::text()));
+                    c.text("The accent", r.x + 36.0, r.y, r.w - 60.0, r.h, &Text::body());
                 } else {
-                    c.text(&model::field_value(cfg, key), r.x + 36.0, r.y, r.w - 60.0, r.h, &Text::new(12.5, theme::text()).mono());
+                    c.text(&model::field_value(cfg, key), r.x + 36.0, r.y, r.w - 60.0, r.h, &Text::body().mono());
                 }
                 self.chevron(c, r, open);
                 self.add(r, ctl);
@@ -838,7 +837,7 @@ impl Page<'_> {
                 c.card(r, round::ROW, self.hot(ctl) || open, 0.0);
                 let name = model::field_value(cfg, key);
                 let name = if name.is_empty() { draw::own_font(key != "font").to_string() } else { name };
-                c.text_in(&name, &name, r.x + 13.0, r.cy(), r.w - 44.0, 13.5, 400, theme::text());
+                c.text_in(&name, &name, r.x + 13.0, r.cy(), r.w - 44.0, Text::body());
                 self.chevron(c, r, open);
                 self.add(r, ctl);
             }
@@ -927,7 +926,7 @@ impl Page<'_> {
             let mut px = x;
             let mut py = y + 46.0;
             for (j, (name, bg, fg)) in BACKDROPS.iter().enumerate() {
-                let t = Text::new(12.5, hex(*fg, 1.0)).w(500).center();
+                let t = Text::body().color(hex(*fg, 1.0)).center();
                 let pw = draw::measure(name, &t) + 24.0;
                 if px + pw > x + w && px > x {
                     (px, py) = (x, py + 36.0);
@@ -946,7 +945,7 @@ impl Page<'_> {
             }
             let hard = colour::contrast(self.cfg.background, self.cfg.foreground) < 4.5;
             let (say, col) = if hard { ("Text is hard to read on this background.", amber()) } else { ("Each sets the background and the text together.", theme::muted()) };
-            c.text(say, x, py + 36.0, w, 36.0, &Text::new(12.0, col).wrap());
+            c.text(say, x, py + 36.0, w, 36.0, &Text::label().color(col).wrap());
         } else {
             let mut px = x;
             let mut py = y + 46.0;
@@ -1012,7 +1011,7 @@ impl Page<'_> {
         self.list = Some(y);
         let mut over: Vec<(R, Ctl)> = Vec::new();
         if found.is_empty() {
-            c.text("No installed font has that in its name.", view.x + 10.0, view.y + 8.0, view.w - 20.0, 40.0, &Text::new(12.5, theme::muted()).wrap());
+            c.text("No installed font has that in its name.", view.x + 10.0, view.y + 8.0, view.w - 20.0, 40.0, &Text::detail().wrap());
         }
         let now = model::field_value(self.cfg, l.key);
         let first = (y / LINE) as usize;
@@ -1024,11 +1023,11 @@ impl Page<'_> {
                 }
                 let name = f.map(|i| self.s.fonts[i].as_str()).unwrap_or(draw::own_font(l.key != "font"));
                 let on = if f.is_some() { now.eq_ignore_ascii_case(name) } else { now.is_empty() };
-                c.text_in(name, name, o.x + 10.0, o.cy(), o.w - 44.0, 14.5, 400, theme::text());
+                c.text_in(name, name, o.x + 10.0, o.cy(), o.w - 44.0, Text::body());
                 if on {
                     c.icon(icon::CHECK, o.right() - 16.0, o.cy(), 14.0, theme::text(), 2.0);
                 } else if f.is_none() {
-                    c.text("Hull's own", o.x, o.y, o.w - 10.0, o.h, &Text::new(11.5, theme::muted()).right());
+                    c.text("Hull's own", o.x, o.y, o.w - 10.0, o.h, &Text::caption().right());
                 }
                 if o.cy() > view.y && o.cy() < view.bottom() {
                     over.push((o, Ctl::FontPick(n)));
@@ -1047,7 +1046,7 @@ impl Page<'_> {
     /// What the "i" under the pointer says, beside it.
     fn tooltip(&self, c: &mut Canvas, window: R) {
         let Some((i, say)) = self.tip.as_ref().filter(|_| self.s.list.is_none()) else { return };
-        let t = Text::new(12.5, theme::text()).wrap();
+        let t = Text::body().wrap();
         // As wide as its longest line and as high as its lines.
         let Some(mut b) = draw::block(say, &t, 300.0, &[]) else { return };
         // Narrower as long as it takes no more lines: no word is left alone on the last one.
@@ -1081,7 +1080,7 @@ impl Page<'_> {
         if listening {
             c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::tint());
             c.rrect_line(r.x, r.y, r.w, r.h, round::ROW, theme::accent(), 1.5);
-            c.text(note.unwrap_or("Press the keys…"), r.x + 10.0, r.y, r.w - 20.0, r.h, &Text::new(12.0, theme::text()).w(500).right());
+            c.text(note.unwrap_or("Press the keys…"), r.x + 10.0, r.y, r.w - 20.0, r.h, &Text::label().right());
         } else {
             if hot {
                 c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::fill());
@@ -1089,7 +1088,7 @@ impl Page<'_> {
             let keys = commands::keys_of(self.cfg, cmd);
             if keys.is_empty() {
                 let (say, col) = if hot { ("Add a shortcut", theme::text()) } else { ("None", theme::faint()) };
-                c.text(note.unwrap_or(say), r.x, r.y, r.w - 8.0, r.h, &Text::new(12.0, col).right());
+                c.text(note.unwrap_or(say), r.x, r.y, r.w - 8.0, r.h, &Text::label().color(col).right());
             }
             let mut x = r.right() - 8.0;
             for (n, k) in keys.iter().rev().enumerate() {
@@ -1097,7 +1096,7 @@ impl Page<'_> {
                     x -= 10.0;
                 }
                 for part in commands::chord_parts(*k).iter().rev() {
-                    x -= (draw::measure(part, &Text::new(11.0, theme::muted()).mono()) + 10.0).max(20.0);
+                    x -= (draw::measure(part, &Text::caption().mono()) + 10.0).max(20.0);
                     c.kbd(part, x, cy);
                     x -= 3.0;
                 }
@@ -1143,10 +1142,10 @@ impl Page<'_> {
         c.text("Hidden", self.cx, y, self.cw, 24.0, &head_text());
         let off: Vec<_> = CONTROLS.iter().enumerate().filter(|(_, k)| !v.controls.iter().any(|e| config::entry_id(e) == k.id)).map(|(i, k)| (k.label.to_string(), icon::PLUS, Ctl::Control(i))).collect();
         y = if off.is_empty() {
-            c.text("Nothing. A control dragged here is hidden.", self.cx, y + 26.0, self.cw, 22.0, &Text::new(12.5, theme::muted()));
+            c.text("Nothing. A control dragged here is hidden.", self.cx, y + 26.0, self.cw, 22.0, &Text::detail());
             y + 50.0
         } else {
-            c.text("Click one to show it, or drag it to its place", self.cx + 54.0, y, self.cw - 54.0, 24.0, &Text::new(12.0, theme::muted()));
+            c.text("Click one to show it, or drag it to its place", self.cx + 54.0, y, self.cw - 54.0, 24.0, &Text::detail());
             self.chips(c, &off, y + 28.0, None, true)
         };
         boards.push(Board { frame: R::new(all.x - 4.0, title - 4.0, all.w + 8.0, y - title + 8.0), on: On::Hidden });
@@ -1189,7 +1188,7 @@ impl Page<'_> {
                     if on {
                         c.rrect_line(f.x, f.y, f.w, f.h, round::CARD, theme::accent(), 1.0);
                     }
-                    c.text(if on { "Let go for a new page" } else { "Drag a control here for a new page" }, f.x, f.y, f.w, f.h, &Text::new(12.0, if on { theme::text() } else { theme::muted() }).center());
+                    c.text(if on { "Let go for a new page" } else { "Drag a control here for a new page" }, f.x, f.y, f.w, f.h, &Text::label().color(if on { theme::text() } else { theme::muted() }).center());
                 }
                 On::Hidden => {
                     let shown = drag.is_some_and(|d| v.controls.iter().any(|e| config::entry_id(e) == d.0));
@@ -1213,7 +1212,7 @@ impl Page<'_> {
         let groups: Vec<_> = ADDS.iter().map(|(name, ids)| (*name, of(ids))).filter(|g| !g.1.is_empty()).collect();
         let mut y = y + 12.0;
         if groups.is_empty() {
-            c.text("Everything is on the dock or the top bar.", self.cx, y, self.cw, 24.0, &Text::new(12.5, theme::muted()));
+            c.text("Everything is on the dock or the top bar.", self.cx, y, self.cw, 24.0, &Text::detail());
             return y + 26.0;
         }
         c.text(to, self.cx, y, self.cw, 24.0, &head_text());
@@ -1225,7 +1224,7 @@ impl Page<'_> {
         }
         let last = groups.len() - 1;
         for (i, (name, off)) in groups.iter().enumerate() {
-            c.text(name, self.cx, y, self.cw, 20.0, &Text::new(12.0, theme::muted()));
+            c.text(name, self.cx, y, self.cw, 20.0, &Text::detail());
             y = self.chips(c, off, y + 23.0, (i < last).then_some(usize::MAX), false) + 10.0;
         }
         y
@@ -1266,7 +1265,7 @@ impl Page<'_> {
             (_, Some(Ctl::Strip(false))) => "Top bar".into(),
             _ => "Click an item to change it, or drag it somewhere else".into(),
         };
-        c.text(&say, frame.x + 60.0, frame.cy() - 20.0, frame.w - 120.0, 40.0, &Text::new(13.0, theme::muted()).center());
+        c.text(&say, frame.x + 60.0, frame.cy() - 20.0, frame.w - 120.0, 40.0, &Text::body().color(theme::muted()).center());
         // Where it would land.
         if let Some(g) = drag.and_then(|d| p.drop_at(d.at.0, d.at.1)) {
             let upright = !(if g.zone > 2 { &p.dock } else { &p.bar }).edge.vertical();
@@ -1286,7 +1285,7 @@ impl Page<'_> {
             c.rrect(s.r.x, s.r.y, s.r.w, s.r.h, 10.0, theme::fill());
             if !s.edge.vertical() {
                 let t = if dock { "The dock is empty, so it is hidden" } else { "The top bar is empty, so it is hidden" };
-                c.text(t, s.r.x, s.r.y, s.r.w, s.r.h, &Text::new(12.0, theme::muted()).center());
+                c.text(t, s.r.x, s.r.y, s.r.w, s.r.h, &Text::detail().center());
             }
         }
         let touches = touches(s);

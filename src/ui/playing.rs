@@ -43,11 +43,11 @@ const BUTTON: f32 = 26.0;
 const BUTTONS: f32 = BUTTON * 3.0 + 4.0;
 
 fn title_t() -> Text {
-    Text::new(12.0, theme::text_2()).w(500)
+    Text::label().color(theme::text_2())
 }
 
 fn artist_t(high: f32) -> Text {
-    Text::new(if high >= TWO_LINES { 10.5 } else { 12.0 }, theme::muted())
+    if high >= TWO_LINES { Text::caption() } else { Text::detail() }
 }
 
 /// The cover's side in an item so high.

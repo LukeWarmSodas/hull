@@ -291,9 +291,9 @@ fn paint(a: &mut App, was: Option<R>) {
         c.panel(M, M, w, h, round::PANEL);
         if !typed.is_empty() {
             c.icon(draw::icon::SEARCH, M + PAD + 16.0, M + 28.0, 16.0, theme::accent(), 1.8);
-            c.text(&typed, M + PAD + 34.0, M + 10.0, w - 80.0, 36.0, &Text::new(15.0, theme::text()).w(500));
+            c.text(&typed, M + PAD + 34.0, M + 10.0, w - 80.0, 36.0, &Text::field());
             if n == 0 {
-                c.text("No window has that in its name", M, M + top + PAD, w, CARD_H, &Text::new(13.0, theme::muted()).center());
+                c.text("No window has that in its name", M, M + top + PAD, w, CARD_H, &Text::body().color(theme::muted()).center());
             }
         }
         if n > 0 {
@@ -316,10 +316,10 @@ fn paint(a: &mut App, was: Option<R>) {
             draw_icon(c, ir, 1.0);
             let exe = t.exe.as_deref().map(util::file_name).unwrap_or("");
             let label = if t.title.is_empty() { exe.to_string() } else { t.title.clone() };
-            c.text(&label, ir.right() + 8.0, r.y + 8.0, r.w - 46.0 - if i < 9 { 20.0 } else { 0.0 }, 20.0, &Text::new(12.0, if on { theme::text() } else { theme::text_2() }).w(if on { 500 } else { 400 }));
+            c.text(&label, ir.right() + 8.0, r.y + 8.0, r.w - 46.0 - if i < 9 { 20.0 } else { 0.0 }, 20.0, &Text::label().selected(on).color(if on { theme::text() } else { theme::text_2() }));
             // The key that goes there.
             if i < 9 && typed.is_empty() {
-                c.text(&(i + 1).to_string(), r.right() - 30.0, r.y + 8.0, 18.0, 20.0, &Text::new(11.0, theme::muted()).mono().right());
+                c.text(&(i + 1).to_string(), r.right() - 30.0, r.y + 8.0, 18.0, 20.0, &Text::caption().mono().right());
             }
             // The preview, in the window's own shape.
             let area = R::new(r.x + 10.0, r.y + HEAD, r.w - 20.0, r.h - HEAD - 10.0);
@@ -334,7 +334,7 @@ fn paint(a: &mut App, was: Option<R>) {
                     let isz = 48.0;
                     draw_icon(c, R::new(area.cx() - isz / 2.0, area.cy() - isz / 2.0 - (if t.minimized { 8.0 } else { 0.0 }), isz, isz), if t.minimized { 0.7 } else { 1.0 });
                     if t.minimized {
-                        c.text("Minimized", area.x, area.cy() + 20.0, area.w, 18.0, &Text::new(11.0, theme::muted()).center());
+                        c.text("Minimized", area.x, area.cy() + 20.0, area.w, 18.0, &Text::caption().center());
                     }
                 }
             }

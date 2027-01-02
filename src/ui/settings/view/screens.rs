@@ -47,7 +47,7 @@ impl Page<'_> {
         }
         y += LIP + 10.0;
         let note = "At the edge hides it until you touch that edge. For windows hides it only while a window is in the way. Choose All screens to move items or change their size.";
-        let f = Text::new(12.5, theme::muted()).wrap();
+        let f = Text::detail().wrap();
         let h = height(note, &f, self.cw);
         c.text(note, self.cx, y, self.cw, h + 2.0, &f);
         y += h + 14.0;

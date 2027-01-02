@@ -1401,7 +1401,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
                     c.icon(icon::PLUS, p.cx(), p.cy(), 16.0, theme::accent(), 1.8);
                 } else {
                     let col = if lit { theme::text() } else { theme::text_2() };
-                    c.text(super::topbar::DROP_WORDS[z], p.x, p.y, p.w, p.h, &draw::Text::new(12.5, col).w(500).center());
+                    c.text(super::topbar::DROP_WORDS[z], p.x, p.y, p.w, p.h, &draw::Text::body().color(col).center());
                 }
             }
             if bar_style {
