@@ -1310,6 +1310,15 @@ fn draw_in(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx, 
     for (r, _) in &mut hits[from..] {
         if cx.vertical() { r.h = r.h.min(slot.bottom() - r.y).max(0.0) } else { r.w = r.w.min(slot.right() - r.x).max(0.0) }
     }
+    // The next and previous buttons of a growing title can still be completely outside its slot.
+    let mut i = from;
+    while i < hits.len() {
+        if hits[i].0.w <= 0.0 || hits[i].0.h <= 0.0 {
+            hits.remove(i);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// Draws one item in its slot: `w` long at `x` along the bar, centred on `cc` across it.
@@ -3316,6 +3325,24 @@ mod tests {
                 assert!(is < was + 3.0, "{s} in {look}: {was} then {is}");
             }
         });
+    }
+
+    #[test]
+    fn a_growing_title_only_offers_the_buttons_already_in_view() {
+        let _held = draw::tests::LOOK.lock();
+        let mut cx = on_bar(Edge::Top);
+        std::rc::Rc::make_mut(&mut cx.cfg).set_item_size("media", Size::Large);
+        cx.media = Some(crate::ui::playing::tests::playing("The name of a much longer song", "Artist"));
+        let whole = width_of("media", &cx);
+        for scale in [1.0, 2.0, 3.0] {
+            for (w, buttons) in [(60.0, 0), (whole - 40.0, 1), (whole, 2)] {
+                let mut hits = Vec::new();
+                draw::tests::pixels(scale, |c| draw_in(c, "media", 10.0, w, 100.0, &cx, &mut hits));
+                assert_eq!(hits.iter().filter(|(_, h)| matches!(h, Hit::Skip(_))).count(), buttons);
+                assert!(hits.iter().all(|(r, _)| r.w > 0.0 && r.right() <= 10.0 + w + 0.01));
+                assert_eq!(hits.last().unwrap().1, Hit::Media);
+            }
+        }
     }
 
     #[test]

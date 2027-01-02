@@ -1586,12 +1586,15 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
     }
     if moving || !v.hidden_for_fullscreen && super::playing::runs_on(hwnd) {
         anim::frame(hwnd);
-    } else if v.lights.moving() {
-        anim::frame_light(hwnd);
-    } else if (sign_goes || works_on) && !v.hidden_for_fullscreen && !super::idle::screen_off() {
-        // It is small and slow: half the pictures do, as the PC is busy enough with the app.
-        unsafe {
-            let _ = SetTimer(Some(tb.hwnd), TIMER_SIGN, 30, None);
+    } else {
+        if v.lights.moving() {
+            anim::frame_light(hwnd);
+        }
+        // A hover redraw touches only the end items. The tiles still need their own next frame.
+        if (sign_goes || works_on) && !v.hidden_for_fullscreen && !super::idle::screen_off() {
+            unsafe {
+                let _ = SetTimer(Some(tb.hwnd), TIMER_SIGN, 30, None);
+            }
         }
     }
 }
