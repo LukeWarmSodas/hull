@@ -1404,7 +1404,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             let mark = |u: f32, w: f32| mapr(u - w / 2.0, outer + 3.5 - if bar_style { 1.5 } else { 0.0 }, w, 3.0);
             let dot = |c: &mut Canvas, u: f32| {
                 let m = mark(u, 3.2);
-                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::dim(), dims[i]));
+                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::pale(), dims[i]));
             };
             if asks {
                 let m = mark(u, 12.0);
@@ -2527,6 +2527,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                         let _ = KillTimer(Some(hwnd), TIMER_PLACE);
                     }
                     super::place_bars();
+                    super::desktop_changed();
                 }
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -2671,8 +2672,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     let _ = SetTimer(Some(hwnd), TIMER_PLACE, 1500, None);
                 }
                 super::quick::screens_changed();
+                super::desktop_changed();
             }
             LRESULT(0)
+        }
+        // The switch for contrast themes is said before their colours are there.
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            if msg != WM_SETTINGCHANGE || wparam.0 == SPI_SETHIGHCONTRAST.0 as usize {
+                super::ui_call(super::contrast_changed);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_INPUT => {
             for h in PAD.with(|p| p.borrow_mut().input(lparam)) {

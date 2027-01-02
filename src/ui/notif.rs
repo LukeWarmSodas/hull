@@ -558,7 +558,7 @@ fn render(a: &mut App) {
                 let ty = top + (view - th) * (scroll / (list_h - view));
                 let w = if dragging_bar { 5.0 } else { 3.0 };
                 bar = R::new(M + W - 9.0, ty, 8.0, th);
-                c.rrect(M + W - 4.5 - w / 2.0, ty + 2.0, w, th - 4.0, w / 2.0, if dragging_bar { theme::muted() } else { theme::faint() });
+                c.rrect(M + W - 4.5 - w / 2.0, ty + 2.0, w, th - 4.0, w / 2.0, if dragging_bar { theme::muted() } else { theme::pale() });
             }
         });
     });

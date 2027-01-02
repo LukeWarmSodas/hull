@@ -853,6 +853,7 @@ fn act(c: Ctl) {
             }
         }
         Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),
+        Ctl::Button("contrast") => super::opening::uri("ms-settings:easeofaccess-highcontrast"),
         Ctl::Forget(i) => {
             if let Some(a) = with(|s| s.accounts.get(i).cloned()).flatten() {
                 forget(a);
@@ -914,6 +915,15 @@ fn below(what: Ctl) -> Option<(i32, i32)> {
 /// What a gesture opens, from a menu under its button.
 fn pick_menu(key: &'static str) {
     let Some((x, y)) = below(Ctl::Pick(key)) else { return };
+    if let Some(dark) = model::look_side(key) {
+        let now = config::get().look_for(dark).theme().map(|l| l.id);
+        let e = LOOKS.iter().enumerate().map(|(i, l)| Entry::choice(i as u32 + 1, icon::CONTRAST, l.name, now == Some(l.id))).collect();
+        let pick = move |id: u32| {
+            let Some(l) = LOOKS.get((id as usize).wrapping_sub(1)) else { return };
+            apply(|c| c.set_look_for(dark, looks::Mix::of(l)));
+        };
+        return menu::open((if dark { "While Windows is dark" } else { "While Windows is light" }.into(), "A theme".into(), None), e, menu::At::Point(x, y), pick, || {});
+    }
     let now = model::pick_value(&config::get(), key);
     let e = GESTURES.iter().enumerate().map(|(i, g)| Entry::choice(i as u32 + 1, commands::find(g.0).map(|c| c.icon).unwrap_or(icon::CLOSE), g.1, g.0 == now)).collect();
     let swipe = config::SWIPES.iter().find(|s| s.key == key);

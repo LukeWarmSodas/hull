@@ -412,7 +412,7 @@ fn render(a: &mut App) {
                         cv.knob(cx, cy, 15.0, theme::fill_hover(), None);
                     }
                     if on(n).next().is_some() {
-                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::muted() } else { theme::dim() });
+                        cv.circle(cx, cy + 10.0, 1.7, if is_today { theme::on_accent() } else if *off == 0 { theme::muted() } else { theme::pale() });
                     }
                     let col = if is_today {
                         theme::on_accent()
@@ -469,7 +469,7 @@ fn render(a: &mut App) {
                 if hot {
                     cv.rrect(ground.x, ground.y, ground.w, ground.h, round::ROW, theme::fill_hover());
                 }
-                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::dim() });
+                cv.rrect(r.x, r.y + 6.0, 3.0, LINE - 12.0, 1.5, if e.from == 0 { theme::muted() } else { theme::pale() });
                 let time = if e.all_day { "All day".to_string() } else { time_said(e.start, h24) };
                 let wt = if h24 { 48.0 } else { 62.0 };
                 cv.text(&time, r.x + 12.0, y, wt, LINE, &Text::new(11.5, theme::muted()).num());

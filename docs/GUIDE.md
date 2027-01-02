@@ -54,7 +54,13 @@ text_size = 100          # percent, 80..130
 clock_24h = true
 reduce_motion = false
 glass = 0                # 0..100: how see-through panels and bars are
+glass_from = "live"      # live (what is behind, blurred) | wallpaper (the wallpaper, blurred once)
 wallpaper_colours = false # true: background, text and accent come from the wallpaper
+follow_windows = false   # true: one look while Windows is light and one while it is dark
+
+[other_look]             # with follow_windows: the look for the other mode. The two change places when Windows changes
+for = "light"            # light | dark
+accent = "#2c67e0"       # and background, foreground, font, mono_font, corners, glass and wallpaper_colours, as above
 
 [dock]
 auto_hide = false
@@ -253,12 +259,29 @@ corners and glass together; change any of them afterwards and the mix is your ow
 | Broadsheet | Newsprint and ink, set in a book face |
 | Sorbet | Pale rose and berry, soft all over |
 
-**Glass** makes every panel and bar see-through: what is behind them shows, as it is at that moment. With Windows'
-"Transparency effects" on (Windows Settings > Personalisation > Colours) it is frosted: Windows' compositor blurs it live and Hull
-draws nothing for it. With them off, or while Windows saves energy, there is no blur to be had and panels are plainly see-through.
+**Follow Windows** has two looks, one for while Windows is light and one for while it is dark: Broadsheet by day and Ember by
+night, each whole, with its own colours, fonts, corners and glass. They change as soon as Windows does, whether Hull's Dark
+switch, Windows' settings or a program that goes by the time of day changed it. What you change by hand, and a theme you put on,
+belongs to the one that shows at that moment. When you switch it on, the look you have stays for the Windows it goes with.
+
+**Glass** makes every panel and bar see-through: what is behind them shows, frosted. Under it you choose what it is
+made from. *Live* is what is behind a panel at that moment, windows too: Windows' compositor blurs it as it changes. *Wallpaper* is
+your wallpaper, blurred once and kept as a small picture, of which each panel shows the part that is where it is, on every screen.
+It is calmer, as no busy window shows in it, and has nothing to work out while it shows. Windows blurs nothing live while it saves
+energy, or with its "Transparency effects" off (Windows Settings > Personalisation > Colours): Hull takes the wallpaper by itself
+then, and goes back to Live afterwards. A program that plays a moving wallpaper is not in it: the picture is the one Windows has.
 **Colours from my wallpaper**
 takes a background, a text colour and an accent from the picture, as light or dark as your apps are, and keeps text easy to read
 whatever the picture. They follow the wallpaper when it changes.
+
+Greys are worked out from the background and the text, so that the palest words still have 4.5 to 1 of contrast, on a card
+too, and what only decorates 3 to 1. Colours of your own and the wallpaper's are treated the same, as far as your text itself
+can be read on your background.
+
+While one of Windows' **contrast themes** is on (Windows Settings > Accessibility > Contrast themes), Hull takes its colours
+in place of yours. Grounds are solid, there are no shadows, and cards, buttons and fields have an outline: a thin one as they
+are, a wider one under the pointer, and the widest on what is chosen or on. Your own look stays as you left it and is back when
+the contrast theme is off.
 
 A **backdrop** (Ink, Slate, Midnight, Void, Paper, Snow) changes only the background and foreground. Hull's logo takes
 the theme's corners too.
@@ -605,7 +628,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest exit-explorer`, `shell`, `store`, `restore-explorer` | The Shell-mode trial: ends Explorer, checks Hull as the shell and Store-app starts, brings Explorer back |
 | `hull selftest banner` | A notification posted through Windows shows in a pop-up with its app's logo (the test removes it again) |
 | `hull selftest notes` | A click on a notification (pop-up, panel) brings its app to the front, whether it has to start, is behind another window or minimized, for a desktop and a Store app; the first entry of a screenshot's menu brings up Snipping Tool (Character Map, Calculator and Snipping Tool must be closed) |
-| `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them |
+| `hull selftest glass` | A layer of glass is under the dock, the top bar and Settings, at their place and right under them, comes along to the front and goes with them, live and from the wallpaper. Then says how much of the processor Windows' compositor (`dwm.exe`) takes without glass and with each kind, while a window moves behind Settings; takes half a minute |
 | `hull selftest fullscreen` | Under a window that covers the screen as games do, the dock, the bar and the island hide, stay hidden when they are placed again, and come back; an ordinary maximized window hides none; an auto-hidden bar that was out is away after it. As beside other screens, a hidden bar stays inside its own and leaves the edge free. Covers the screen for some seconds at a time |
 | `hull selftest settings` | With the real mouse and keys: Settings dragged to the left, the right and the top, onto a place of Hull's layouts, and with Win+arrows: it is where any window would be, drawn to its corners, and has its own size again when it is dragged away |
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); the processor and the memory, one above the other, open their own; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |

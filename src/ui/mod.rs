@@ -272,6 +272,7 @@ pub fn run(opts: Options) {
         config::load();
     }
     film::prepare();
+    config::read_contrast();
     let mode = sys::mode::detect();
     crate::log!("starting in {:?} mode (shell window: {}) with {:?}", mode, sys::mode::shell_owner(), opts);
     install_ctrl_c();
@@ -1238,7 +1239,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
         }
     }
     see_through();
-    if c.wallpaper_colours != config::has_wallpaper() {
+    if c.needs_wallpaper() != config::has_wallpaper() {
         wallpaper_changed();
     }
     quick::apply_state(c);
@@ -1322,7 +1323,7 @@ fn follow_kept() {
                     break;
                 }
             }
-            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, wallpaper_changed), (Kept::Look, look_changed)] {
+            for (k, f) in [(Kept::Settings, watch_config as fn()), (Kept::Desktops, topbar::desks_changed), (Kept::Tray, topbar::promoted_changed), (Kept::InUse, sys::in_use::registry_changed), (Kept::Wallpaper, new_wallpaper), (Kept::Look, look_changed)] {
                 if ids.contains(&(k as usize)) {
                     ui_call(f);
                 }
@@ -1334,25 +1335,94 @@ fn follow_kept() {
 /// Windows' look changed: light or dark, and what may be see-through.
 fn look_changed() {
     quick::look_changed();
+    mode_changed();
     see_through();
 }
 
-/// Whether panels can be glass may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
+/// Windows may be dark now and was light, or the other way round: the look for it comes on, with all that is its own. In the file
+/// too, where the look that is on is the one that is changed by hand.
+fn mode_changed() {
+    let (c, dark) = (config::get(), sys::status::dark_mode());
+    if c.follow_windows && c.look_dark != dark {
+        apply_config(&config::update(|_| {}), false);
+    } else if c.wallpaper_colours {
+        config::colours_again();
+        redraw_all();
+        island::refit();
+    }
+}
+
+/// A contrast theme of Windows' came, went or is another one.
+pub fn contrast_changed() {
+    if config::read_contrast() {
+        see_through();
+        redraw_all();
+        island::refit();
+    }
+    // The colour beside the picture is one of Windows' too.
+    desktop_changed();
+}
+
+/// Which glass panels have may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
 pub fn see_through() {
-    let was = glass::on();
-    glass::refresh(config::get().glass > 0);
-    if glass::on() != was {
+    let other = fresh_glass();
+    if other {
         redraw_all();
         island::refit();
     }
     // Its page says what is missing.
     settings::refresh();
+    // It may have changed while nothing was made of it.
+    if other || glass::made_of().is_some_and(|d| d.is_empty()) {
+        desktop_changed();
+    }
+}
+
+fn fresh_glass() -> bool {
+    let c = config::get();
+    glass::refresh(c.glass > 0 && config::contrast().is_none(), c.glass_wallpaper)
+}
+
+/// The desktop may look different, or lie on other screens: glass that is made from it is made again if so.
+pub fn desktop_changed() {
+    // Only the last one asked for counts.
+    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let Some(had) = glass::made_of() else { return };
+    let screens = gdi::monitors();
+    spawn("hull-desktop", move || {
+        let now = sys::wallpaper::desktops(&screens);
+        if now == had {
+            return;
+        }
+        let made: Vec<_> = now.into_iter().map(|d| (d.clone(), sys::wallpaper::blurred(&d))).collect();
+        ui_call(move || {
+            if ASKED.load(std::sync::atomic::Ordering::Relaxed) != n {
+                return;
+            }
+            glass::hang(made);
+            if fresh_glass() {
+                redraw_all();
+                island::refit();
+            }
+        });
+    });
+}
+
+/// Windows says the wallpaper is another one.
+fn new_wallpaper() {
+    wallpaper_changed();
+    // A slide show writes the setting before the picture is there.
+    spawn("hull-desktop", || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        ui_call(desktop_changed);
+    });
 }
 
 /// The wallpaper is another one, or the settings ask for it for the first time: its colours are read.
 pub fn wallpaper_changed() {
     let c = config::get();
-    if !c.wallpaper_colours {
+    if !c.needs_wallpaper() {
         // Nothing needs it: nor is it kept.
         config::set_wallpaper(None);
         return;

@@ -41,7 +41,8 @@ fn flat(toml: &str) -> Vec<Setting> {
         let Some((k, v)) = line.split_once(" = ") else { continue };
         // Comments come after three spaces or more; a colour's # is inside quotes.
         let (v, c) = v.split_once("   # ").map(|(v, c)| (v.trim(), c)).unwrap_or((v.trim(), ""));
-        if section != "keys" {
+        // The look for the other mode has the same names as the one that is on: `hull theme` and these change that one.
+        if section != "keys" && section != "other_look" {
             out.push(Setting { key: format!("{section}.{k}"), value: v.to_string(), about: c.trim().to_string() });
         }
     }

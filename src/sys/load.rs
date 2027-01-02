@@ -120,6 +120,21 @@ impl Drop for Counters {
     }
 }
 
+/// How much of one processor core a program takes, in percent, over a while. Windows says it of programs too that Hull may not open,
+/// as its compositor ("dwm"). For self-tests.
+pub fn of_program(name: &str, over: std::time::Duration) -> Option<f64> {
+    let all = Counters::open()?;
+    let took = all.add(PCWSTR(crate::util::wide(&format!(r"\Process({name})\% Processor Time")).as_ptr()))?;
+    if !all.collect() {
+        return None;
+    }
+    std::thread::sleep(over);
+    let mut v = PDH_FMT_COUNTERVALUE::default();
+    // PDH_FMT_NOCAP100: more than one core is more than 100%.
+    let ok = all.collect() && unsafe { PdhGetFormattedCounterValue(took, PDH_FMT(PDH_FMT_DOUBLE.0 | 0x8000), None, &mut v) } == 0;
+    ok.then(|| unsafe { v.Anonymous.doubleValue })
+}
+
 /// The processor's speed as Task Manager reckons it: the speed it is made for, times how much of that it does. Both are
 /// Windows' performance counters; what `CallNtPowerInformation` calls the current speed never moves on many PCs.
 struct Speed {

@@ -131,6 +131,10 @@ windows = { version = "0.101", features = [
     "System",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
+    # Glass from the wallpaper: its blurred picture, handed to the compositor.
+    "Graphics_DirectX",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
 ] }
 
 windows-numerics = "0.101"
