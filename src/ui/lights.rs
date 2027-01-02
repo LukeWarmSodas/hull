@@ -207,9 +207,12 @@ mod tests {
         assert!(two.len() == 2 && covers(&two, bell) && covers(&two, sound), "where it was too: {two:?}");
         settle();
         l.follow(None, None);
-        l.changed(hits());
-        settle();
-        l.follow(None, None);
+        // (Where nothing moves it is gone at once.)
+        if !anim::reduced() {
+            l.changed(hits());
+            settle();
+            l.follow(None, None);
+        }
         assert!(covers(&l.changed(hits()), sound), "the last of it is taken away");
         assert!(l.changed(hits()).is_empty());
     }

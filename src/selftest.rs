@@ -2656,6 +2656,10 @@ fn drive_controller(dummy_out: &Arc<Mutex<Vec<String>>>) {
     std::thread::sleep(Duration::from_millis(400));
     let a = ring();
     tap(pad::RIGHT);
+    // (Today can be at the end of its row: then the other way.)
+    if ring() == a {
+        tap(pad::LEFT);
+    }
     let moved = a.is_some() && ring() != a;
     tap(pad::RB);
     std::thread::sleep(Duration::from_millis(400));
