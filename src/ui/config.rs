@@ -4,6 +4,9 @@
 //! Only a small TOML subset is read: `[section]` headers and `key = value` lines with strings, booleans and integers.
 //! Unknown keys are kept out of the way (ignored), so the file can grow without breaking older builds.
 
+mod screen;
+pub use screen::{Hide, Screen, Screens};
+
 use crate::sys::touchpad::Dir;
 use std::cell::RefCell;
 use std::io::Write;
@@ -13,6 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub screens: Screens,
     // [look]
     pub accent: u32,
     /// Panels and bars (#rrggbb); every grey, border and fill is worked out from it and the foreground.
@@ -590,6 +594,7 @@ fn list(items: &[&str]) -> Vec<String> {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            screens: Screens::new(),
             accent: 0x7c8cff,
             background: 0x141417,
             foreground: 0xfafafa,
@@ -873,9 +878,9 @@ impl BarForm {
 impl Config {
     /// Takes back one change (`before` to `after`) and nothing else: what was changed since, here or elsewhere, stays. Pure.
     pub fn take_back(&self, before: &Config, after: &Config) -> Config {
-        // Without the shortcuts, the files have the same lines.
+        // Without the shortcuts and screen differences, the files have the same lines.
         let lines = |c: &Config| {
-            let c = Config { keys: Vec::new(), ..c.clone() };
+            let c = Config { keys: Vec::new(), screens: Screens::new(), ..c.clone() };
             c.to_toml().lines().map(str::to_string).collect::<Vec<_>>()
         };
         // Windows changed meanwhile: what was changed is the look for the other mode now.
@@ -890,6 +895,16 @@ impl Config {
         let text: Vec<&str> = now.iter().zip(b.iter().zip(&a)).map(|(n, (b, a))| if b != a { b.as_str() } else { n.as_str() }).collect();
         let mut c = Config::parse(&text.join("\n"));
         c.keys = if before.keys != after.keys { before.keys.clone() } else { self.keys.clone() };
+        c.screens = self.screens.clone();
+        for path in before.screens.keys().chain(after.screens.keys()) {
+            if before.screens.get(path) != after.screens.get(path) {
+                if let Some(old) = before.screens.get(path) {
+                    c.screens.insert(path.clone(), old.clone());
+                } else {
+                    c.screens.remove(path);
+                }
+            }
+        }
         // An item moved twice, once since: in one place still.
         for (id, _) in BAR_ITEMS {
             let mut seen = false;
@@ -934,7 +949,7 @@ impl Config {
 
     /// Whether the dock keeps windows out of its strip now.
     pub fn dock_reserves(&self) -> bool {
-        self.dock_reserve && !self.dock_auto_hide && !empty().0
+        self.dock_reserve && super::screens::layout::on(&super::gdi::screen()).dock.fixed()
     }
 
     /// Puts the dock (`dock`) or the top bar on an edge; the other one moves across when it was there. Pure.
@@ -974,11 +989,6 @@ impl Config {
 
     pub fn dock_is_bar(&self) -> bool {
         self.dock_style == "bar"
-    }
-
-    /// Whether the top bar keeps windows out of its strip now.
-    pub fn bar_reserves(&self) -> bool {
-        self.bar_reserve && !self.bar_auto_hide && !empty().1
     }
 
     pub fn bar_form(&self) -> BarForm {
@@ -1112,6 +1122,9 @@ impl Config {
         o += &format!("[takeover]\nenabled = {}\n", b(self.takeover));
         o += "# Each part, with take-over on (Hull restarts to apply):\n";
         o += &format!("alt_tab = {}\nwin_keys = {}\nbanners = {}\nosd = {}\n", b(self.take_alt_tab), b(self.take_win_keys), b(self.take_banners), b(self.take_osd));
+        for (path, screen) in &self.screens {
+            screen.write(&mut o, path);
+        }
         o
     }
 
@@ -1197,6 +1210,7 @@ impl Config {
         let mut c = Config::default();
         let mut section = String::new();
         let mut sided = false;
+        let mut screens = Vec::new();
         let hexv = |s: &str| u32::from_str_radix(s.trim().trim_start_matches('#'), 16).ok().filter(|_| s.trim().trim_start_matches('#').len() == 6);
         for line in text.lines() {
             let line = strip_comment(line).trim().to_string();
@@ -1205,6 +1219,9 @@ impl Config {
             }
             if line.starts_with('[') && line.ends_with(']') && !line.contains('=') {
                 section = line[1..line.len() - 1].trim().to_string();
+                if section == "[screen]" {
+                    screens.push((String::new(), Screen::default()));
+                }
                 continue;
             }
             let Some((k, v)) = line.split_once('=') else { continue };
@@ -1215,6 +1232,11 @@ impl Config {
             let ms = |d: u32| v.parse::<u32>().unwrap_or(d).min(10_000);
             let zone = |v: Vec<String>| v.into_iter().map(|i| item_id(&i).to_string()).collect::<Vec<_>>();
             match (section.as_str(), k) {
+                ("[screen]", _) => {
+                    if let Some((path, screen)) = screens.last_mut() {
+                        if k == "device" { *path = s.to_ascii_lowercase() } else { screen.read(k, v) }
+                    }
+                }
                 ("look", "accent") => c.accent = hexv(&s).unwrap_or(c.accent),
                 ("look", "background") => c.background = hexv(&s).unwrap_or(c.background),
                 ("look", "foreground") => c.foreground = hexv(&s).unwrap_or(c.foreground),
@@ -1374,6 +1396,8 @@ impl Config {
         if c.follow_windows && !sided {
             c.take_sides(true);
         }
+        c.screens.extend(screens);
+        c.tidy_screens();
         // Both on one edge (written by hand): the bar goes across.
         if c.dock_edge == c.bar_edge {
             c.bar_edge = c.dock_edge.opposite();
@@ -1582,6 +1606,7 @@ pub fn update(f: impl FnOnce(&mut Config)) -> Config {
     let mut c = Config::clone(&get());
     f(&mut c);
     c.follow_mode(crate::sys::status::dark_mode());
+    c.tidy_screens();
     let p = path();
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);

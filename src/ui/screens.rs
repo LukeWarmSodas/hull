@@ -7,6 +7,8 @@
 //! came from and kept on the screen. Opened by a key, it goes to where its item is now, so a shortcut and a click put it
 //! in the same place. While it is open, its bar stays.
 
+pub mod layout;
+
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, RECT};
@@ -95,18 +97,18 @@ fn default_anchor(items: &[&str]) -> Anchor {
     if let Some(a) = at_item(items, &s) {
         return a;
     }
-    let (dock_empty, bar_empty) = super::config::empty();
+    let layout = layout::on(&s);
     // The far end of the screen's bar (or dock), where such items usually sit; of the main screen's where it has none.
     let end = |(edge, line, s): (Edge, i32, RECT), host: Host| {
         let item = if edge.vertical() { RECT { left: line, top: s.bottom - 1, right: line, bottom: s.bottom } } else { RECT { left: s.right - 1, top: line, right: s.right, bottom: line } };
         Anchor { item, edge, line, screen: s, host: Some(host) }
     };
-    if !bar_empty {
+    if layout.bar.shows() {
         if let Some(l) = super::topbar::line_on(&s) {
             return end(l, Host::Bar);
         }
     }
-    if !dock_empty {
+    if layout.dock.shows() {
         if let Some(l) = super::taskbar::line_on(&s) {
             return end(l, Host::Dock);
         }
@@ -134,14 +136,14 @@ impl Anchor {
     /// pixels to a DIP: a tall panel then ends before it.
     pub fn clear(mut self, scale: f32) -> Anchor {
         let c = super::config::get();
-        let main = self.screen == gdi::screen();
+        let layout = layout::on(&self.screen);
         for e in [Edge::Top, Edge::Bottom] {
             if e == self.edge {
                 continue;
             }
             // One bar per screen, or this one's.
-            let bar = if c.bar_edge == e && !super::config::empty().1 && (main || c.bar_all_monitors) { super::topbar::visible_thickness() } else { 0.0 };
-            let dock = if c.dock_edge == e && !super::config::empty().0 && (main || c.dock_all_monitors) { super::taskbar::visible_thickness() } else { 0.0 };
+            let bar = if c.bar_edge == e && layout.bar.shows() { super::topbar::visible_thickness() } else { 0.0 };
+            let dock = if c.dock_edge == e && layout.dock.shows() { super::taskbar::visible_thickness() } else { 0.0 };
             let d = (bar.max(dock) * scale).round() as i32;
             if e == Edge::Top { self.screen.top += d } else { self.screen.bottom -= d }
         }
@@ -239,10 +241,9 @@ pub fn host() -> Option<(Host, RECT)> {
 /// (0: none): for what keeps its place while they come and go.
 pub fn inset_at_rest(edge: Edge, s: &RECT) -> f32 {
     let c = super::config::get();
-    let (dock_empty, bar_empty) = super::config::empty();
-    let main = *s == gdi::screen();
-    let bar = if c.bar_edge == edge && !bar_empty && (main || c.bar_all_monitors) { super::topbar::visible_thickness() } else { 0.0 };
-    let dock = if c.dock_edge == edge && !dock_empty && (main || c.dock_all_monitors) { super::taskbar::visible_thickness() } else { 0.0 };
+    let layout = layout::on(s);
+    let bar = if c.bar_edge == edge && layout.bar.shows() { super::topbar::visible_thickness() } else { 0.0 };
+    let dock = if c.dock_edge == edge && layout.dock.shows() { super::taskbar::visible_thickness() } else { 0.0 };
     bar.max(dock)
 }
 
@@ -324,12 +325,14 @@ pub fn point_at(hwnd: HWND) {
 /// Where a panel opens: the screen a bar or dock was just used on, else (one bar or dock per screen) the screen under the
 /// pointer, else the main screen.
 pub fn panel_screen() -> RECT {
-    let c = super::config::get();
     let asked = ASKED.with(|a| a.take()).filter(|(_, t)| t.elapsed().as_millis() < 1500).map(|(r, _)| r);
     match asked {
         Some(r) => r,
-        None if c.bar_all_monitors || c.dock_all_monitors => gdi::pointer_monitor(),
-        None => gdi::screen(),
+        None => {
+            let s = gdi::pointer_monitor();
+            let l = layout::on(&s);
+            if l.bar.shows() || l.dock.shows() { s } else { gdi::screen() }
+        }
     }
 }
 

@@ -249,8 +249,8 @@ fn hidden(t: &Task) -> bool {
 }
 
 /// Whether the dock has any window to show.
-pub fn any_window(tb: &Taskbar) -> bool {
-    tb.tasks.iter().any(|t| !hidden(t))
+pub fn any_window(tb: &Taskbar, screen: Option<RECT>) -> bool {
+    tb.tasks.iter().any(|t| !hidden(t) && screen.is_none_or(|s| gdi::monitor_of(t.hwnd) == s))
 }
 
 /// The dock's tiles in order, for the windows `keep` allows, without the minimized ones when the settings hide them.
@@ -598,8 +598,7 @@ impl Taskbar {
 /// Makes the docks for the other screens (or takes them away) so there is one on each screen when the settings ask for
 /// it, and only the main one otherwise. Called at start, when screens come and go, and when the setting changes.
 pub fn sync_screens() {
-    let c = super::config::get();
-    let want: Vec<RECT> = if c.dock_all_monitors { gdi::monitors().into_iter().skip(1).collect() } else { Vec::new() };
+    let want: Vec<RECT> = super::screens::layout::matching(|l| l.dock.present).into_iter().filter(|s| *s != gdi::screen()).collect();
     let (gone, keep) = with_app(|a| {
         let tb = &mut a.taskbar;
         tb.views[0].monitor = gdi::screen();
@@ -623,7 +622,7 @@ pub fn sync_screens() {
         }
         with_app(|a| {
             let mut v = DockView::new(h, *m);
-            v.reveal = Reveal::beside(&a.taskbar.views[0].reveal);
+            v.reveal = Reveal::beside(super::screens::layout::on(m).dock);
             a.taskbar.views.push(v);
         });
         super::drop::register(h);
@@ -658,13 +657,14 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let s = if main { gdi::screen() } else { with_app(|a| a.taskbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
     // By its screen's scaling: a new one is not there yet.
     let t = gdi::px_on(&s, thickness() as i32);
+    let fixed = super::screens::layout::on(&s).dock.fixed();
     let s = super::beside_other(s, true);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         // Nobody answers appbar messages without Explorer: take the strip and set the work area ourselves (the main
         // screen's; another screen's dock floats).
         strip
-    } else if !super::config::get().dock_reserves() {
+    } else if !fixed || !super::config::get().dock_reserve {
         // Auto-hidden, floating over windows, or empty: the strip goes back to them.
         sys::appbar::unregister(hwnd);
         strip
@@ -731,19 +731,22 @@ pub fn inner_line(hwnd: HWND) -> (Edge, i32, RECT) {
     (edge, super::topbar::line_of(rest, edge, (visible_thickness() * scale) as i32), screen)
 }
 
-/// The inner side of the dock on `s`, or of the main screen's where that one has none.
+/// The inner side of the dock on `s`.
 pub fn line_on(s: &RECT) -> Option<(Edge, i32, RECT)> {
-    let h = with_app(|a| a.taskbar.views.iter().find(|v| same(&v.monitor, s)).map_or(a.taskbar.hwnd, |v| v.hwnd))?;
+    if !super::screens::layout::on(s).dock.shows() { return None }
+    let h = with_app(|a| a.taskbar.views.iter().find(|v| same(&v.monitor, s)).map(|v| v.hwnd))??;
     Some(inner_line(h))
 }
 
-/// Where an item (or "start", or "shelf") is on the dock of screen `s` (the main screen's when that one has none), while the dock
+/// Where an item (or "start", or "shelf") is on the dock of screen `s`, while the dock
 /// shows: the dock's window, and the item in pixels.
 pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     let cfg = super::config::get();
     with_app(|a| {
         let views = &a.taskbar.views;
-        let v = views.iter().find(|v| same(&v.monitor, s)).or(views.first())?;
+        let layout = super::screens::layout::on(s);
+        if !layout.dock.shows() || layout.omit.contains(item) { return None }
+        let v = views.iter().find(|v| same(&v.monitor, s))?;
         let r = if matches!(item, "start" | "shelf") && cfg.zone_of(item).is_none() {
             let want = if item == "start" { Hit::Search } else { Hit::Shelf };
             v.hits.iter().find(|(_, h)| *h == want)?.0
@@ -848,7 +851,7 @@ fn same_tiles(old: &[Task], new: &[Task]) -> bool {
 /// Whether each dock shows only the windows on its own screen.
 fn each_its_own() -> bool {
     let c = super::config::get();
-    c.dock_all_monitors && c.dock_windows == "here"
+    super::screens::layout::here_only(&c)
 }
 
 /// The same for the docks of several screens, with the screen each window is on (empty: every dock shows them all). Pure.
@@ -1008,7 +1011,7 @@ fn windows_of(a: &App, dock: HWND, hit: Hit) -> Vec<HWND> {
 /// The same, or (`app`) those of its whole app, also where each has a tile of its own.
 fn windows_in(a: &App, dock: HWND, hit: Hit, app: bool) -> Vec<HWND> {
     let c = super::config::get();
-    let here = a.taskbar.views.iter().find(|v| v.hwnd == dock).map(|v| v.monitor).filter(|_| c.dock_all_monitors && c.dock_windows == "here");
+    let here = a.taskbar.views.iter().find(|v| v.hwnd == dock).map(|v| v.monitor).filter(|_| super::screens::layout::here_only(&c));
     let keep = |t: &Task| !hidden(t) && here.is_none_or(|m| same(&gdi::monitor_of(t.hwnd), &m));
     let all = if app { apps(&a.taskbar, &c.dock_pinned, keep) } else { all_tiles(&a.taskbar, &c.dock_pinned, keep) };
     all.into_iter().find(|t| t.is(hit)).map(|t| t.windows.iter().map(|w| w.hwnd).collect()).unwrap_or_default()
@@ -1126,26 +1129,28 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
         _ => None,
     };
     let (dh, dp) = (item(a.taskbar.views[vi].hover), item(a.taskbar.views[vi].pressed));
+    let layout = super::screens::layout::on(&a.taskbar.views[vi].monitor);
     let mut ictx = super::topbar::item_ctx(a, dh, dp, true);
+    ictx.omit = layout.omit.clone();
     let desk_moving = cfg.zone_of("desktops").is_some_and(|z| z >= 3) && super::topbar::desk_lit(a).1;
     let target = super::itemdrag::target();
-    let shelf = super::shelf::tile(a);
+    let shelf = if layout.omit.contains("shelf") { None } else { super::shelf::tile(a) };
     let tb = &mut a.taskbar;
     let start_img = tb.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone());
     let pics = tb.pics.clone();
     let pin_pics = tb.pin_pics.clone();
     let badges = tb.badges.clone();
     let wants = tb.wants.clone();
-    let here_only = cfg.dock_all_monitors && cfg.dock_windows == "here";
+    let here_only = super::screens::layout::here_only(&cfg);
     let monitor = tb.views[vi].monitor;
     // Pinned apps, then every window, or (one dock per screen, as asked) only this screen's.
-    let shown: Vec<Tile> = if !cfg.dock_apps { Vec::new() } else { tiles(tb, &cfg.dock_pinned, |t| !here_only || same(&gdi::monitor_of(t.hwnd), &monitor)) };
+    let shown: Vec<Tile> = if !cfg.dock_apps || layout.omit.contains("apps") { Vec::new() } else { tiles(tb, &cfg.dock_pinned, |t| !here_only || same(&gdi::monitor_of(t.hwnd), &monitor)) };
     let lit = tb.menu_for.filter(|(d, _)| *d == tb.views[vi].hwnd).map(|(_, h)| h);
     let edge = cfg.dock_edge;
     let vert = edge.vertical();
     let bar_style = cfg.dock_is_bar();
     let dragging_item = super::itemdrag::moving().is_some();
-    let nothing = super::config::empty().0;
+    let nothing = layout.dock.empty;
     let v = &mut tb.views[vi];
     let tile_max = cfg.tile();
     let outer = outer_gap(&cfg);
@@ -1178,7 +1183,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
     let flw = super::topbar::row_width(&cfg.dock_far_left, &ictx);
     let frw = super::topbar::row_width(&cfg.dock_far_right, &ictx);
     // The start button is beside the apps unless it is one of the items (`[dock] left`, `[topbar] left` and the rest).
-    let start_w = if cfg.start_by_apps() { tile_max } else { 0.0 };
+    let start_w = if cfg.start_by_apps() && !layout.omit.contains("start") { tile_max } else { 0.0 };
     // What the far ends leave for the apps' pill.
     let side = if bar_style { 0.0 } else { 8.0 };
     let room = |w: f32| if w > 0.0 { w + 12.0 + 8.0 } else { 0.0 };
@@ -1622,7 +1627,7 @@ pub fn drop_slot(pt: (i32, i32)) -> Option<(usize, usize)> {
     let vert = super::config::get().dock_edge.vertical();
     with_app(|a| {
         a.taskbar.views.iter().find_map(|v| {
-            if !super::topbar::over(&v.rest, pt, v.surf.px(12.0)) {
+            if !super::screens::layout::on(&v.monitor).dock.present || !super::topbar::over(&v.rest, pt, v.surf.px(12.0)) {
                 return None;
             }
             let (u, len) = if vert { (pt.1 - v.rest.top, v.rest.bottom - v.rest.top) } else { (pt.0 - v.rest.left, v.rest.right - v.rest.left) };
@@ -2988,6 +2993,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            if msg == WM_DISPLAYCHANGE {
+                super::screens::layout::changed();
+                with_app(super::screens::layout::refresh);
+            }
             let shell = with_app(|a| a.taskbar.shell).unwrap_or(false);
             place(hwnd, shell, false);
             // Screens may have come or gone: one dock and bar on each, as the settings ask.

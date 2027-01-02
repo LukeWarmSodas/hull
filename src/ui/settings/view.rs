@@ -3,6 +3,8 @@
 
 use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_HIDE, ShowWindow};
 
+mod screens;
+
 use super::board::{self, Board, Drop, On};
 use super::model::{self, ADDS, GROUPS, HOSTS, Kind, P_CONTROL, P_LIMITS, P_LOOK, Row, Set, TRAY_OPTS, What};
 use crate::sys::limits::{Link, Place, Tool};
@@ -63,6 +65,8 @@ pub fn render(a: &mut App) {
         s.fonts = draw::installed_fonts();
     }
     let list = if finding { model::find(&s.query, &cfg, s, &pins) } else { model::rows(s.page, s.dock, &cfg, s, &pins) };
+    // In the picture for one screen, the shared layout stays untouched.
+    let local = s.screen.as_ref().filter(|_| !finding).and_then(|p| cfg.screens.get(p)).map(|s| cfg.without(&s.omit));
     let k = s.pres.t.value();
     let mut moving = s.pres.moving();
     for r in &list {
@@ -117,7 +121,7 @@ pub fn render(a: &mut App) {
             c.pop_clip();
             // The cards are 28 from the page's sides, what is on them and every heading in one line inside that.
             let cx = view.x + 28.0 + PAD;
-            let mut p = Page { cfg: &cfg, s, cx, cw: (view.w - 56.0).min(900.0) - PAD * 2.0, hits: Vec::new(), stops: Vec::new(), pic: None, boards: Vec::new(), centre: centre.take(), jump: None, tip: None, list: None };
+            let mut p = Page { cfg: local.as_ref().unwrap_or(&cfg), s, cx, cw: (view.w - 56.0).min(900.0) - PAD * 2.0, hits: Vec::new(), stops: Vec::new(), pic: None, boards: Vec::new(), centre: centre.take(), jump: None, tip: None, list: None };
             p.side(c, h);
             p.header(c, w, finding);
             if restart {
@@ -357,8 +361,14 @@ impl Page<'_> {
         if super::can_undo() {
             quiet(self, "Undo", icon::UNDO, Ctl::Undo);
         }
-        if !finding && model::page_changed(self.cfg, self.s.page) {
-            quiet(self, "Reset page", icon::RESET, Ctl::ResetPage);
+        if !finding {
+            if let Some(path) = &self.s.screen {
+                if self.cfg.screens.contains_key(path) {
+                    quiet(self, "Reset screen", icon::RESET, Ctl::ResetScreen);
+                }
+            } else if model::page_changed(self.cfg, self.s.page) {
+                quiet(self, "Reset page", icon::RESET, Ctl::ResetPage);
+            }
         }
         self.add(cr, Ctl::Close);
         let title = if finding { "Search" } else { PAGES[self.s.page].1 };
@@ -554,7 +564,9 @@ impl Page<'_> {
                     y + h + 8.0
                 }
                 Row::Looks => self.looks(c, y),
+                Row::Displays => self.displays(c, y),
                 Row::Screen => self.screen(c, y),
+                Row::OneScreen => self.one_screen(c, y),
                 Row::Adder => self.adder(c, y),
                 Row::Tabs => {
                     y += 22.0;
@@ -1222,7 +1234,9 @@ impl Page<'_> {
         let frame = self.wide(y, h);
         let p = picture::picture(self.cfg, frame);
         c.card(frame, round::CARD, false, 0.0);
+        let own = self.screen_layout();
         for (s, dock) in [(&p.bar, false), (&p.dock, true)] {
+            if own.as_ref().is_some_and(|l| !(if dock { l.dock } else { l.bar }).present) { continue }
             if touches(s) {
                 // It ends with the screen's corners.
                 c.with_clip(frame.x, frame.y, frame.w, frame.h, round::CARD, 1.0, |c| self.strip(c, s, dock));
@@ -1239,6 +1253,8 @@ impl Page<'_> {
                 None if frame.contains(d.at.0, d.at.1) => format!("Let go to take {} away", model::item_label(d.item)),
                 None => "Let go to leave it where it was".into(),
             },
+            (_, Some(Ctl::Omit(id))) => format!("Leave out {}", screens::label(id)),
+            _ if own.is_some() => "Click an item to leave it out here".into(),
             (_, Some(Ctl::Item(id))) => model::item_label(id).into(),
             (_, Some(Ctl::Start)) => "Start button".into(),
             (_, Some(Ctl::Apps)) => "Your apps".into(),
@@ -1258,7 +1274,8 @@ impl Page<'_> {
     }
 
     fn strip(&mut self, c: &mut Canvas, s: &Strip, dock: bool) {
-        let chosen = self.s.dock == dock;
+        let local = self.s.screen.is_some();
+        let chosen = !local && self.s.dock == dock;
         let hot = self.hot(Ctl::Strip(dock));
         let o = s.r.inset(-3.0);
         if s.tiles.is_empty() {
@@ -1315,9 +1332,10 @@ impl Page<'_> {
             match t.part {
                 Part::Item(z, i) => {
                     let Some(id) = BAR_ITEMS.iter().find(|b| b.0 == self.cfg.zone(z)[i]).map(|b| b.0) else { continue };
+                    let ctl = if local { Ctl::Omit(id) } else { Ctl::Item(id) };
                     let on = self.s.selected == Some(id);
                     let away = self.s.drag.as_ref().is_some_and(|d| d.on && d.item == id);
-                    let back = if on { theme::accent() } else if self.hot(Ctl::Item(id)) { theme::fill_hover().alpha(1.6) } else { theme::fill() };
+                    let back = if on { theme::accent() } else if self.hot(ctl) { theme::fill_hover().alpha(1.6) } else { theme::fill() };
                     let col = if on { theme::on_accent() } else { theme::text() };
                     let fade = if away { 0.3 } else { 1.0 };
                     c.rrect(r.x, r.y, r.w, r.h, round::CHIP, back.alpha(fade));
@@ -1326,20 +1344,22 @@ impl Page<'_> {
                     } else {
                         c.icon(topbar::icon_of(id), r.cx(), r.cy(), r.w * 0.56, col.alpha(fade), 1.6);
                     }
-                    self.add(r, Ctl::Item(id));
+                    self.add(r, ctl);
                 }
                 Part::Start => {
-                    if self.hot(Ctl::Start) {
+                    let ctl = if local { Ctl::Omit("start") } else { Ctl::Start };
+                    if self.hot(ctl) {
                         c.rrect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, 8.0, theme::fill_hover().alpha(1.8));
                     }
                     match self.cfg.start_button.as_str() {
                         "hull" => c.app_mark(r),
                         kind => c.icon(topbar::start_icon(kind), r.cx(), r.cy(), r.w * 0.6, theme::text(), 1.8),
                     }
-                    self.add(r, Ctl::Start);
+                    self.add(r, ctl);
                 }
                 Part::Apps => {
-                    if self.hot(Ctl::Apps) {
+                    let ctl = if local { Ctl::Omit("apps") } else { Ctl::Apps };
+                    if self.hot(ctl) {
                         c.rrect(r.x - 1.0, r.y - 1.0, r.w + 2.0, r.h + 2.0, 8.0, theme::fill_hover().alpha(1.8));
                     }
                     // Some apps: plain tiles, along the dock.
@@ -1350,11 +1370,11 @@ impl Page<'_> {
                         let h = k * 0.36;
                         c.rrect(x - h, y - h, h * 2.0, h * 2.0, 5.0, theme::text().alpha(0.5));
                     }
-                    self.add(r, Ctl::Apps);
+                    self.add(r, ctl);
                 }
             }
         }
-        self.hits.push((s.r, Ctl::Strip(dock)));
+        if !local { self.hits.push((s.r, Ctl::Strip(dock))); }
     }
 
     /// The item under the pointer while it is dragged.

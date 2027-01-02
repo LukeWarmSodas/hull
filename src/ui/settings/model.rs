@@ -204,8 +204,10 @@ pub enum Row {
     Note(&'static str),
     /// Every theme, a card each.
     Looks,
+    Displays,
     /// The picture of the screen.
     Screen,
+    OneScreen,
     /// What is not on the bar or the dock yet.
     Adder,
     /// The dock's settings or the top bar's.
@@ -666,7 +668,7 @@ fn dock_rows(c: &Config, st: &State, pins: &[String]) -> Vec<Row> {
     v.push(seg("dock_style", "Shape", "Islands: its parts float on their own. One bar: a single bar along the whole edge.", "style islands bar"));
     v.push(seg("dock_align", "Apps sit at", "Where the apps are along the dock. Items can go to its far ends.", "align centre middle"));
     v.push(toggle("dock_all_monitors", "On every screen", "A dock on each screen, not only the main one.", "monitor display multiple"));
-    if c.dock_all_monitors {
+    if super::layout::extra_dock(c) {
         v.push(seg("dock_windows", "Windows shown", "On each screen's dock: every window, or only those on that screen.", "monitor display"));
     }
     v.push(Row::Head("Apps"));
@@ -751,10 +753,17 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
     match page {
         P_LAYOUT => {
             let mut v = Vec::new();
+            let several = !super::layout::choices().is_empty();
+            if several { v.push(Row::Displays) }
             if config::empty() == (true, true) {
-                v.push(Row::Warn("The dock and the top bar are both empty, so both are hidden.", "Show apps", "show_apps"));
+                let why = if several { "No screen has a dock or a top bar to show." } else { "The dock and the top bar are both empty, so both are hidden." };
+                v.push(Row::Warn(why, "Show apps", "show_apps"));
             }
             v.push(Row::Screen);
+            if st.screen.is_some() {
+                v.push(Row::OneScreen);
+                return v;
+            }
             if let Some(id) = st.selected.filter(|i| c.zone_of(i).is_some()) {
                 v.push(set(Kind::Place, id, item_label(id), "Drag it in the picture to change its order.", ""));
                 if config::sizes_of(id).len() > 1 {

@@ -66,6 +66,7 @@ fn step_in(lo: u32, hi: u32, percent: u8) -> u32 {
 }
 
 struct Found {
+    rect: RECT,
     handle: HMONITOR,
     id: String,
     main: bool,
@@ -77,7 +78,7 @@ fn all() -> Vec<Found> {
         let mut i = MONITORINFOEXW::default();
         i.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
         if unsafe { GetMonitorInfoW(m, &mut i as *mut _ as *mut MONITORINFO) }.as_bool() {
-            out.push(Found { handle: m, id: util::from_wide(&i.szDevice), main: i.monitorInfo.dwFlags & 1 != 0 });
+            out.push(Found { rect: i.monitorInfo.rcMonitor, handle: m, id: util::from_wide(&i.szDevice), main: i.monitorInfo.dwFlags & 1 != 0 });
         }
         BOOL(1)
     }
@@ -92,6 +93,7 @@ fn all() -> Vec<Found> {
 /// One screen as the display configuration has it: its place (`\\.\DISPLAY1`), its path, its name, whether it is a
 /// laptop's own, and whether it shows HDR.
 struct Path {
+    device: String,
     id: String,
     path: DISPLAYCONFIG_PATH_INFO,
     name: String,
@@ -125,10 +127,25 @@ fn paths() -> Vec<Path> {
             let mut c = DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO::default();
             c.header = target::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO.0, &path);
             let hdr = DisplayConfigGetDeviceInfo(&mut c.header) == 0 && is_hdr(c.Anonymous.value);
-            out.push(Path { id: util::from_wide(&src.viewGdiDeviceName), name: if named { util::from_wide(&dst.monitorFriendlyDeviceName) } else { String::new() }, internal, hdr, path });
+            let device = if named { util::from_wide(&dst.monitorDevicePath).to_ascii_lowercase() } else { String::new() };
+            out.push(Path { device, id: util::from_wide(&src.viewGdiDeviceName), name: if named { util::from_wide(&dst.monitorFriendlyDeviceName) } else { String::new() }, internal, hdr, path });
         }
     }
     out
+}
+
+/// Match a desktop rectangle to a physical target without asking the monitor about brightness.
+/// A cloned desktop with several targets has no one device to save settings for.
+pub fn devices() -> Vec<(RECT, String, String)> {
+    let paths = paths();
+    all().into_iter().filter_map(|f| {
+        let mut matching = paths.iter().filter(|p| p.id == f.id);
+        let p = matching.next()?;
+        if p.device.is_empty() || matching.next().is_some() {
+            return None;
+        }
+        Some((f.rect, p.device.clone(), p.name.clone()))
+    }).collect()
 }
 
 /// Advanced colour is on (bit 1), and not only for a wide range of colours on an ordinary screen (bit 2). Pure.
