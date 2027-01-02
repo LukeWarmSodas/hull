@@ -1402,12 +1402,13 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 "volume" => super::island::speaker(c, x, slot.cy(), 15.0, cx.vol.map(|v| if v.muted { None } else { Some(v.level) }).unwrap_or(Some(0.5)), theme::text_2()),
                 "wifi" if !on => c.icon(icon::WIFI_OFF, x, slot.cy(), 15.0, theme::pale(), 1.7),
                 "dnd" if on => c.icon(icon::DND_F, x, slot.cy(), 14.0, col, 1.8),
-                "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::DANGER, 1.7),
+                "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::danger(), 1.7),
                 // The layout's own letters, as Windows' taskbar shows them.
                 "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::new(11.5, theme::text_2()).w(600).center()),
                 _ => c.icon(icon_of(id), x, slot.cy(), 15.0, col, 1.7),
             };
-            button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| {
+            // In a contrast theme the accent alone does not say that it is on.
+            button(c, cx, slot, hv, pr, cx.page_of == Some(id) || on && theme::contrast(), |c| {
                 if !slides {
                     return with_word(c, cx, id, slot, picture);
                 }
@@ -1916,6 +1917,10 @@ pub fn slid(r: RECT, edge: Edge, off: i32) -> (i32, i32) {
 /// any wallpaper.
 fn shade(c: &mut draw::Canvas, edge: Edge, w: f32, h: f32) {
     let s = theme::solid();
+    if theme::contrast() {
+        c.rect(0.0, 0.0, w, h, s);
+        return edge_line(c, edge, w, h);
+    }
     // Even behind the text, white wallpaper or not, then out in a soft curve: its end does not show.
     let mut stops: Vec<(f32, draw::Color)> = (0..=8)
         .map(|i| i as f32 / 8.0)

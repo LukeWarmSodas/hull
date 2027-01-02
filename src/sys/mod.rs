@@ -48,6 +48,7 @@ pub mod tray;
 pub mod tray_find;
 pub mod uninstall;
 pub mod update;
+pub mod contrast;
 pub mod wallpaper;
 pub mod watch;
 pub mod weather;

@@ -502,7 +502,7 @@ fn body_of(id: &'static str, sp: &Spec) -> Act {
 
 /// A switch that is on: its colour, and that of what lies on it. A muted microphone is a warning, not a switch that is on.
 fn lit(id: &str) -> (draw::Color, draw::Color) {
-    let red = if theme::light() { theme::empty() } else { theme::DANGER };
+    let red = if theme::light() { theme::empty() } else { theme::danger() };
     if id == "mic" { (red.alpha(0.18), red) } else { (theme::accent(), theme::on_accent()) }
 }
 
@@ -578,7 +578,7 @@ fn charge_of(v: &View) -> (Option<u8>, draw::Color) {
     let p = v.snap.battery.and_then(|b| b.percent);
     let state = v.snap.battery.and_then(|b| b.percent.map(|p| charge(p, b))).unwrap_or(Charge::Plenty);
     // The accent is for what is switched on.
-    (p, charge_colour(state).alpha(if state == Charge::Plenty { 0.14 } else { 0.34 }))
+    (p, charge_colour(state).alpha(if state == Charge::Plenty || theme::contrast() { 0.14 } else { 0.34 }))
 }
 
 /// A large tile of something that is read all the time: its name, its number, and how it went.
@@ -1188,7 +1188,7 @@ fn app_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Ac
             Icon::None => c.letter_tile(&a.name, ib, round::CHIP),
         }
         if a.muted {
-            c.icon(icon::MUTE_X, ib.cx() - 4.0, ib.cy(), 18.0, theme::DANGER, 2.0);
+            c.icon(icon::MUTE_X, ib.cx() - 4.0, ib.cy(), 18.0, theme::danger(), 2.0);
         }
     });
     hits.push((ib, mute));
@@ -1411,7 +1411,7 @@ fn pill(c: &mut draw::Canvas, v: &View, act: Act, label: &str, r: R, strong: boo
         let (bg, fg) = if strong {
             (if hot { theme::accent().alpha(0.88) } else { theme::accent() }, theme::on_accent())
         } else if danger && hot {
-            (theme::DANGER.alpha(0.18), theme::DANGER)
+            (theme::danger().alpha(0.18), theme::danger())
         } else {
             (if hot { theme::fill_hover().alpha(1.6) } else { theme::fill_sel() }, theme::text())
         };
@@ -1584,7 +1584,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             }
             if let Some((who, msg)) = &v.error {
                 if *who == n.ssid {
-                    c.text(msg, x, y, w, 18.0, &Text::new(11.5, theme::DANGER));
+                    c.text(msg, x, y, w, 18.0, &Text::new(11.5, theme::danger()));
                 }
                 y += 20.0;
             }
@@ -1609,7 +1609,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let mut y = r.y + 4.0;
             if let Some((who, msg)) = &v.error {
                 if *who == d.id {
-                    c.text(msg, x, y, w, 18.0, &Text::new(11.5, theme::DANGER));
+                    c.text(msg, x, y, w, 18.0, &Text::new(11.5, theme::danger()));
                 }
                 y += 20.0;
             }
@@ -1630,7 +1630,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             c.text(&d.name, r.x + 36.0, r.y, r.w - 120.0, r.h, &Text::new(12.5, theme::text()));
             let failed = v.error.as_ref().is_some_and(|e| e.0 == d.id);
             let st = if v.busy_dev.as_deref() == Some(d.id.as_str()) { "Pairing…" } else if failed { "Try again" } else { "Pair" };
-            c.text(st, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, if failed { theme::DANGER } else { theme::text() }).w(500).right());
+            c.text(st, r.right() - 90.0, r.y, 80.0, r.h, &Text::new(11.5, if failed { theme::danger() } else { theme::text() }).w(500).right());
             hits.push((r, act));
         }
         Row::Pin => {
@@ -1665,7 +1665,7 @@ fn detail_row(c: &mut draw::Canvas, v: &View, row: &Row, r: R, hits: &mut Vec<(R
             let muted = v.mic == Some(true);
             let act = Act::Toggle("mic");
             row_bg(c, r, v.hot(act), false);
-            c.icon(if muted { icon::MIC_OFF } else { icon::MIC }, r.x + 20.0, r.cy(), 16.0, if muted { theme::DANGER } else { theme::text_2() }, 1.7);
+            c.icon(if muted { icon::MIC_OFF } else { icon::MIC }, r.x + 20.0, r.cy(), 16.0, if muted { theme::danger() } else { theme::text_2() }, 1.7);
             c.text("Microphone", r.x + 40.0, r.y, 160.0, r.h, &Text::new(12.5, theme::text()));
             switch(c, R::new(r.right() - 46.0, r.cy() - 10.0, 36.0, 20.0), 1.0 - v.amount("mic"), v.hot(act));
             hits.push((r, act));
@@ -1961,8 +1961,8 @@ pub fn controls(c: &mut draw::Canvas, v: &View, placed: &[Placed], hits: &mut Ve
         let act = Act::Remove(p.at);
         let hot = v.hot(act);
         c.knob(bx + 9.0, by + 9.0, 10.5, theme::solid(), None);
-        c.knob(bx + 9.0, by + 9.0, 8.5, if hot { theme::DANGER } else { theme::fill_sel().alpha(2.0) }, None);
-        c.icon(icon::MINUS, bx + 9.0, by + 9.0, 10.0, theme::text(), 2.0);
+        c.knob(bx + 9.0, by + 9.0, 8.5, if hot { theme::danger() } else { theme::fill_sel().alpha(2.0) }, None);
+        c.icon(icon::MINUS, bx + 9.0, by + 9.0, 10.0, if hot && theme::contrast() { theme::on_danger() } else { theme::text() }, 2.0);
         badges.push((R::new(bx - 2.0, by - 2.0, 22.0, 22.0), act));
         slots.push((r, Act::Slot(p.at)));
     }
@@ -2040,9 +2040,9 @@ fn footer(c: &mut draw::Canvas, v: &View, x0: f32, mut y: f32, hits: &mut Vec<(R
             let b = R::new(x0 + i as f32 * (bw + GAP), y, bw, POWER_H);
             let armed = v.armed == Some(*act);
             c.with_transform(press_scale(v, *act), b.cx(), b.cy(), 0.0, 0.0, |c| {
-                let bg = if armed { theme::DANGER.alpha(0.18) } else if v.hot(*act) { theme::fill_hover() } else { theme::fill() };
+                let bg = if armed { theme::danger().alpha(0.18) } else if v.hot(*act) { theme::fill_hover() } else { theme::fill() };
                 c.rrect(b.x, b.y, b.w, b.h, round::ROW, bg);
-                fitted(c, if armed { ask } else { label }, b.inset(3.0), Text::new(12.0, if armed { theme::DANGER } else { theme::text() }).w(500).center());
+                fitted(c, if armed { ask } else { label }, b.inset(3.0), Text::new(12.0, if armed { theme::danger() } else { theme::text() }).w(500).center());
             });
             hits.push((b, *act));
         }

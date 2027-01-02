@@ -360,7 +360,10 @@ pub fn draw_item(c: &mut Canvas, slot: R, t: &Tile, round_: f32, hover: bool) {
     let s = (side * 0.62).round();
     let b = R::new(slot.cx() - s / 2.0, slot.cy() - s / 2.0, s, s);
     if t.count > 1 {
-        c.with_rotation(9.0, b.cx(), b.cy(), |c| c.rrect(b.x, b.y, b.w, b.h, 4.0, theme::solid_sel()));
+        c.with_rotation(9.0, b.cx(), b.cy(), |c| {
+            c.rrect(b.x, b.y, b.w, b.h, 4.0, theme::solid_sel());
+            c.outline(b, 4.0);
+        });
     }
     picture(c, b, t.pic.as_ref(), 4.0);
     if t.count > 1 {
@@ -413,6 +416,7 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
             // One more behind it.
             c.with_rotation(9.0, b.cx(), b.cy(), |c| {
                 c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::solid_sel());
+                c.outline(b, round::CHIP);
             });
         }
         picture(c, b, t.pic.as_ref(), round::CHIP);
@@ -437,6 +441,7 @@ fn picture(c: &mut Canvas, b: R, pic: Option<&(Arc<Image>, bool)>, radius: f32) 
         Some((img, false)) => c.image(img, b, 0.0, 1.0),
         None => {
             c.rrect(b.x, b.y, b.w, b.h, radius, theme::solid_sel());
+            c.outline(b, radius);
             c.icon(icon::PAGE, b.cx(), b.cy(), b.w * 0.5, theme::muted(), 1.6);
         }
     }
@@ -849,6 +854,9 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
         let x = R::new(b.right() - 22.0, b.y + 3.0, 19.0, 19.0);
         let hot = look.hover == Some(Hit::Remove(it.id));
         c.knob(x.cx(), x.cy(), 9.5, theme::solid_sel(), None);
+        if theme::contrast() {
+            c.knob(x.cx(), x.cy(), 9.5, theme::border(), Some(1.0));
+        }
         c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 2.2);
         hits.push((shown(x), Hit::Remove(it.id)));
     }

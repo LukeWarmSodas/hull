@@ -638,13 +638,13 @@ fn scroll_bar(c: &mut Canvas, x: f32, y: f32, room: f32, all: f32, at: f32) {
 
 fn button(c: &mut Canvas, label: &str, r: R, hot: bool, danger: bool) {
     let ink = match (danger, hot) {
-        (true, true) => hex(0x1a0606, 1.0),
-        (true, false) if theme::light() => hex(0xb91c1c, 1.0),
-        (true, false) => theme::DANGER,
+        (true, true) => theme::on_danger(),
+        (true, false) if theme::light() && !theme::contrast() => hex(0xb91c1c, 1.0),
+        (true, false) => theme::danger(),
         (false, _) => theme::text(),
     };
     if danger {
-        c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::DANGER.alpha(if hot { 1.0 } else { 0.18 }));
+        c.rrect(r.x, r.y, r.w, r.h, round::ROW, theme::danger().alpha(if hot { 1.0 } else { 0.18 }));
     } else {
         c.card(r, round::ROW, hot, 0.0);
     }
@@ -801,7 +801,7 @@ fn row(cv: &mut Canvas, r: R, e: &Entry, q: &str, on: bool, hover: Option<Hit>, 
     };
     let (rest, hot) = if e.pinned { (theme::accent(), theme::accent()) } else { (theme::muted(), theme::text()) };
     small(r.right() - 64.0, Hit::Pin(e.id), if e.pinned && hover == Some(Hit::Pin(e.id)) { icon::UNPIN } else { icon::PIN }, Ink { rest, hot, under: theme::fill_hover() });
-    small(r.right() - 34.0, Hit::Delete(e.id), icon::TRASH, Ink { rest: theme::muted(), hot: theme::DANGER, under: theme::DANGER.alpha(0.18) });
+    small(r.right() - 34.0, Hit::Delete(e.id), icon::TRASH, Ink { rest: theme::muted(), hot: theme::danger(), under: theme::danger().alpha(0.18) });
 }
 
 /// All of the chosen entry.

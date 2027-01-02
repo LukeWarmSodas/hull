@@ -257,6 +257,11 @@ Greys are worked out from the background and the text, so that the palest words 
 too, and what only decorates 3 to 1. Colours of your own and the wallpaper's are treated the same, as far as your text itself
 can be read on your background.
 
+While one of Windows' **contrast themes** is on (Windows Settings > Accessibility > Contrast themes), Hull takes its colours
+in place of yours. Grounds are solid, there are no shadows, and cards, buttons and fields have an outline: a thin one as they
+are, a wider one under the pointer, and the widest on what is chosen or on. Your own look stays as you left it and is back when
+the contrast theme is off.
+
 A **backdrop** (Ink, Slate, Midnight, Void, Paper, Snow) changes only the background and foreground. Hull's logo takes
 the theme's corners too.
 

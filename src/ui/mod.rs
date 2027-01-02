@@ -269,6 +269,7 @@ pub fn run(opts: Options) {
         config::load();
     }
     film::prepare();
+    config::read_contrast();
     let mode = sys::mode::detect();
     crate::log!("starting in {:?} mode (shell window: {}) with {:?}", mode, sys::mode::shell_owner(), opts);
     install_ctrl_c();
@@ -1332,10 +1333,19 @@ fn look_changed() {
     see_through();
 }
 
+/// A contrast theme of Windows' came, went or is another one.
+pub fn contrast_changed() {
+    if config::read_contrast() {
+        see_through();
+        redraw_all();
+        island::refit();
+    }
+}
+
 /// Whether panels can be glass may have changed: the settings, Windows' "Transparency effects", or it saves energy now.
 pub fn see_through() {
     let was = glass::on();
-    glass::refresh(config::get().glass > 0);
+    glass::refresh(config::get().glass > 0 && config::contrast().is_none());
     if glass::on() != was {
         redraw_all();
         island::refit();

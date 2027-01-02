@@ -60,8 +60,9 @@ impl Color {
 /// Every grey, border and fill is a mix of the two, so a light background gives a light theme that still reads.
 pub mod theme {
     use super::{Color, hex};
-    use crate::sys::wallpaper::contrast;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use crate::sys::contrast::Colours;
+    use crate::sys::wallpaper::contrast as reads;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     static BG: AtomicU32 = AtomicU32::new(0x141417);
     static FG: AtomicU32 = AtomicU32::new(0xfafafa);
@@ -69,12 +70,38 @@ pub mod theme {
     /// The greys, from the strongest to the palest (see [`greys`]): these are Studio's.
     static GREYS: [AtomicU32; 4] = [AtomicU32::new(0xb0b0b1), AtomicU32::new(0x9e9e9f), AtomicU32::new(0x8e8e8f), AtomicU32::new(0x707072)];
 
-    pub fn set(bg: u32, fg: u32) {
+    /// A contrast theme of Windows' is on; its accent, and what it puts on that.
+    static CONTRAST: AtomicBool = AtomicBool::new(false);
+    static ACCENT: AtomicU32 = AtomicU32::new(0);
+    static ON_ACCENT: AtomicU32 = AtomicU32::new(0);
+
+    /// The background and the text, and Windows' contrast theme where they are from one.
+    pub fn set(bg: u32, fg: u32, theme: Option<Colours>) {
         BG.store(bg, Ordering::Relaxed);
         FG.store(fg, Ordering::Relaxed);
-        for (now, g) in GREYS.iter().zip(greys(bg, fg)) {
+        // Who has one on cannot tell one grey from another: words are the text's colour, or what it has for what is off.
+        for (now, g) in GREYS.iter().zip(theme.map_or_else(|| greys(bg, fg), |t| [fg, fg, t.grey, t.grey])) {
             now.store(g, Ordering::Relaxed);
         }
+        ACCENT.store(theme.map_or(0, |t| t.accent), Ordering::Relaxed);
+        ON_ACCENT.store(theme.map_or(0, |t| t.on_accent), Ordering::Relaxed);
+        CONTRAST.store(theme.is_some(), Ordering::Relaxed);
+    }
+    /// Whether one of Windows' contrast themes is on. Everything is solid then, and what a wash of colour shows otherwise has
+    /// an outline (see [`edge`]).
+    pub fn contrast() -> bool {
+        CONTRAST.load(Ordering::Relaxed)
+    }
+    /// In a contrast theme: how wide the outline is that stands for a wash of colour, by how strong the wash is. A card has a
+    /// thin one, what is under the pointer one twice and what is chosen or on one three times as wide, so that they can be told
+    /// apart without their colours. `side`: the shorter side of the thing. None: it is a colour of its own, and is filled. Pure.
+    pub fn edge(alpha: f32, side: f32) -> Option<f32> {
+        if alpha >= 0.8 {
+            return None;
+        }
+        // The first bit of something that fades in is thinner.
+        let wide = if alpha < 0.05 { alpha * 20.0 } else { (alpha * 10.0).clamp(1.0, 3.0) };
+        Some(wide.min((side / 10.0).max(1.0)))
     }
     fn grey(i: usize) -> Color {
         hex(GREYS[i].load(Ordering::Relaxed), 1.0)
@@ -91,7 +118,7 @@ pub mod theme {
     /// background and on a card. Where the text has little contrast itself, they share out what there is. Pure.
     pub fn greys(bg: u32, fg: u32) -> [u32; 4] {
         let card = card(bg, fg);
-        let reach = |c: u32| contrast(c, bg).min(contrast(c, card));
+        let reach = |c: u32| reads(c, bg).min(reads(c, card));
         let most = reach(fg);
         let dim = WORDS.min(most);
         // Part of the way from `dim` to the text, as the eye sees it.
@@ -126,6 +153,9 @@ pub mod theme {
     }
     /// Bars: a step darker than the panels.
     pub fn stage() -> Color {
+        if contrast() {
+            return bg();
+        }
         bg().lerp(hex(0, 1.0), if light() { 0.06 } else { 0.45 })
     }
     pub fn solid() -> Color {
@@ -136,11 +166,17 @@ pub mod theme {
         solid().lerp(Color(fg().0, fg().1, fg().2, solid().3), if light() { 0.14 } else { 0.18 })
     }
     pub fn border() -> Color {
+        if contrast() {
+            return fg();
+        }
         fg().alpha(if light() { 0.12 } else { 0.08 })
     }
     /// A panel's edge from its top to its bottom, as light from above falls on it: brighter at the top on a dark
     /// background, darker towards the bottom on a light one.
     pub fn rim() -> [Color; 3] {
+        if contrast() {
+            return [fg(); 3];
+        }
         if light() { [0.07, 0.11, 0.17].map(|a| fg().alpha(a)) } else { [0.2, 0.09, 0.06].map(|a| fg().alpha(a)) }
     }
     /// The ground of glass, at the top and at the bottom: with a breath of the accent, so it belongs to the rest.
@@ -152,7 +188,7 @@ pub mod theme {
         fg()
     }
     pub fn text_2() -> Color {
-        fg().lerp(bg(), 0.1)
+        if contrast() { fg() } else { fg().lerp(bg(), 0.1) }
     }
     /// What says more about the text beside it.
     pub fn muted() -> Color {
@@ -172,43 +208,52 @@ pub mod theme {
     }
     /// What stands on a panel: a card, a tile, a field, a button. It has no outline, so the fill alone has to show it.
     pub fn fill() -> Color {
-        fg().alpha(fill_part(bg()))
+        fg().alpha(if contrast() { 0.1 } else { fill_part(bg()) })
     }
     pub fn fill_hover() -> Color {
-        fg().alpha(if light() { 0.10 } else { 0.12 })
+        fg().alpha(if contrast() { 0.2 } else if light() { 0.10 } else { 0.12 })
     }
     pub fn fill_sel() -> Color {
-        fg().alpha(if light() { 0.11 } else { 0.13 })
+        fg().alpha(if contrast() { 0.3 } else if light() { 0.11 } else { 0.13 })
     }
     /// A card whose control is on, where the accent itself would be too much (it holds a name, a state and a button).
     pub fn tint() -> Color {
-        accent().alpha(if light() { 0.15 } else { 0.18 })
+        accent().alpha(if contrast() { 0.3 } else if light() { 0.15 } else { 0.18 })
     }
     /// The accent, from the settings (default #7c8cff).
     pub fn accent() -> Color {
-        hex(crate::ui::config::accent(), 1.0)
+        hex(if contrast() { ACCENT.load(Ordering::Relaxed) } else { crate::ui::config::accent() }, 1.0)
     }
     /// Hull's logo colour: the settings' icon colour, else the accent.
     pub fn icon() -> Color {
         match crate::ui::config::icon_color() {
-            Some(c) => hex(c, 1.0),
-            None => accent(),
+            Some(c) if !contrast() => hex(c, 1.0),
+            _ => accent(),
         }
     }
     /// Text and icons on the accent: dark on a light accent, white on a dark one.
     pub fn on_accent() -> Color {
+        if contrast() {
+            return hex(ON_ACCENT.load(Ordering::Relaxed), 1.0);
+        }
         if luminance(accent()) > 0.55 { hex(0x09090b, 1.0) } else { hex(0xffffff, 1.0) }
     }
-    pub const DANGER: Color = hex(0xf87171, 1.0);
+    /// What deletes or went wrong, and what lies on it. In a contrast theme, here and below, words and pictures say it alone.
+    pub fn danger() -> Color {
+        if contrast() { fg() } else { hex(0xf87171, 1.0) }
+    }
+    pub fn on_danger() -> Color {
+        if contrast() { bg() } else { hex(0x1a0606, 1.0) }
+    }
     /// A battery that is plugged in, and one that is getting low; darker on a light background, to be seen there.
     pub fn good() -> Color {
-        hex(if light() { 0x16a34a } else { 0x34d15c }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0x16a34a } else { 0x34d15c }, 1.0) }
     }
     pub fn low() -> Color {
-        hex(if light() { 0xd39e00 } else { 0xfacc15 }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0xd39e00 } else { 0xfacc15 }, 1.0) }
     }
     pub fn empty() -> Color {
-        hex(if light() { 0xdc2626 } else { 0xff453a }, 1.0)
+        if contrast() { fg() } else { hex(if light() { 0xdc2626 } else { 0xff453a }, 1.0) }
     }
     pub const BLACK: Color = hex(0x000000, 1.0);
     pub const CLEAR: Color = hex(0x000000, 0.0);
@@ -232,7 +277,10 @@ pub mod round {
 /// Applies the look from the settings: colours, fonts and text size (fonts are picked again on the next draw).
 pub fn set_look(c: &crate::ui::config::Config) {
     let (bg, fg, _) = crate::ui::config::colours(c);
-    theme::set(bg, fg);
+    match crate::ui::config::contrast() {
+        Some(t) => theme::set(t.background, t.text, Some(t)),
+        None => theme::set(bg, fg, None),
+    }
     GLASS.store(c.glass.min(100), std::sync::atomic::Ordering::Relaxed);
     CORNERS.store(Shape::of(&c.corners) as u8, std::sync::atomic::Ordering::Relaxed);
     if let Ok(mut f) = FONTS.lock() {
@@ -251,6 +299,11 @@ static GLASS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0
 /// disturbs less. Pure.
 fn solidity(glass: u32, blurred: bool) -> f32 {
     1.0 - glass.min(100) as f32 / 100.0 * if blurred { 0.65 } else { 0.42 }
+}
+
+/// How solid the ground is now. A contrast theme has no glass.
+fn solid_now() -> f32 {
+    if theme::contrast() { 1.0 } else { solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()) }
 }
 
 /// The four shapes everything is drawn in (`[look] corners`). Not one shape scaled: each has its own answer for panels,
@@ -1934,8 +1987,32 @@ impl Canvas<'_> {
         if c.3 <= 0.0 || w <= 0.0 || h <= 0.0 {
             return;
         }
+        let c = match self.edged(c, w.min(h)) {
+            Some((c, Some(wide))) => return self.round_line(x, y, w, h, r, c, wide),
+            Some((c, None)) => c,
+            None => c,
+        };
         let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, w, h), radiusX: r.min(w / 2.0).min(h / 2.0), radiusY: r.min(w / 2.0).min(h / 2.0) };
         unsafe { self.rt.FillRoundedRectangle(&rr, self.paint(c)) }
+    }
+
+    /// In a contrast theme, what becomes of something filled with `c`, `side` across at its shorter one: a wash of colour would
+    /// not be seen there, so it is the outline of it, or filled whole where it is too thin to have one. None: as it is.
+    fn edged(&self, c: Color, side: f32) -> Option<(Color, Option<f32>)> {
+        const THIN: f32 = 3.6;
+        if !theme::contrast() {
+            return None;
+        }
+        let wide = theme::edge(c.3, side)?;
+        // A scroll bar, a line: it comes and goes as the wash would.
+        if side < THIN { Some((Color(c.0, c.1, c.2, (c.3 * 3.0).min(1.0)), None)) } else { Some((Color(c.0, c.1, c.2, 1.0), Some(wide))) }
+    }
+
+    /// In a contrast theme: the outline of something solid that has none, as it lies on what is as dark or light as it is.
+    pub fn outline(&mut self, r: R, radius: f32) {
+        if theme::contrast() {
+            self.rrect_line(r.x, r.y, r.w, r.h, radius, theme::border(), 1.0);
+        }
     }
 
     pub fn rrect_line(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color, width: f32) {
@@ -1943,12 +2020,22 @@ impl Canvas<'_> {
         if c.3 <= 0.0 {
             return;
         }
+        let c = if theme::contrast() && c.3 >= 0.1 { Color(c.0, c.1, c.2, 1.0) } else { c };
+        self.round_line(x, y, w, h, r, c, width);
+    }
+
+    /// The same with the corner as it is drawn.
+    fn round_line(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color, width: f32) {
         let i = width / 2.0;
         let rr = D2D1_ROUNDED_RECT { rect: rf(x + i, y + i, w - width, h - width), radiusX: (r - i).max(0.0), radiusY: (r - i).max(0.0) };
         unsafe { self.rt.DrawRoundedRectangle(&rr, self.paint(c), width, None::<&ID2D1StrokeStyle>) }
     }
 
     pub fn circle(&mut self, cx: f32, cy: f32, r: f32, c: Color) {
+        // A dot too small to have an outline fades as it does (`spinner`).
+        if r >= 2.5 && let Some((c, Some(wide))) = self.edged(c, r * 2.0) {
+            return self.circle_line(cx, cy, r - wide / 2.0, c, wide);
+        }
         let e = D2D1_ELLIPSE { point: Vector2 { x: cx, y: cy }, radiusX: r, radiusY: r };
         unsafe { self.rt.FillEllipse(&e, self.paint(c)) }
     }
@@ -1968,6 +2055,10 @@ impl Canvas<'_> {
     /// The part of a switch or a slider that moves, or a round button: a circle, a rounded square or a square, as the settings
     /// ask (`circle` is always one). `line`: only its edge, this wide.
     pub fn knob(&mut self, cx: f32, cy: f32, r: f32, c: Color, line: Option<f32>) {
+        let (c, line) = match line.is_none().then(|| self.edged(c, r * 2.0)).flatten() {
+            Some((c, wide)) => (c, wide),
+            None => (c, line),
+        };
         let i = line.unwrap_or(0.0) / 2.0;
         let (half, k) = (r - i, (shape().knob(r) - i).max(0.0));
         let rr = D2D1_ROUNDED_RECT { rect: rf(cx - half, cy - half, half * 2.0, half * 2.0), radiusX: k, radiusY: k };
@@ -2005,6 +2096,10 @@ impl Canvas<'_> {
     /// A soft shadow under a rounded rectangle: dark close to it and fading out with no edge to be seen. A small picture of it is
     /// made once for each corner and stretched between them ([`Shadows`]).
     pub fn shadow(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, strength: f32) {
+        // Its outline sets a panel off.
+        if theme::contrast() {
+            return;
+        }
         let r = corner(w, h, r);
         // Under something light it is seen much more.
         let strength = strength * if theme::light() { 0.6 } else { 1.0 };
@@ -2067,7 +2162,7 @@ impl Canvas<'_> {
     /// The same where only a few DIPs around it are the window's own: a shadow that ends within them, the same on every side
     /// (the colour picker's labels).
     pub fn panel_close(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        for i in 1..=3 {
+        for i in (1..=3).filter(|_| !theme::contrast()) {
             let g = i as f32;
             self.rrect(x - g, y - g, w + g * 2.0, h + g * 2.0, r + g, theme::BLACK.alpha(0.07));
         }
@@ -2077,7 +2172,7 @@ impl Canvas<'_> {
     /// What a panel is drawn on: the background, in a rounded rectangle. As glass it takes the place of what was drawn there (the
     /// panel's own shadow), so only the windows behind it are seen through it.
     pub fn ground(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        let k = solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on());
+        let k = solid_now();
         let over = if k < 1.0 { self.rt.cast::<ID2D1DeviceContext>().ok() } else { None };
         unsafe {
             if let Some(d) = &over {
@@ -2136,7 +2231,7 @@ impl Canvas<'_> {
                 })
                 .collect()
         };
-        let col = theme::solid().alpha(solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()));
+        let col = theme::solid().alpha(solid_now());
         for far in [false, true] {
             let mut p = arc(r, far);
             p.push(at(if far { len } else { 0.0 }, thick));
@@ -2194,7 +2289,7 @@ impl Canvas<'_> {
         self.push_clip(r);
         if a + b <= 0.01 {
             f(self);
-        } else if solidity(GLASS.load(std::sync::atomic::Ordering::Relaxed), super::glass::on()) >= 1.0 {
+        } else if solid_now() >= 1.0 {
             // On a solid ground its own colour over both ends does it; not over the panel's edge, for a list as wide as it.
             f(self);
             let g = theme::solid();
@@ -2514,7 +2609,8 @@ impl Canvas<'_> {
     /// How full something is, as a ring.
     pub fn gauge(&mut self, cx: f32, cy: f32, r: f32, part: f32, c: Color, width: f32) {
         let out = r + width / 2.0;
-        self.knob(cx, cy, out, theme::fill_sel().alpha(1.8), Some(width));
+        // How full: a thick part of a thin ring, where its colour does not say it.
+        self.knob(cx, cy, out, theme::fill_sel().alpha(1.8), Some(if theme::contrast() { 1.0 } else { width }));
         self.knob_arc(cx, cy, out, r, part, c, width);
     }
 
@@ -2865,6 +2961,34 @@ pub mod tests {
         // The image was not shown for long.
         c.drawn();
         assert_eq!(c.all.len(), 1);
+    }
+
+    #[test]
+    fn a_contrast_theme_tells_things_apart_without_colour() {
+        let _held = LOOK.lock();
+        for (name, t) in crate::sys::contrast::FOUR {
+            theme::set(t.background, t.text, Some(t));
+            // A card, one under the pointer, one that is chosen and a switched on one; text alone is as strong as it is.
+            let [card, hot, chosen] = [theme::fill(), theme::fill_hover(), theme::fill_sel()].map(|c| theme::edge(c.3, 40.0).unwrap());
+            assert!(card >= 1.0 && hot >= card + 1.0 && chosen >= hot + 1.0, "{name}: {card} {hot} {chosen}");
+            assert_eq!(theme::edge(theme::tint().3, 40.0), Some(chosen));
+            assert_eq!([theme::muted(), theme::faint(), theme::text_2(), theme::danger(), theme::low()], [theme::text(); 5], "{name}");
+            assert_eq!((theme::on_accent(), theme::border(), solid_now()), (hex(t.on_accent, 1.0), theme::text(), 1.0), "{name}");
+            // Drawn: the ground is the theme's own, all of it, and a card on it is an outline with nothing in it.
+            let at = |px: &[u8], x: usize, y: usize| px[(y * 360 + x) * 4..][..3].iter().rev().fold(0u32, |v, c| v << 8 | *c as u32);
+            let px = pixels(1.0, |c| {
+                c.panel(10.0, 10.0, 340.0, 230.0, 0.0);
+                c.card(R::new(40.0, 40.0, 100.0, 60.0), 0.0, false, 0.0);
+                c.card(R::new(200.0, 40.0, 100.0, 60.0), 0.0, false, 1.0);
+            });
+            assert_eq!((at(&px, 20, 200), at(&px, 5, 200), at(&px, 10, 200)), (t.background, 0, t.text), "{name}: ground, no shadow, edge");
+            assert_eq!([40, 41, 90].map(|x| at(&px, x, 70)), [t.text, t.background, t.background], "{name}: off");
+            assert_eq!([200, 201, 202, 203, 250].map(|x| at(&px, x, 70)), [t.accent, t.accent, t.accent, t.background, t.background], "{name}: on");
+        }
+        // A button in a colour of its own is filled, and the first bit of what fades in is thin.
+        assert_eq!((theme::edge(0.88, 30.0), theme::edge(0.01, 30.0).map(|w| w < 0.5)), (None, Some(true)));
+        set_look(&crate::ui::config::Config::default());
+        assert!(!theme::contrast());
     }
 
     /// The look is one for all tests: held by the one that changes it, and by those it would disturb.

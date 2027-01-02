@@ -2673,6 +2673,13 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             LRESULT(0)
         }
+        // The switch for contrast themes is said before their colours are there.
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            if msg != WM_SETTINGCHANGE || wparam.0 == SPI_SETHIGHCONTRAST.0 as usize {
+                super::ui_call(super::contrast_changed);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_INPUT => {
             for h in PAD.with(|p| p.borrow_mut().input(lparam)) {
                 super::on_trackpad(h);

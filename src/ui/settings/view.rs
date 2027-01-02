@@ -19,7 +19,9 @@ use crate::ui::quick_view::{self, View};
 use crate::ui::update::{self, Stage};
 use crate::ui::{App, gdi, topbar};
 
-const WARN: Color = hex(0xf5a524, 1.0);
+fn amber() -> Color {
+    if theme::contrast() { theme::text() } else { hex(0xf5a524, 1.0) }
+}
 const ROW: f32 = 38.0;
 /// Rows that belong together lie on one card: around what is on it, at its sides, and above the first and under the last.
 const PAD: f32 = 14.0;
@@ -638,8 +640,8 @@ impl Page<'_> {
         let tw = self.cw + PAD * 2.0 - 62.0 - bw;
         let h = (height(t, &f, tw) + 18.0).max(42.0);
         let r = self.wide(y + 2.0, h);
-        c.rrect(r.x, r.y, r.w, r.h, round::CARD, WARN.alpha(0.16));
-        c.icon(icon::WARN, r.x + 20.0, r.cy(), 16.0, WARN, 1.8);
+        c.rrect(r.x, r.y, r.w, r.h, round::CARD, amber().alpha(0.16));
+        c.icon(icon::WARN, r.x + 20.0, r.cy(), 16.0, amber(), 1.8);
         let th = height(t, &f, tw);
         c.text(t, r.x + 38.0, r.cy() - th / 2.0, tw, th + 2.0, &f);
         self.button(c, R::new(r.right() - 6.0 - bw, r.cy() - 15.0, bw, 30.0), label, Ctl::Button(key), false);
@@ -672,8 +674,9 @@ impl Page<'_> {
                     let g = l.glass as f32 / 100.0;
                     c.rrect_hgrad(r.x, r.y, r.w, r.h, round::ROW, &[(0.0, bg), (1.0, bg.lerp(ac, g))]);
                 }
+                c.outline(r, round::ROW);
                 if chosen {
-                    c.rrect_line(r.x, r.y, r.w, r.h, round::ROW, theme::accent(), 2.0);
+                    c.rrect_line(r.x, r.y, r.w, r.h, round::ROW, theme::accent(), if theme::contrast() { 3.0 } else { 2.0 });
                 } else if hot {
                     c.rrect(r.x, r.y, r.w, r.h, round::ROW, fg.alpha(0.07));
                 }
@@ -782,7 +785,7 @@ impl Page<'_> {
                 let r = R::new(r.right() - 42.0, cy - 12.0, 42.0, 24.0);
                 c.with_transform(if self.down(ctl) { 0.95 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
                     c.rrect(r.x, r.y, r.w, r.h, 12.0, theme::fill_sel().alpha(1.8).lerp(theme::accent(), v));
-                    c.knob(r.x + 12.0 + v * 18.0, r.cy(), 9.0, hex(0xffffff, 0.95), None);
+                    c.knob(r.x + 12.0 + v * 18.0, r.cy(), 9.0, if theme::contrast() { theme::text().lerp(theme::on_accent(), v) } else { hex(0xffffff, 0.95) }, None);
                 });
                 self.add(r, ctl);
             }
@@ -924,7 +927,7 @@ impl Page<'_> {
                 px += pw + 6.0;
             }
             let hard = colour::contrast(self.cfg.background, self.cfg.foreground) < 4.5;
-            let (say, col) = if hard { ("Text is hard to read on this background.", WARN) } else { ("Each sets the background and the text together.", theme::muted()) };
+            let (say, col) = if hard { ("Text is hard to read on this background.", amber()) } else { ("Each sets the background and the text together.", theme::muted()) };
             c.text(say, x, py + 36.0, w, 36.0, &Text::new(12.0, col).wrap());
         } else {
             let mut px = x;
@@ -1038,6 +1041,7 @@ impl Page<'_> {
         let y = if i.bottom() + 4.0 + bh <= window.bottom() - 8.0 { i.bottom() + 4.0 } else { i.y - 4.0 - bh };
         c.shadow(x, y, bw, bh, round::ROW, 0.8);
         c.rrect(x, y, bw, bh, round::ROW, theme::solid_sel());
+        c.outline(R::new(x, y, bw, bh), round::ROW);
         c.block(&b, x + 12.0, y + 8.0, t.color);
     }
 
@@ -1286,6 +1290,8 @@ impl Page<'_> {
             c.rrect(b.x, b.y, b.w, b.h, k, if hot { theme::solid_sel() } else { theme::solid() });
             if lit {
                 c.rrect_line(b.x, b.y, b.w, b.h, k, theme::accent(), 1.5);
+            } else {
+                c.outline(b, k);
             }
             if lit && s.form == BarForm::Bar {
                 // Its inner side, straight across.

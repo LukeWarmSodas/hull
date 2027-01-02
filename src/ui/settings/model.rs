@@ -736,8 +736,12 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
             seg("corners", "Corners", "The shape of everything Hull draws. Sharp: squares. Soft: rounded rectangles. Round: pills and circles. Windows 11: the corners Windows itself has.", "radius round square sharp windows native"),
             toggle("reduce_motion", "Reduce motion", "Nothing slides or grows; things fade. Also on when Windows' animation effects are off.", "animation animations"),
             ];
+            let contrast = crate::ui::draw::theme::contrast();
+            if contrast {
+                v.insert(0, Row::Warn("A contrast theme is on in Windows, and Hull takes its colours from it. What you choose here for colours and glass shows again when it is off.", "Open Windows settings", "contrast"));
+            }
             // Glass without Windows' blur: what is missing, right under it.
-            if c.glass > 0 && !crate::sys::status::transparency() {
+            if c.glass > 0 && !contrast && !crate::sys::status::transparency() {
                 if let Some(i) = v.iter().position(|r| matches!(r, Row::Set(s) if s.key == "glass")) {
                     v.insert(i + 1, set(Kind::Button("Open Windows settings"), "transparency", "To blur what is behind too", "Turn on \u{201c}Transparency effects\u{201d} there. Windows makes the blur, and only while that is on and it is not saving energy. Until then panels are see-through without it.", "glass blur frosted acrylic"));
                 }

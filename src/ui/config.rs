@@ -1377,7 +1377,7 @@ pub fn has_wallpaper() -> bool {
     ASKED.load(Ordering::Relaxed)
 }
 
-/// Background, foreground and accent as they are drawn: the settings', or the wallpaper's when they are to come from there
+/// Background, foreground and accent as they are drawn (but for a contrast theme): the settings', or the wallpaper's when they are to come from there
 /// (as light or dark as the apps are).
 pub fn colours(c: &Config) -> (u32, u32, u32) {
     let from = WALLPAPER.lock().ok().and_then(|w| *w).filter(|_| c.wallpaper_colours);
@@ -1388,6 +1388,24 @@ pub fn colours(c: &Config) -> (u32, u32, u32) {
         }
         None => (c.background, c.foreground, c.accent),
     }
+}
+
+/// Windows' contrast theme, while one is on.
+static CONTRAST: std::sync::Mutex<Option<crate::sys::contrast::Colours>> = std::sync::Mutex::new(None);
+
+pub fn contrast() -> Option<crate::sys::contrast::Colours> {
+    CONTRAST.lock().ok().and_then(|c| *c)
+}
+
+/// Asks Windows for its contrast theme, and takes its colours or lets go of them. Returns whether that is another one than
+/// before. Hull's own pictures show Hull's own colours.
+pub fn read_contrast() -> bool {
+    let now = crate::sys::contrast::now().filter(|_| !crate::ui::shots::active() && !crate::ui::film::on());
+    let was = CONTRAST.lock().map(|mut c| std::mem::replace(&mut *c, now)).unwrap_or(now);
+    if was != now {
+        publish(&get());
+    }
+    was != now
 }
 
 fn publish(c: &Config) {

@@ -253,6 +253,7 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
         // One piece, the desktop there is now lit in it.
         let all = R::new((sw - n_d as f32 * dw) / 2.0 - 3.0, top, n_d as f32 * dw + 6.0, 36.0);
         c.rrect(all.x, all.y, all.w, all.h, round::CARD, theme::solid());
+        c.outline(all, round::CARD);
         for i in 0..n_d {
             let r = R::new(all.x + 3.0 + i as f32 * dw, top, dw, all.h);
             let on = i == cur_d;
@@ -285,7 +286,9 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             let card = R::new(px_ - 8.0, py_ - HEAD, pw + 16.0, ph + HEAD + 8.0);
             c.rrect(card.x, card.y, card.w, card.h, round::CARD, if on || hov { theme::solid_sel() } else { theme::solid() });
             if on {
-                c.rrect_line(card.x, card.y, card.w, card.h, round::CARD, theme::accent(), 1.5);
+                c.rrect_line(card.x, card.y, card.w, card.h, round::CARD, theme::accent(), if theme::contrast() { 3.0 } else { 1.5 });
+            } else {
+                c.outline(card, round::CARD);
             }
             // Header: icon, title, and a close button on hover.
             let ir = R::new(card.x + 10.0, card.y + 8.0, 18.0, 18.0);
@@ -300,9 +303,9 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             if hov {
                 let xr = R::new(card.right() - 32.0, card.y + 5.0, 24.0, 24.0);
                 if hover == Some(Hit::Close(i)) {
-                    c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::DANGER.alpha(0.9));
+                    c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::danger().alpha(0.9));
                 }
-                c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, theme::text(), 1.8);
+                c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, if theme::contrast() && hover == Some(Hit::Close(i)) { theme::on_danger() } else { theme::text() }, 1.8);
                 hits.push((xr, Hit::Close(i)));
             }
             let pr = R::new(px_, py_, pw, ph);
