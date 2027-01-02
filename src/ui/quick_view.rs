@@ -675,7 +675,7 @@ fn todo_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, A
     c.text(&t.text, r.x + 36.0, r.y, w, r.h, &text);
     if t.done {
         let tw = draw::measure(&t.text, &text).min(w);
-        c.rect(r.x + 36.0, r.cy(), tw, 1.0, theme::faint());
+        c.rect(r.x + 36.0, r.cy(), tw, 1.0, theme::pale());
     }
     if hot {
         small(c, 30.0, icon::CLOSE, 10.0, drop);
@@ -700,7 +700,7 @@ pub fn todo_click(l: &mut Line, f: R, x: f32) {
 fn event_row(c: &mut draw::Canvas, e: &sys::ics::Event, r: R) {
     let day = extras::day_said(e.start.div_euclid(sys::when::DAY), extras::now().div_euclid(sys::when::DAY));
     let when = if e.all_day { day } else { format!("{day} {}", sys::ics::time_said(e.start, config::get().clock_24h)) };
-    c.rrect(r.x + 12.0, r.y + 7.0, 3.0, r.h - 14.0, 1.5, if e.from == 0 { theme::accent() } else { theme::faint() });
+    c.rrect(r.x + 12.0, r.y + 7.0, 3.0, r.h - 14.0, 1.5, if e.from == 0 { theme::accent() } else { theme::pale() });
     let t = Text::new(11.5, theme::muted()).num();
     let w = draw::measure(&when, &t);
     c.text(&e.title, r.x + 24.0, r.y, r.w - 24.0 - w - 22.0, r.h, &Text::new(12.5, theme::text()));
@@ -1003,7 +1003,7 @@ fn media(c: &mut draw::Canvas, v: &View, r: R, size: Size, hits: &mut Vec<(R, Ac
     let Some(m) = &v.media else {
         // Editing, with nothing playing: where it will show.
         c.rrect(art.x, art.y, art.w, art.h, round::CHIP, theme::fill_sel());
-        c.icon(icon::PLAY, art.cx(), art.cy(), 16.0, theme::faint(), 1.8);
+        c.icon(icon::PLAY, art.cx(), art.cy(), 16.0, theme::pale(), 1.8);
         c.text("Now playing", art.right() + 12.0, r.y, r.right() - art.right() - 20.0, r.h, &Text::new(12.5, theme::muted()).w(500));
         return;
     };
@@ -1162,7 +1162,7 @@ fn output_row(c: &mut draw::Canvas, v: &View, i: usize, o: &mixer::Output, r: R,
 #[allow(clippy::too_many_arguments)]
 fn choice_row(c: &mut draw::Canvas, v: &View, act: Act, ic: &'static str, label: &str, sub: &str, on: bool, live: bool, r: R) {
     row_bg(c, r, live && v.hot(act), false);
-    let col = if !live { theme::dim() } else if on { theme::accent() } else { theme::text_2() };
+    let col = if !live { theme::pale() } else if on { theme::accent() } else { theme::text_2() };
     c.icon(ic, r.x + 18.0, r.cy(), 16.0, col, 1.7);
     let t = Text::new(12.5, if live { theme::text() } else { theme::faint() }).w(if on { 600 } else { 400 });
     let w = draw::measure(label, &t).min(r.w - 70.0);
@@ -1198,7 +1198,7 @@ fn app_row(c: &mut draw::Canvas, v: &View, i: usize, r: R, hits: &mut Vec<(R, Ac
     let act = Act::AppVol(i);
     let on = s.w * a.level;
     c.rrect(s.x, s.y, s.w, s.h, 2.0, theme::fill_sel().alpha(1.6));
-    c.rrect(s.x, s.y, on, s.h, 2.0, if a.muted { theme::faint() } else { theme::accent() });
+    c.rrect(s.x, s.y, on, s.h, 2.0, if a.muted { theme::pale() } else { theme::accent() });
     c.knob(s.x + on, s.cy(), if v.hot(act) || v.pressed == Some(act) { 7.0 } else { 6.0 }, theme::text(), None);
     c.text(&format!("{:.0}", a.level * 100.0), r.right() - 28.0, r.y, 28.0, r.h, &Text::new(11.5, theme::muted()).num().right());
     hits.push((R::new(s.x, r.y, s.w, r.h), act));
@@ -1829,7 +1829,7 @@ pub fn paint_grid(c: &mut draw::Canvas, v: &View, page_x: f32, hits: &mut Vec<(R
             let on = (1.0 - (p as f32 - page_x).abs()).clamp(0.0, 1.0);
             let act = Act::Page(p);
             let w = 6.0 + 8.0 * on;
-            c.rrect(dx + 7.0 - w / 2.0, y - 1.0, w, 6.0, 3.0, theme::dim().lerp(theme::text(), if v.hot(act) { 0.8 } else { on }));
+            c.rrect(dx + 7.0 - w / 2.0, y - 1.0, w, 6.0, 3.0, theme::pale().lerp(theme::text(), if v.hot(act) { 0.8 } else { on }));
             hits.push((R::new(dx, y - 8.0, 14.0, 20.0), act));
             dx += 14.0;
         }

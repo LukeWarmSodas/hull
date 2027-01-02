@@ -1403,7 +1403,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             let mark = |u: f32, w: f32| mapr(u - w / 2.0, outer + 3.5 - if bar_style { 1.5 } else { 0.0 }, w, 3.0);
             let dot = |c: &mut Canvas, u: f32| {
                 let m = mark(u, 3.2);
-                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::dim(), dims[i]));
+                c.circle(m.cx(), m.cy(), 1.6, theme::muted().lerp(theme::pale(), dims[i]));
             };
             if asks {
                 let m = mark(u, 12.0);

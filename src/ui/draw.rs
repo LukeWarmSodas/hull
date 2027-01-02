@@ -60,14 +60,56 @@ impl Color {
 /// Every grey, border and fill is a mix of the two, so a light background gives a light theme that still reads.
 pub mod theme {
     use super::{Color, hex};
+    use crate::sys::wallpaper::contrast;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static BG: AtomicU32 = AtomicU32::new(0x141417);
     static FG: AtomicU32 = AtomicU32::new(0xfafafa);
 
+    /// The greys, from the strongest to the palest (see [`greys`]): these are Studio's.
+    static GREYS: [AtomicU32; 4] = [AtomicU32::new(0xb0b0b1), AtomicU32::new(0x9e9e9f), AtomicU32::new(0x8e8e8f), AtomicU32::new(0x707072)];
+
     pub fn set(bg: u32, fg: u32) {
         BG.store(bg, Ordering::Relaxed);
         FG.store(fg, Ordering::Relaxed);
+        for (now, g) in GREYS.iter().zip(greys(bg, fg)) {
+            now.store(g, Ordering::Relaxed);
+        }
+    }
+    fn grey(i: usize) -> Color {
+        hex(GREYS[i].load(Ordering::Relaxed), 1.0)
+    }
+
+    /// What words have to reach against what they stand on (WCAG), and what only decorates; with a hair to spare.
+    const WORDS: f32 = 4.55;
+    const MARKS: f32 = 3.05;
+    /// What `muted` and `faint` reach, where the text itself is far enough from the background.
+    const MUTED: f32 = 7.0;
+    const FAINT: f32 = 5.6;
+
+    /// `muted`, `faint`, `dim` and `pale` for these two colours: each the mix of them that just reaches its contrast, on the
+    /// background and on a card. Where the text has little contrast itself, they share out what there is. Pure.
+    pub fn greys(bg: u32, fg: u32) -> [u32; 4] {
+        let card = card(bg, fg);
+        let reach = |c: u32| contrast(c, bg).min(contrast(c, card));
+        let most = reach(fg);
+        let dim = WORDS.min(most);
+        // Part of the way from `dim` to the text, as the eye sees it.
+        let part = |t: f32| dim * (most / dim).powf(t);
+        [MUTED.min(part(0.6)), FAINT.min(part(0.3)), dim, MARKS.min(most)].map(|want| (0..=100).rev().map(|i| mix(fg, bg, i as f32 / 100.0)).find(|c| reach(*c) >= want).unwrap_or(fg))
+    }
+    /// What a card looks like on the background. Pure.
+    pub fn card(bg: u32, fg: u32) -> u32 {
+        mix(bg, fg, fill_part(hex(bg, 1.0)))
+    }
+    /// How much of the text's colour a card has. Pure.
+    fn fill_part(bg: Color) -> f32 {
+        if luminance(bg) > 0.5 { 0.06 } else { 0.075 }
+    }
+    fn mix(a: u32, b: u32, t: f32) -> u32 {
+        let c = hex(a, 1.0).lerp(hex(b, 1.0), t);
+        let v = |x: f32| (x * 255.0).round() as u32;
+        v(c.0) << 16 | v(c.1) << 8 | v(c.2)
     }
     fn bg() -> Color {
         hex(BG.load(Ordering::Relaxed), 1.0)
@@ -112,18 +154,25 @@ pub mod theme {
     pub fn text_2() -> Color {
         fg().lerp(bg(), 0.1)
     }
+    /// What says more about the text beside it.
     pub fn muted() -> Color {
-        fg().lerp(bg(), 0.38)
+        grey(0)
     }
+    /// Captions, and what is done or quiet.
     pub fn faint() -> Color {
-        fg().lerp(bg(), 0.55)
+        grey(1)
     }
+    /// The palest that words may be: what to type in an empty field, the days of another month.
     pub fn dim() -> Color {
-        fg().lerp(bg(), 0.68)
+        grey(2)
+    }
+    /// What only decorates or is switched off: a dot, a thin bar, a picture with words beside it. Never for words.
+    pub fn pale() -> Color {
+        grey(3)
     }
     /// What stands on a panel: a card, a tile, a field, a button. It has no outline, so the fill alone has to show it.
     pub fn fill() -> Color {
-        fg().alpha(if light() { 0.06 } else { 0.075 })
+        fg().alpha(fill_part(bg()))
     }
     pub fn fill_hover() -> Color {
         fg().alpha(if light() { 0.10 } else { 0.12 })

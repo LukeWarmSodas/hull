@@ -253,6 +253,10 @@ draws nothing for it. With them off, or while Windows saves energy, there is no 
 takes a background, a text colour and an accent from the picture, as light or dark as your apps are, and keeps text easy to read
 whatever the picture. They follow the wallpaper when it changes.
 
+Greys are worked out from the background and the text, so that the palest words still have 4.5 to 1 of contrast, on a card
+too, and what only decorates 3 to 1. Colours of your own and the wallpaper's are treated the same, as far as your text itself
+can be read on your background.
+
 A **backdrop** (Ink, Slate, Midnight, Void, Paper, Snow) changes only the background and foreground. Hull's logo takes
 the theme's corners too.
 

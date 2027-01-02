@@ -565,6 +565,9 @@ the safe assumption.
 - **Self-tests read the user's settings.** The file watcher applied `%APPDATA%\Hull\hull.toml` a second after start even
   when a test asked for defaults. It now runs only when Hull was started to use the file.
 - **Colours are worked out, not listed.** The palette is three settings (background, foreground, accent); greys are
-  mixes of the first two and fills are the foreground at low alpha, so a light theme needs no separate colour list.
+  mixes of the first two and fills are the foreground at low alpha, so a light theme needs no separate colour list. How
+  much of each is in a grey follows from the contrast it has to reach on the background and on a card: a fixed share (38, 55
+  and 68 % background, until 3.2) gave from 1.9 to 7.3 to 1, depending on the theme. Now words have at least 4.5 to 1 and
+  what only decorates 3.
 - **Fonts change live.** DirectWrite formats are cached per (face, size, weight...); a settings change bumps a generation
   number and the cache is rebuilt with the new families and text scale on the next draw.

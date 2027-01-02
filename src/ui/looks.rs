@@ -140,4 +140,30 @@ mod tests {
         c.accent = 1;
         assert!(current(&c).is_none() && next(&c).id == "studio");
     }
+
+    #[test]
+    fn greys_read_and_can_be_told_apart() {
+        use crate::ui::draw::theme::{card, greys};
+        let mut all: Vec<(String, u32, u32)> = LOOKS.iter().map(|l| (l.name.into(), l.background, l.foreground)).collect();
+        all.extend(BACKDROPS.iter().map(|b| (b.0.into(), b.1, b.2)));
+        // What a wallpaper gives, dark and light.
+        let w = crate::sys::wallpaper::of(&crate::sys::wallpaper::sample()).unwrap();
+        all.extend([("wallpaper, dark".into(), w.dark.background, w.dark.foreground), ("wallpaper, light".into(), w.light.background, w.light.foreground)]);
+        for (name, bg, fg) in all {
+            let [muted, faint, dim, pale] = greys(bg, fg);
+            let on = |c: u32| contrast(c, bg).min(contrast(c, card(bg, fg)));
+            for (what, c) in [("muted", muted), ("faint", faint), ("dim", dim)] {
+                assert!(on(c) >= 4.5, "{name}: {what} {:.2}", on(c));
+            }
+            assert!(on(pale) >= 3.0, "{name}: pale {:.2}", on(pale));
+            // Each is a step from the next.
+            for (a, b) in [(fg, muted), (muted, faint), (faint, dim), (dim, pale)] {
+                assert!(on(a) / on(b) > 1.15, "{name}: {a:06x} and {b:06x}");
+            }
+        }
+        // Own colours that are hard to read themselves: no grey is harder than the text needs it to be.
+        let [muted, faint, dim, pale] = greys(0x777777, 0xffffff);
+        assert!([muted, faint, dim].iter().all(|c| contrast(*c, card(0x777777, 0xffffff)) > 3.5) && pale != 0x777777);
+        assert_eq!(greys(0x202020, 0x202020), [0x202020; 4]);
+    }
 }

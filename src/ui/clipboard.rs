@@ -727,7 +727,7 @@ fn render(a: &mut App) {
                     } else {
                         ("Nothing found", "Try other words, or \"picture\" for pictures.")
                     };
-                    cv.icon(icon::CLIPBOARD, side.cx(), side.cy() - 34.0, 28.0, theme::dim(), 1.4);
+                    cv.icon(icon::CLIPBOARD, side.cx(), side.cy() - 34.0, 28.0, theme::pale(), 1.4);
                     cv.text(say, side.x + 20.0, side.cy() - 6.0, side.w - 40.0, 22.0, &Text::new(14.0, theme::text_2()).w(500).center());
                     cv.text(more, side.x + 20.0, side.cy() + 16.0, side.w - 40.0, 20.0, &Text::new(12.5, theme::muted()).center());
                 }

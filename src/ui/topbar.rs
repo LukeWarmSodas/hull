@@ -1302,7 +1302,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let s = grid.icon();
                 button(c, cx, r, hv, pr, false, |c| match tray_icon(idx) {
                     Some(p) => c.picture(&p, r.cx() - s / 2.0, r.cy() - s / 2.0, s, 1.0),
-                    None => c.circle(r.cx(), r.cy(), 3.0, theme::faint()),
+                    None => c.circle(r.cx(), r.cy(), 3.0, theme::pale()),
                 });
                 hits.push((r, Hit::Tray(idx)));
             }
@@ -1340,7 +1340,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                     None => (icon::WIFI_OFF, true),
                 };
                 let r = cx.slot(ix, 26.0, cc);
-                c.icon(net_icon, r.cx(), r.cy(), 15.0, if off { theme::faint() } else { lit(Hit::Net) }, 1.7);
+                c.icon(net_icon, r.cx(), r.cy(), 15.0, if off { theme::pale() } else { lit(Hit::Net) }, 1.7);
                 hits.push((r, Hit::Net));
                 ix += 26.0;
                 let r = cx.slot(ix, 26.0, cc);
@@ -1400,7 +1400,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let slides = !v && cx.size(id) == Size::Large && matches!(id, "volume" | "brightness");
             let picture = |c: &mut draw::Canvas, x: f32| match id {
                 "volume" => super::island::speaker(c, x, slot.cy(), 15.0, cx.vol.map(|v| if v.muted { None } else { Some(v.level) }).unwrap_or(Some(0.5)), theme::text_2()),
-                "wifi" if !on => c.icon(icon::WIFI_OFF, x, slot.cy(), 15.0, theme::faint(), 1.7),
+                "wifi" if !on => c.icon(icon::WIFI_OFF, x, slot.cy(), 15.0, theme::pale(), 1.7),
                 "dnd" if on => c.icon(icon::DND_F, x, slot.cy(), 14.0, col, 1.8),
                 "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::DANGER, 1.7),
                 // The layout's own letters, as Windows' taskbar shows them.
@@ -2525,7 +2525,7 @@ fn render_flyout(a: &mut App) {
                 }
                 match tray_icon(idx) {
                     Some(p) => c.picture(&p, r.cx() - 8.0, r.cy() - 8.0, 16.0, 1.0),
-                    None => c.circle(r.cx(), r.cy(), 3.0, theme::faint()),
+                    None => c.circle(r.cx(), r.cy(), 3.0, theme::pale()),
                 }
                 hits.push((r, idx));
             }
