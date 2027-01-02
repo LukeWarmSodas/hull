@@ -4094,6 +4094,28 @@ fn screens_checks(dummy_out: &Arc<Mutex<Vec<String>>>) {
     ask(ui::settings::close);
     wait_until(2000, || !visible(w!("HullSettings")));
 
+    // Settings of one screen alone: no dock on screen 2 and its bar always out, and no bell on the main screen's dock.
+    set(|c| {
+        if let [main, other, ..] = &ui::screens::layout::choices()[..] {
+            other.choose(c, true, 0);
+            other.choose(c, false, 1);
+            c.screens.entry(main.path.clone()).or_default().omit.insert("bell".into());
+        }
+    });
+    let (fewer, second) = (vec![false; all.len() - 1], only(1));
+    go(middle(&all[1]));
+    expect("screen 2 alone: no dock, and its bar stays out", &fewer, &second);
+    go((middle(&all[1]).0, all[1].bottom - 1));
+    expect("its lower edge brings out nothing", &fewer, &second);
+    go((middle(&all[0]).0, all[0].bottom - 1));
+    expect("the main screen's still brings out its dock", &(0..all.len() - 1).map(|k| k == 0).collect::<Vec<_>>(), &second);
+    let main = all[0];
+    let there = ask(move || (ui::taskbar::item_rect("bell", &main).is_some(), ui::taskbar::item_rect("status", &main).is_some()));
+    check("without the item left out there, and with the others", there == Some((false, true)), format!("bell, control centre: {there:?}"));
+    set(|_| ());
+    go(middle(&all[0]));
+    expect("the same for all again: a dock and a bar on each", &none, &none);
+
     // Only while a window is in the way.
     set(|c| (c.dock_hide_for_windows, c.bar_hide_for_windows) = (true, true));
     go(middle(&all[0]));

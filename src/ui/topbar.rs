@@ -381,8 +381,7 @@ impl Topbar {
 
 /// One bar on each screen when the settings ask for it, only the main one otherwise (see `screens`).
 pub fn sync_screens() {
-    let c = config::get();
-    let want: Vec<RECT> = if c.bar_all_monitors { gdi::monitors().into_iter().skip(1).collect() } else { Vec::new() };
+    let want: Vec<RECT> = super::screens::layout::matching(|l| l.bar.present).into_iter().filter(|s| *s != gdi::screen()).collect();
     let same = super::taskbar::same;
     let (gone, keep) = with_app(|a| {
         let tb = &mut a.topbar;
@@ -404,7 +403,7 @@ pub fn sync_screens() {
         let h = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE);
         with_app(|a| {
             let mut v = BarView::new(h, *m);
-            v.reveal = Reveal::beside(&a.topbar.views[0].reveal);
+            v.reveal = Reveal::beside(super::screens::layout::on(m).bar);
             a.topbar.views.push(v);
         });
         super::drop::register_bar(h);
@@ -448,11 +447,12 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let s = if main { gdi::screen() } else { with_app(|a| a.topbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
     // By its screen's scaling: a new one is not there yet.
     let t = gdi::px_on(&s, thickness() as i32);
+    let fixed = super::screens::layout::on(&s).bar.fixed();
     let s = super::beside_other(s, false);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         strip
-    } else if !cfg.bar_reserves() {
+    } else if !fixed || !cfg.bar_reserve {
         sys::appbar::unregister(hwnd);
         strip
     } else if first {
@@ -520,19 +520,22 @@ pub fn line_of(rest: RECT, edge: Edge, t: i32) -> i32 {
     }
 }
 
-/// The inner side of the bar on `s`, or of the main screen's where that one has none (None before there is one).
+/// The inner side of the bar on `s` (None before there is one).
 pub fn line_on(s: &RECT) -> Option<(Edge, i32, RECT)> {
-    let h = with_app(|a| a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, s)).map_or(a.topbar.hwnd, |v| v.hwnd))?;
+    if !super::screens::layout::on(s).bar.shows() { return None }
+    let h = with_app(|a| a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, s)).map(|v| v.hwnd))??;
     Some(inner_line(h))
 }
 
-/// Where an item is on the bar of screen `s` (the main screen's when that one has none), while the bar shows: the bar's
+/// Where an item is on the bar of screen `s`, while the bar shows: the bar's
 /// window, and the item in pixels.
 pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     let cfg = config::get();
     with_app(|a| {
         let views = &a.topbar.views;
-        let v = views.iter().find(|v| super::taskbar::same(&v.monitor, s)).or(views.first())?;
+        let layout = super::screens::layout::on(s);
+        if !layout.bar.shows() || layout.omit.contains(item) { return None }
+        let v = views.iter().find(|v| super::taskbar::same(&v.monitor, s))?;
         let (_, _, r) = v.slots.iter().find(|(z, k, _)| cfg.zone(*z).get(*k).is_some_and(|i| i == item))?;
         Some((v.hwnd, to_screen(v, *r)))
     })
@@ -662,6 +665,7 @@ fn tray_icon(i: usize) -> Option<Picture> {
 
 /// What the bar's items need, copied out of the app before drawing (the dock draws them too).
 pub struct Ctx {
+    pub omit: std::rc::Rc<std::collections::BTreeSet<String>>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
     desks: (usize, usize),
@@ -1088,6 +1092,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
 
 /// An item's length along the bar in DIPs (0: nothing to show now).
 fn width_of(item: &str, cx: &Ctx) -> f32 {
+    if cx.omit.contains(item) { return 0.0 }
     let v = cx.vertical();
     // One that is a picture and a word.
     let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + draw::measure(&ctl_word(id, cx), &word_t()).min(LONG) + 10.0 };
@@ -1503,6 +1508,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
     a.topbar.flyout.icons = in_flyout;
     let tb = &a.topbar;
     Ctx {
+        omit: Default::default(),
         hover,
         pressed,
         desks: tb.desks,
@@ -1645,7 +1651,9 @@ fn render_view(a: &mut App, vi: usize) {
         }
     }
     let (hv, pr) = (a.topbar.views[vi].hover, a.topbar.views[vi].pressed);
+    let layout = super::screens::layout::on(&a.topbar.views[vi].monitor);
     let mut ctx = item_ctx(a, hv, pr, false);
+    ctx.omit = layout.omit;
     let target = super::itemdrag::target();
     let dragging = super::itemdrag::moving().is_some() || a.topbar.dragging();
     let tb = &a.topbar;
@@ -1686,7 +1694,7 @@ fn render_view(a: &mut App, vi: usize) {
     let main = vi == 0;
     let v = &mut tb.views[vi];
     IN_PILL.with(|p| p.set(!whole));
-    let empty = cfg.bar_is_empty();
+    let empty = layout.bar.empty;
     let total = thick + over;
     let (sw, sh) = if vert { (total, width) } else { (width, total) };
     // At the bottom and at the right the picture begins above, or left of, the strip.
@@ -1973,7 +1981,7 @@ pub fn drop_slot(pt: (i32, i32)) -> Option<(usize, usize)> {
     let vert = config::get().bar_edge.vertical();
     with_app(|a| {
         a.topbar.views.iter().find_map(|v| {
-            if !over(&v.rest, pt, v.surf.px(10.0)) {
+            if !super::screens::layout::on(&v.monitor).bar.present || !over(&v.rest, pt, v.surf.px(10.0)) {
                 return None;
             }
             let s = v.surf.scale;
@@ -2946,6 +2954,7 @@ mod tests {
         cfg.dock_right = ["cpu", "memory", "tray"].map(String::from).to_vec();
         let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), warn: false, graph: Vec::new(), nothing: false };
         Ctx {
+            omit: Default::default(),
             hover: None,
             pressed: None,
             desks: (1, 0),
@@ -2993,6 +3002,17 @@ mod tests {
         let (mut hits, mut slots) = (Vec::new(), Vec::new());
         draw::tests::pixels(1.0, |c| slots = draw_row(c, &cx.cfg.dock_right, 10.0, 100.0, cx, &mut hits));
         (hits, slots)
+    }
+
+    #[test]
+    fn omitted_items_keep_the_other_slots_in_the_shared_order() {
+        let _held = draw::tests::LOOK.lock();
+        let mut cx = on_dock("medium", Edge::Bottom, true, 5);
+        cx.omit = std::rc::Rc::new(["cpu", "tray"].map(String::from).into());
+        let (hits, slots) = laid_out(&cx);
+        assert_eq!(slots.iter().map(|s| s.0).collect::<Vec<_>>(), [1]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(cx.cfg.dock_right[slots[0].0], "memory");
     }
 
     #[test]

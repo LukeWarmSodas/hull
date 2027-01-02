@@ -323,6 +323,7 @@ pub fn run(opts: Options) {
     anim::init(tb_hwnd);
     crate::log!("windows made");
 
+    screens::layout::changed();
     apply_config(&config::get(), true);
     if !shell {
         topbar::first_look(top_hwnd);
@@ -963,10 +964,11 @@ fn free_area_of(s: &RECT) -> RECT {
         (dock.unwrap_or_default(), bar.unwrap_or_default())
     })
     .unwrap_or_default();
-    if c.dock_reserves() && dock.right > dock.left {
+    let layout = screens::layout::on(s);
+    if c.dock_reserve && layout.dock.fixed() && dock.right > dock.left {
         strips.push((c.dock_edge, dock));
     }
-    if c.bar_reserves() && bar.right > bar.left {
+    if c.bar_reserve && layout.bar.fixed() && bar.right > bar.left {
         strips.push((c.bar_edge, bar));
     }
     sys::appbar::left_over(*s, &strips)
@@ -1010,8 +1012,8 @@ pub fn beside_work_area() {
         let mut v = u.get();
         v[0][idx(c.dock_edge)] = true;
         v[0][idx(c.bar_edge)] = true;
-        v[1][idx(c.dock_edge)] |= c.dock_all_monitors;
-        v[1][idx(c.bar_edge)] |= c.bar_all_monitors;
+        v[1][idx(c.dock_edge)] |= screens::layout::any(|l| l.dock.present) && (c.dock_all_monitors || !c.screens.is_empty());
+        v[1][idx(c.bar_edge)] |= screens::layout::any(|l| l.bar.present) && (c.bar_all_monitors || !c.screens.is_empty());
         u.set(v);
         v
     });
@@ -1116,25 +1118,9 @@ pub fn place_bars() {
     screens::sync();
 }
 
-/// Nothing shows on the dock now.
-fn dock_empty(a: &App) -> bool {
-    let c = config::get();
-    !shelf::stays(a) && (c.dock_is_empty() || (c.dock_is_apps() && c.dock_pinned.is_empty() && !taskbar::any_window(&a.taskbar)))
-}
-
 /// The dock or the bar came to hold nothing, or something again: hidden, or back with its strip.
 pub fn check_empty() {
-    let c = config::get();
-    let changed = with_app(|a| {
-        let ch = config::set_empty(dock_empty(a), c.bar_is_empty());
-        if ch {
-            autohide::configure(a);
-        }
-        ch
-    })
-    .unwrap_or(false);
-    if changed {
-        crate::log!("empty: dock {}, top bar {}", config::empty().0, config::empty().1);
+    if with_app(screens::layout::refresh) == Some(true) {
         place_bars();
     }
 }
@@ -1143,10 +1129,10 @@ pub fn check_empty() {
 /// the top or bottom and stays shown.
 pub fn beside_other(s: RECT, dock: bool) -> RECT {
     let c = config::get();
-    let (dock_empty, bar_empty) = config::empty();
+    let layout = screens::layout::on(&s);
     let (me, other) = if dock { (c.dock_edge, c.bar_edge) } else { (c.bar_edge, c.dock_edge) };
-    let (hidden, everywhere, t) = if dock { (c.bar_auto_hide || bar_empty, c.bar_all_monitors, topbar::thickness()) } else { (c.dock_auto_hide || dock_empty, c.dock_all_monitors, taskbar::thickness()) };
-    if !me.vertical() || other.vertical() || hidden || !(everywhere || taskbar::same(&s, &gdi::screen())) {
+    let (fixed, t) = if dock { (layout.bar.fixed(), topbar::thickness()) } else { (layout.dock.fixed(), taskbar::thickness()) };
+    if !me.vertical() || other.vertical() || !fixed {
         return s;
     }
     let t = gdi::px_on(&s, t as i32);
@@ -1187,10 +1173,11 @@ pub fn redraw_all() {
 /// Applies the settings: auto-hide, shortcuts, and every window redrawn (accent, sizes, clock...).
 pub fn apply_config(c: &config::Config, first: bool) {
     let changed_hide = with_app(|a| {
-        let was = (a.taskbar.views[0].reveal.enabled, a.topbar.views[0].reveal.enabled);
-        config::set_empty(dock_empty(a), c.bar_is_empty());
-        autohide::configure(a);
-        was != (a.taskbar.views[0].reveal.enabled, a.topbar.views[0].reveal.enabled)
+        let changed = screens::layout::refresh(a);
+        if !changed {
+            autohide::configure(a);
+        }
+        changed
     })
     .unwrap_or(false);
     thread_local! {

@@ -586,7 +586,7 @@ stops for them and Windows' own taskbar shows meanwhile. It starts again when th
 | `hull selftest dock` | With the real mouse: a click on an app's tile minimizes its window and the next brings it back, also with two windows, each with a tile of its own if you ask for that, and also on the outermost pixels of the screen, on all four edges and in both shapes (the dock goes round the screen for half a minute); the processor and the memory, one above the other, open their own; a preview stays while the pointer is on it and shows its window; a desktop and a Store app open in front, from a pin and from search (Character Map and Calculator must be closed) |
 | `hull selftest edges` | With the real mouse: the dock, hidden until its edge is touched, comes out in the corners, beside them and in the middle, also when another program has a window above all others there; out, its items are clicked on the last row of the screen; under a full-screen window it stays away |
 | `hull selftest in-the-way` | With a real window, moved about: the dock and the bar that hide only while a window is in their way hide for one that is moved there, maximized or brought back, and are out again when it is moved off, minimized or closed; the edge brings them out over it; with full screen, and with the dock on the left. Your other windows are minimized meanwhile |
-| `hull selftest screens` | Needs a second screen. With the real mouse and a real window: a dock and a bar on each screen come out, hide and make way for windows by themselves; a panel opens on the screen it was asked for on, in that screen's scaling, and keeps only the dock there; maximized windows end at the dock and bar of their screen, and a strip left over on any screen is given back; a full-screen window takes away only its own screen's. Your other windows are minimized meanwhile |
+| `hull selftest screens` | Needs a second screen. With the real mouse and a real window: a dock and a bar on each screen come out, hide and make way for windows by themselves; a panel opens on the screen it was asked for on, in that screen's scaling, and keeps only the dock there; maximized windows end at the dock and bar of their screen, and a strip left over on any screen is given back; a full-screen window takes away only its own screen's; a screen with settings of its own keeps to them. Your other windows are minimized meanwhile |
 | `hull selftest shelf` | With the real mouse: files, and things that are no files yet, dragged from another program onto the shelf, also with the dock hidden, and all of them out again; nothing comes out when it is off |
 | `hull selftest picker` | With the real mouse: the pointer is the dropper, the glass is really seen over everything and zooms, colours picked to the pixel with either button, several kept with Shift, the preferred value and the others copied, Esc stops it (copying is tried only when the clipboard holds plain text, which is put back) |
 | `hull selftest swipes` | Swipes of three and four fingers, from the moment Hull has understood them: the switcher held open and picked from, Task View, the desktop and back, the desktops; Windows' own actions for them are set aside in Explorer and put back |
@@ -842,6 +842,20 @@ Tried with two screens of different size and scaling (2880 × 1800 at 200%, 3840
 
 - **Every screen** (`[dock] all_monitors`, `[topbar] all_monitors`, off by default): a dock at the bottom and a bar at
   the top of each screen. Screens that come or go are followed.
+- **One screen alone** (Settings > Layout, above the picture, with more than one screen): choose a screen instead of *All
+  screens*, then whether it has the dock and the bar, whether they hide there, and which items are left out there (click one
+  in the picture, and again in the list below to put it back). Everything else is the same for all, and a later change for all
+  still reaches every screen. *Reset screen* makes it like the others. A screen that is unplugged has its settings again when
+  it comes back to the same socket. With one screen, none of this counts or is to be seen. In the file, each
+  has a part of its own that holds only what differs:
+
+  ```toml
+  [[screen]]
+  device = "\\\\?\\display#..."   # written by Hull: the path Windows has for the screen
+  dock = false                    # no dock there; true: one there though the others have none
+  bar_hide = "windows"            # dock_hide, bar_hide: "never", "edge" or "windows"
+  omit = ["bell", "weather"]      # items left out there; "apps": your apps, "start": the Start button
+  ```
 - **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen. A
   window taken to another screen (dragged, with Win+Shift+arrows, or by its preview) changes docks at once.
 - The island and the pop-ups stay on the main screen. The other screens' bars show the date and time

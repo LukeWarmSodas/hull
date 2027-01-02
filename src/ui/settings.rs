@@ -29,6 +29,7 @@ use super::config::{self, ACCENTS, BAR_ITEMS, CONTROLS, Config, GESTURES};
 use super::draw::{R, Surface, icon};
 use super::looks::{self, BACKDROPS, LOOKS};
 use super::menu::{self, Entry};
+use super::screens::layout;
 use super::{gdi, with_app};
 use crate::util;
 use board::Board;
@@ -73,6 +74,10 @@ fn presets(key: &str) -> Vec<Option<u32>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ctl {
     Section(usize),
+    Display(usize),
+    Show(bool, usize),
+    Omit(&'static str),
+    ResetScreen,
     Close,
     /// The search field, and its ×.
     Search,
@@ -167,6 +172,8 @@ pub struct State {
     page: usize,
     /// Which of the two the Layout page shows the settings of.
     dock: bool,
+    /// A device path. None edits the shared layout.
+    screen: Option<String>,
     /// The item chosen in the picture.
     selected: Option<&'static str>,
     /// Everything that can be added is listed, not only what fits on two lines.
@@ -277,6 +284,7 @@ impl Settings {
                 pres: Presence::new(),
                 page: 0,
                 dock: true,
+                screen: None,
                 selected: None,
                 more: false,
                 help: false,
@@ -344,6 +352,20 @@ fn room(st: &Settings) -> (f32, f32) {
 fn fit(size: (f32, f32), room: (f32, f32)) -> (f32, f32) {
     let one = |v: f32, least: f32, most: f32| v.min(most).max(least.min(most)).round();
     (one(size.0, SMALLEST.0, room.0), one(size.1, SMALLEST.1, room.1))
+}
+
+/// A choice no longer belongs to the same device after a display change.
+pub fn screens_changed() {
+    with(|s| {
+        if s.page == P_LAYOUT && s.query.is_empty() {
+            if s.screen.take().is_some() { s.scroll = 0.0 }
+            s.pressed = None;
+            s.focus = None;
+            s.hover = None;
+            s.hits.clear();
+            s.stops.clear();
+        }
+    });
 }
 
 /// Something the Settings window shows changed elsewhere (a pin from the dock): drawn again.
@@ -430,6 +452,7 @@ fn go(page: usize, dock: Option<bool>) {
     let programs = (page == P_LAYOUT).then(super::topbar::tray_programs);
     with(|s| {
         s.page = page.min(PAGES.len() - 1);
+        s.screen = None;
         if let Some(d) = dock {
             s.dock = d;
         }
@@ -605,6 +628,30 @@ fn act(c: Ctl) {
     let asked = with(|s| std::mem::take(&mut s.ask_delete)).unwrap_or(false);
     match c {
         Ctl::Section(i) => go(i, None),
+        Ctl::Display(i) => {
+            let choices = layout::choices();
+            let path = if i == 0 { None } else if let Some(d) = choices.get(i - 1) { Some(d.path.clone()) } else { return };
+            with(|s| {
+                s.screen = path;
+                s.selected = None;
+                s.more = false;
+                s.scroll = 0.0;
+                s.jump = None;
+            });
+        }
+        Ctl::Show(..) | Ctl::Omit(_) | Ctl::ResetScreen => {
+            let Some(path) = with(|s| s.screen.clone()).flatten() else { return };
+            let Some(device) = layout::choices().into_iter().find(|d| d.path == path) else { return };
+            apply(|cfg| match c {
+                Ctl::Show(dock, i) => device.choose(cfg, dock, i),
+                Ctl::Omit(id) => {
+                    let omit = &mut cfg.screens.entry(path).or_default().omit;
+                    if !omit.remove(id) { omit.insert(id.into()); }
+                }
+                Ctl::ResetScreen => { cfg.screens.remove(&path); }
+                _ => {}
+            });
+        }
         Ctl::Go(i, dock) => go(i, dock),
         Ctl::Close => close(),
         Ctl::Search => edit_start("search", with(|s| s.query.clone()).unwrap_or_default()),
@@ -816,7 +863,15 @@ fn act(c: Ctl) {
             });
         }
         Ctl::Slot(i) => control_menu(i),
-        Ctl::Button("show_apps") => apply(|c| c.dock_apps = true),
+        Ctl::Button("show_apps") => apply(|c| {
+            c.dock_apps = true;
+            if let Some(main) = layout::choices().iter().find(|d| d.main) {
+                if let Some(s) = c.screens.get_mut(&main.path) {
+                    s.dock = None;
+                    s.omit.remove("apps");
+                }
+            }
+        }),
         Ctl::Button("win_keys_on") => apply(|c| c.take_win_keys = true),
         Ctl::Button("choose_image") => choose_image(),
         Ctl::Button("taskbar_pins") => taskbar_pins(),
@@ -1311,6 +1366,7 @@ fn beside(c: Ctl, d: i32) -> Option<Ctl> {
     let to = |i: usize| i.checked_add_signed(d as isize);
     Some(match c {
         Ctl::Seg(k, i) => Ctl::Seg(k, to(i)?),
+        Ctl::Show(dock, i) => Ctl::Show(dock, to(i)?),
         Ctl::Host(k, i) => Ctl::Host(k, to(i)?),
         Ctl::Spot(k, i) => Ctl::Spot(k, to(i)?),
         Ctl::ItemSize(k, i) => Ctl::ItemSize(k, to(i)?),
@@ -1436,6 +1492,7 @@ fn key(vk: u32) -> bool {
         // Delete puts the setting back; an item in the picture is taken away.
         0x2E => match now {
             Some(Ctl::Item(id)) => apply(|c| c.place_item(id, None)),
+            Some(Ctl::Omit(id)) => act(Ctl::Omit(id)),
             Some(Ctl::Slot(i)) => act(Ctl::Control(i)),
             Some(Ctl::Unpin(i)) => act(Ctl::Unpin(i)),
             Some(Ctl::Uncalendar(i)) => act(Ctl::Uncalendar(i)),
