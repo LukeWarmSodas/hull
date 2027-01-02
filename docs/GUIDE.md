@@ -659,6 +659,10 @@ dock or bar on every screen each looks for windows in its own way only.
 
 ## Pop-ups
 
+Turn on **Keyboard messages** in Settings > Notifications (`[popups] keyboard_hints = true`) for a short message
+after Caps Lock or Num Lock, or when Win+Space, Alt+Shift or Ctrl+Shift changes the keyboard language or layout.
+Moving to a window with a different language shows nothing. The messages stay out of full-screen apps.
+
 Volume, brightness and Hull's confirmations show in a pill of their own a little apart from the bar (or the dock,
 `[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
 below the bar (`notifications = "top"`) or in a corner (`"top-right"`, `"bottom-right"`). None of them ever covers the

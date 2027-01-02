@@ -456,6 +456,72 @@ fn post(out: Out) {
     }
 }
 
+/// A lock key came up (wParam is the key), or the language shortcut ended (window and its layout before the shortcut).
+pub const WM_KEYBOARD_HINT: u32 = WM_APP + 16;
+static HINTS: AtomicBool = AtomicBool::new(false);
+static LANGUAGES: AtomicBool = AtomicBool::new(false);
+
+pub fn hints(on: bool) {
+    LANGUAGES.store(on && unsafe { GetKeyboardLayoutList(None) } > 1, Ordering::Relaxed);
+    HINTS.store(on, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shortcut {
+    Windows,
+    Shift,
+}
+
+impl Shortcut {
+    fn starts(s: State, key: u32) -> Option<Self> {
+        if s.win_down && key == 0x20 {
+            Some(Self::Windows)
+        } else if is_shift(key) && (s.alt_down || s.ctrl_down) || s.shift_down && (is_alt(key) || is_ctrl(key)) {
+            Some(Self::Shift)
+        } else {
+            None
+        }
+    }
+
+    fn ends(self, key: u32) -> bool {
+        match self {
+            Self::Windows => is_win(key),
+            Self::Shift => is_shift(key) || is_alt(key) || is_ctrl(key),
+        }
+    }
+}
+
+/// Only remember the window and its layout while the keys are held. No names or registry reads in the hook.
+fn notice(s: State, key: u32, down: bool) {
+    thread_local! {
+        static BEFORE: Cell<Option<(Shortcut, usize, isize)>> = const { Cell::new(None) };
+    }
+    let send = |w, l| unsafe {
+        let to = HWND(TARGET.load(Ordering::Relaxed) as _);
+        let _ = PostMessageW(Some(to), WM_KEYBOARD_HINT, WPARAM(w), LPARAM(l));
+    };
+    if !down && matches!(key, 0x14 | 0x90) {
+        // Also a key sent by a program. Never change or swallow it here.
+        send(key as usize, 0);
+    }
+    if !LANGUAGES.load(Ordering::Relaxed) {
+        return;
+    }
+    if !down && let Some((how, window, layout)) = BEFORE.get() && how.ends(key) {
+        BEFORE.set(None);
+        send(window, layout);
+    } else if down && BEFORE.get().is_none() && let Some(how) = Shortcut::starts(s, key) {
+        unsafe {
+            let window = GetForegroundWindow();
+            let tid = GetWindowThreadProcessId(window, None);
+            if tid != 0 {
+                let layout = GetKeyboardLayout(tid);
+                BEFORE.set(Some((how, window.0 as usize, layout.0 as isize)));
+            }
+        }
+    }
+}
+
 static TRACE: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 static JOIN: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
@@ -553,6 +619,9 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             s.set(n);
             (n, a)
         });
+        if !act.swallow && HINTS.load(Ordering::Relaxed) && !DRY_RUN.load(Ordering::Relaxed) {
+            notice(next, kb.vkCode, down);
+        }
         if TRACE.load(Ordering::Relaxed) {
             // Debugging only (HULL_KEYS_TRACE): key codes, never typed text.
             crate::log!("keys trace: vk {:#x} down {down} injected {injected} extra {:#x} -> {:?} {:?}", kb.vkCode, kb.dwExtraInfo, act, next);
@@ -584,6 +653,19 @@ mod tests {
     use super::*;
 
     const ON: Config = Config { alt_tab: true, win_keys: true, media_keys: true };
+
+    #[test]
+    fn a_language_shortcut_waits_for_the_release() {
+        let win = State { win_down: true, ..Default::default() };
+        let shift = State { shift_down: true, ..Default::default() };
+        assert_eq!(Shortcut::starts(win, 0x20), Some(Shortcut::Windows));
+        assert_eq!(Shortcut::starts(win, VK_TAB_), None);
+        assert_eq!(Shortcut::starts(State::default(), 0x20), None);
+        assert_eq!(Shortcut::starts(shift, VK_LALT_), Some(Shortcut::Shift));
+        assert_eq!(Shortcut::starts(State { ctrl_down: true, ..Default::default() }, VK_RSHIFT_), Some(Shortcut::Shift));
+        assert!(Shortcut::Windows.ends(VK_RWIN_) && !Shortcut::Windows.ends(0x20));
+        assert!(Shortcut::Shift.ends(VK_LSHIFT_) && Shortcut::Shift.ends(VK_RALT_));
+    }
 
     /// Win alone, Win+E, Win+Tab, Win+X and Ctrl+Alt+T are Hull's.
     fn taken(c: u32) -> bool {

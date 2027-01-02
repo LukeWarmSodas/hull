@@ -141,6 +141,8 @@ pub struct Config {
     pub note_pos: String,
     /// Do not disturb: notifications go quietly to the panel, no banner.
     pub dnd: bool,
+    /// Briefly say what changed with a lock key or a keyboard shortcut for the language.
+    pub keyboard_hints: bool,
     // [dock]
     /// Apps kept on the dock, in order: a program's path, or a Store app's ID (`Publisher.App_hash!App`).
     pub dock_pinned: Vec<String>,
@@ -631,6 +633,7 @@ impl Default for Config {
             osd_pos: "top".into(),
             note_pos: "top".into(),
             dnd: false,
+            keyboard_hints: false,
             dock_pinned: Vec::new(),
             clipboard_history: true,
             clipboard_items: 200,
@@ -772,6 +775,7 @@ pub fn reset_page(c: &mut Config, page: &str) -> bool {
         }
         "notifications" => {
             c.dnd = d.dnd;
+            c.keyboard_hints = d.keyboard_hints;
             c.osd_pos = d.osd_pos;
             c.note_pos = d.note_pos;
         }
@@ -1007,6 +1011,7 @@ impl Config {
         o += "\n[popups]\n";
         o += &format!("osd = {}   # volume, brightness, confirmations: top (below the bar), bottom (above the dock)\n", q(&self.osd_pos));
         o += &format!("notifications = {}   # top (the middle, below the bar), top-right, bottom-right\n", q(&self.note_pos));
+        o += &format!("keyboard_hints = {}   # Caps Lock, Num Lock and the keyboard language\n", b(self.keyboard_hints));
         o += &format!("dnd = {}   # do not disturb: notifications go quietly to the panel\n", b(self.dnd));
         o += "\n[desktop]\n";
         o += &format!("menu = {}   # true: a right click on the empty desktop opens Hull's own menu; Windows' is its last row\n", b(self.desktop_menu));
@@ -1224,6 +1229,7 @@ impl Config {
                 ("takeover", "banners") => c.take_banners = flag(),
                 ("takeover", "osd") => c.take_osd = flag(),
                 ("dock", "pinned") => c.dock_pinned = arr(),
+                ("popups", "keyboard_hints") => c.keyboard_hints = flag(),
                 ("popups", "dnd") => c.dnd = flag(),
                 ("state", "keep_awake") => c.keep_awake = flag(),
                 ("state", "airplane") => c.airplane = flag(),
@@ -1549,6 +1555,7 @@ mod tests {
         (c.dock_instant, c.bar_instant) = (true, true);
         c.center = vec![];
         c.takeover = false;
+        c.keyboard_hints = true;
         c.take_banners = false;
         c.updates = "tell".into();
         (c.clipboard_items, c.clipboard_days) = (500, 0);

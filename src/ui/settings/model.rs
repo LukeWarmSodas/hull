@@ -264,6 +264,7 @@ pub fn toggle_value(c: &Config, key: &str, sign_in: bool) -> bool {
         "takeover" => c.takeover,
         "sign_in" => sign_in,
         "cli_path" => crate::cli::on_path(),
+        "keyboard_hints" => c.keyboard_hints,
         "dnd" => c.dnd,
         "clipboard_history" => c.clipboard_history,
         "take_alt_tab" => c.take_alt_tab,
@@ -300,6 +301,7 @@ pub fn flip(c: &mut Config, key: &str) {
         "bar_reserve" => &mut c.bar_reserve,
         "reduce_motion" => &mut c.reduce_motion,
         "takeover" => &mut c.takeover,
+        "keyboard_hints" => &mut c.keyboard_hints,
         "dnd" => &mut c.dnd,
         "clipboard_history" => &mut c.clipboard_history,
         "take_alt_tab" => &mut c.take_alt_tab,
@@ -761,6 +763,7 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
         P_NOTES => vec![
             toggle("dnd", "Do not disturb", "Notifications arrive quietly: no banner and no card. They still wait in the panel, and their app has a dot on the dock.", "quiet silence focus mute"),
             seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast"),
+            toggle("keyboard_hints", "Keyboard messages", "Show Caps Lock, Num Lock and a change of keyboard language for a moment. Quiet over a full-screen app.", "keyboard language layout caps num lock popup hint"),
             seg("osd_pos", "Volume and brightness appear", "The small pop-up that also says what Hull has just done.", "osd position pill popup pop-up"),
         ],
         P_DAY => {
@@ -967,11 +970,11 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
+    const SETTINGS: [&str; 86] = [
         "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
-        "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
+        "keyboard_hints", "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",
     ];
 
     /// Every setting as it is not when it comes.

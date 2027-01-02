@@ -2532,6 +2532,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 TIMER_QUIT => unsafe {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 },
+                super::keyboard::TIMER => super::keyboard::check(hwnd),
                 super::opening::TIMER_OPENING => super::opening::look(None),
                 super::autohide::TIMER_AUTOHIDE => super::autohide::poll(),
                 super::autohide::TIMER_WINDOWS => super::autohide::on_timer(),
@@ -2553,6 +2554,14 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             for b in balloons {
                 super::notif::banner_from_balloon(b);
             }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE | WM_INPUTLANGCHANGE => {
+            sys::keys::hints(super::config::get().keyboard_hints);
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        sys::keys::WM_KEYBOARD_HINT => {
+            super::keyboard::after(hwnd, wparam.0, lparam.0);
             LRESULT(0)
         }
         super::WM_HULL_KEY => {

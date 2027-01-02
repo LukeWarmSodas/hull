@@ -41,6 +41,7 @@ pub mod film;
 pub mod focus;
 pub mod gdi;
 pub mod island;
+mod keyboard;
 pub mod launcher;
 pub mod line;
 pub mod notif;
@@ -1243,6 +1244,7 @@ pub fn apply_config(c: &config::Config, first: bool) {
     quick::apply_state(c);
     let shell = with_app(|a| a.mode == Mode::Shell).unwrap_or(false);
     sys::keys::set_chords(&commands::taken(c, shell));
+    keyboard::configure(c.keyboard_hints, shell);
     apply_trackpad(c);
     desk_menu::follow(c);
     bin::follow();
