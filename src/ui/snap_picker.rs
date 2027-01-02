@@ -52,9 +52,13 @@ impl SnapPicker {
     }
 }
 
+/// Only real windows: not the desktop, and of Hull's own only Settings.
+fn takes(target: HWND) -> bool {
+    !target.is_invalid() && (util::window_pid(target) != std::process::id() || util::class_name(target) == "HullSettings") && crate::sys::tasks::is_task(target)
+}
+
 pub fn open(target: HWND) {
-    // Only real windows (not the desktop or our own).
-    if target.is_invalid() || util::window_pid(target) == std::process::id() || !crate::sys::tasks::is_task(target) {
+    if !takes(target) {
         return;
     }
     let Some(hwnd) = with_app(|a| {
@@ -70,9 +74,11 @@ pub fn open(target: HWND) {
     }
     with_app(|a| {
         let sp = &mut a.snap;
+        // On the window's own screen.
+        let s = gdi::monitor_of(target);
+        sp.surf.go_to(&s);
         let (w, h) = (sp.surf.px(W + M * 2.0), sp.surf.px(H + M * 2.0));
-        let s = gdi::screen();
-        let x = ((wr.left + wr.right) / 2 - w / 2).clamp(0, s.right - w);
+        let x = ((wr.left + wr.right) / 2 - w / 2).clamp(s.left, (s.right - w).max(s.left));
         let y = (wr.top + sp.surf.px(8.0) - sp.surf.px(M)).clamp(super::screens::free_top(s, sp.surf.scale) + sp.surf.px(8.0) - sp.surf.px(M), s.bottom - h);
         sp.origin = (x, y);
         sp.open = true;
@@ -93,7 +99,7 @@ fn size_of(h: HWND) -> (i32, i32) {
 
 /// A window began to move or be resized (EVENT_SYSTEM_MOVESIZESTART).
 pub fn drag_start(target: HWND) {
-    if target.is_invalid() || util::window_pid(target) == std::process::id() || !crate::sys::tasks::is_task(target) {
+    if !takes(target) {
         return;
     }
     let size = size_of(target);
@@ -193,12 +199,13 @@ fn drag_tick() {
     }
     let mon = monitor_at(pt.x, pt.y);
     let Some(hwnd) = with_app(|a| a.snap.hwnd) else { return };
-    let near_top = pt.y <= mon.top + gdi::px(hwnd, 48);
+    let near_top = pt.y <= mon.top + gdi::px_on(&mon, 48);
     let open = with_app(|a| a.snap.open).unwrap_or(false);
     if !open {
         if near_top {
             with_app(|a| {
                 let sp = &mut a.snap;
+                sp.surf.go_to(&mon);
                 let (w, _) = (sp.surf.px(W + M * 2.0), sp.surf.px(H + M * 2.0));
                 sp.target = target;
                 sp.origin = ((mon.left + mon.right) / 2 - w / 2, super::screens::free_top(mon, sp.surf.scale) + gdi::px(hwnd, 10) - sp.surf.px(M));
@@ -292,6 +299,15 @@ fn pick(layout: usize, zone: usize) {
 pub fn spots(a: &App) -> Vec<super::pad::Spot> {
     let s = &a.snap;
     s.zones.iter().map(|(r, l, z)| super::pad::Spot::new(s.hwnd, s.origin, s.surf.scale, *r, &(l, z))).collect()
+}
+
+/// The middle of a layout's zone on the screen, while the picker is open (`selftest settings`).
+pub fn zone_middle(layout: usize, zone: usize) -> Option<(i32, i32)> {
+    with_app(|a| {
+        let sp = &a.snap;
+        sp.zones.iter().find(|(_, l, z)| sp.open && (*l, *z) == (layout, zone)).map(|(r, _, _)| (sp.origin.0 + sp.surf.px(r.cx()), sp.origin.1 + sp.surf.px(r.cy())))
+    })
+    .flatten()
 }
 
 fn zone_at(x: i32, y: i32) -> Option<(usize, usize)> {

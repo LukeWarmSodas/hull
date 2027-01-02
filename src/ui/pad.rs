@@ -178,8 +178,14 @@ pub fn is_open() -> bool {
     SESSION.get().is_some()
 }
 
+/// (dock, top bar): the main screen, which the controller begins on, has none to go to.
+fn bare() -> (bool, bool) {
+    let on = super::screens::layout::on(&gdi::screen());
+    (!on.dock.shows(), !on.bar.shows())
+}
+
 fn begin() {
-    let (dock_empty, bar_empty) = config::empty();
+    let (dock_empty, bar_empty) = bare();
     let Some((dock, bar)) = with_app(|a| (a.taskbar.hwnd, a.topbar.hwnd)) else { return };
     if dock_empty && bar_empty {
         // Neither is there to go to.
@@ -623,7 +629,7 @@ fn sync(back: bool) {
 
 /// The dock, or the bar where there is no dock, comes to the front.
 fn home() {
-    let (dock_empty, _) = config::empty();
+    let (dock_empty, _) = bare();
     if let Some(h) = with_app(|a| if dock_empty { a.topbar.hwnd } else { a.taskbar.hwnd }) {
         tasks::come_forward(h);
         super::fullscreen_check();

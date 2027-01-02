@@ -124,12 +124,12 @@ fn button(c: &mut Canvas, b: R, label: &str, strong: bool, hot: bool, down: bool
 }
 
 fn button_text(strong: bool) -> Text {
-    Text::new(12.5, if strong { theme::on_accent() } else { theme::text() }).w(500)
+    Text::body().color(if strong { theme::on_accent() } else { theme::text() })
 }
 
 fn render(a: &mut App) {
     // Past the bar, whether it is out now or not and whether windows go under it or not: nothing covers the island.
-    let top = super::screens::inset_at_rest(super::config::Edge::Top);
+    let top = super::screens::inset_at_rest(super::config::Edge::Top, &gdi::screen());
     let u = &mut a.update;
     let hwnd = u.hwnd;
     let Some(news) = u.news.filter(|_| !u.pres.gone()) else {
@@ -190,8 +190,8 @@ fn render(a: &mut App) {
             }
             let tx = x + HEAD + 12.0;
             let th = if w.sub.is_empty() { HEAD } else { 21.0 };
-            c.text(&w.title, tx, y, end - tx, th, &Text::new(14.0, theme::text()).w(600));
-            c.text(&w.sub, tx, y + 21.0, end - tx, 18.0, &Text::new(12.0, theme::muted()));
+            c.text(&w.title, tx, y, end - tx, th, &Text::strong());
+            c.text(&w.sub, tx, y + 21.0, end - tx, 18.0, &Text::detail());
         });
     });
     u.hits = hits;

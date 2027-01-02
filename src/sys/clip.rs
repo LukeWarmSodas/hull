@@ -5,7 +5,10 @@
 //! hold the clipboard a moment, or make what it copied only when it is asked for.
 //! What a program asks to keep out of histories is skipped, as Windows' own history does: the formats
 //! `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, and `CanIncludeInClipboardHistory` set to 0
-//! (password managers set them). Text (with its formatting: HTML and RTF) and pictures; files are not kept.
+//! (password managers set them). Text (with its formatting: HTML and RTF), pictures, and the paths of files.
+//!
+//! Files go back on it as a list that is copied: when they were cut, they were moved by whoever pasted them first, and must not be
+//! moved once more (`Preferred DropEffect`).
 
 use std::time::Duration;
 
@@ -15,14 +18,21 @@ use windows::Win32::System::DataExchange::{
     RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_LINK};
+use windows::Win32::UI::Shell::{CFSTR_PREFERREDDROPEFFECT, HDROP};
 use windows::core::{PCWSTR, w};
+
+use super::files;
 
 const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
-/// The longest text kept (characters), the most formatting kept with it, and the biggest picture read (bytes).
+const CF_HDROP: u32 = 15;
+/// The longest text kept (characters), the most formatting kept with it, the biggest picture read, and the longest list of files
+/// (bytes).
 const MAX_CHARS: usize = 100_000;
 const MAX_RICH: usize = 2 << 20;
 const MAX_PICTURE: usize = 256 << 20;
+const MAX_LIST: usize = 2 << 20;
 
 const HTML: PCWSTR = w!("HTML Format");
 const RTF: PCWSTR = w!("Rich Text Format");
@@ -33,6 +43,8 @@ pub enum Copied {
     Text { text: String, html: Option<Vec<u8>>, rtf: Option<Vec<u8>> },
     /// A picture file (PNG or BMP), as bytes.
     Picture(Vec<u8>),
+    /// Where files and folders are.
+    Files(Vec<String>),
 }
 
 /// Starts listening on `hwnd` (Hull's main window gets `WM_CLIPBOARDUPDATE`).
@@ -126,6 +138,17 @@ fn text() -> Option<String> {
     }
 }
 
+/// The files that were copied or cut (None: none, or so many that their names alone are over `MAX_LIST`). The clipboard is open.
+fn list() -> Option<Vec<String>> {
+    let h = unsafe { GetClipboardData(CF_HDROP) }.ok()?;
+    if unsafe { GlobalSize(HGLOBAL(h.0)) } > MAX_LIST {
+        return None;
+    }
+    let mut v = files::paths_in(HDROP(h.0));
+    v.retain(|p| !p.is_empty());
+    (!v.is_empty()).then_some(v)
+}
+
 /// Formatting that comes as text: what is after its end is not part of it. Pure.
 fn until_nul(mut v: Vec<u8>) -> Option<Vec<u8>> {
     let n = v.iter().position(|b| *b == 0).unwrap_or(v.len());
@@ -142,12 +165,19 @@ pub fn read() -> Option<Copied> {
         if private() {
             return None;
         }
+        let has = |f| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
+        let png = unsafe { RegisterClipboardFormatW(PNG) };
+        // Before the text: some file managers add the paths as one. A program that gives a picture with the file it is in (a
+        // chat) means the picture.
+        if has(CF_HDROP) && !has(CF_DIB) && !has(png) && let Some(v) = list() {
+            return Some(Copied::Files(v));
+        }
         if let Some(text) = text().filter(|t| !t.trim().is_empty()) {
             let rich = |name| until_nul(bytes_of(unsafe { RegisterClipboardFormatW(name) }, MAX_RICH)?);
             return Some(Copied::Text { text, html: rich(HTML), rtf: rich(RTF) });
         }
         // PNG first: it knows what is see-through.
-        let png = bytes_of(unsafe { RegisterClipboardFormatW(PNG) }, MAX_PICTURE).filter(|b| b.starts_with(b"\x89PNG"));
+        let png = bytes_of(png, MAX_PICTURE).filter(|b| b.starts_with(b"\x89PNG"));
         png.or_else(|| bmp_of(&bytes_of(CF_DIB, MAX_PICTURE)?)).map(Copied::Picture)
     })();
     unsafe {
@@ -248,6 +278,14 @@ pub fn write_picture(owner: HWND, png: &[u8], dib: &[u8]) -> bool {
     })
 }
 
+/// Puts files on the clipboard, to be copied where they are pasted, whether they were cut or not.
+pub fn write_files(owner: HWND, paths: &[String]) -> bool {
+    fill(owner, || {
+        set(unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) }, &(DROPEFFECT_COPY | DROPEFFECT_LINK).0.to_le_bytes());
+        set(CF_HDROP, &files::list_of(paths))
+    })
+}
+
 /// A picture as a clipboard bitmap: 32 bits, the bottom row first, on white where it is see-through (programs that take
 /// only bitmaps know nothing of that). Pure.
 pub fn dib_of(i: &super::image::Image) -> Vec<u8> {
@@ -335,6 +373,25 @@ mod tests {
             let back = crate::sys::image::decode(&p, 100).unwrap();
             assert_eq!((back.w, back.h, &back.px), (3, 2, &picture.px));
         });
+
+        // Files, cut in Explorer, and the same out of the history: a program that pastes them copies them.
+        let paths = [r"C:\Reports\naïve ✓.pdf".to_string(), r"\\server\share\Trip".to_string()];
+        let effect = unsafe { RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT) };
+        let taken = || {
+            let d = unsafe { windows::Win32::System::Ole::OleGetClipboard() }.unwrap();
+            (files::files_of(&d), files::is_cut(&d))
+        };
+        unsafe { windows::Win32::System::Ole::OleInitialize(None) }.unwrap();
+        assert!(fill(hwnd, || set(effect, &2u32.to_le_bytes()) && set(CF_HDROP, &files::list_of(&paths)) && set(CF_UNICODETEXT, &[65, 0, 0, 0])));
+        assert_eq!(taken(), (paths.to_vec(), true));
+        assert!(matches!(read(), Some(Copied::Files(v)) if v == paths), "the files, not the text that came with them");
+        assert!(write_files(hwnd, &paths) && is_from(hwnd));
+        assert_eq!(taken(), (paths.to_vec(), false), "not moved a second time");
+        assert!(matches!(read(), Some(Copied::Files(v)) if v == paths));
+        // A picture that comes with its file is the picture.
+        assert!(fill(hwnd, || set(CF_HDROP, &files::list_of(&paths)) && set(CF_DIB, &dib_of(&crate::sys::image::new(1, 1, vec![9; 4])))));
+        assert!(matches!(read(), Some(Copied::Picture(_))));
+        assert!(fill(hwnd, || set(CF_HDROP, &files::list_of(&[]))) && read().is_none(), "a list of none");
 
         // As a password manager marks what it copies.
         for (mark, v) in [(w!("ExcludeClipboardContentFromMonitorProcessing"), 1u32), (w!("CanIncludeInClipboardHistory"), 0)] {

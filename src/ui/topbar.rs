@@ -18,9 +18,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 use super::anim::{self, Curve, Presence, Tween};
+use super::autohide::Reveal;
 use super::draw::{self, R, Surface, Text, icon, theme};
 use super::config::{BarForm, Edge, Size};
 use super::extras::{self, Tell};
+use super::lights::{Lights, Spot};
 use super::screens::Anchor;
 use super::{App, config, gdi, with_app};
 use crate::sys::{self, picture::Picture, status::Battery, tray};
@@ -112,7 +114,7 @@ pub fn height() -> f32 {
     if config::get().bar_edge == Edge::Top { thickness() } else { 34.0 }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hit {
     Desk(usize),
     Tray(usize),
@@ -123,6 +125,10 @@ pub enum Hit {
     Battery,
     Bell,
     Search,
+    /// The start button, where it is one of the items.
+    Start,
+    /// Shows the desktop, and brings the windows back.
+    Desktop,
     Media,
     Clock,
     App,
@@ -138,11 +144,13 @@ pub enum Hit {
     Extra(&'static str),
     /// Where dragged files wait (see `shelf`).
     Shelf,
+    /// The Recycle Bin (see `bin`).
+    Bin,
 }
 
 /// The control centre's controls that can sit on the bar (or the dock), and their icons.
-pub const BAR_CONTROLS: [&str; 18] = [
-    "wifi", "bluetooth", "airplane", "dnd", "dark", "nightlight", "volume", "brightness", "mic", "mixer", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "color-picker", "lock",
+pub const BAR_CONTROLS: [&str; 19] = [
+    "wifi", "bluetooth", "airplane", "dnd", "dark", "nightlight", "volume", "brightness", "mic", "mixer", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "color-picker", "lock", "battery",
 ];
 
 fn ctl_id(name: &str) -> Option<&'static str> {
@@ -157,18 +165,30 @@ pub fn item_of(hit: Hit) -> Option<&'static str> {
             if config::get().zone_of("clock").is_some() { "clock" } else { "island" }
         }
         Hit::Search => "search",
+        Hit::Start => "start",
+        Hit::Desktop => "desktop",
         Hit::Media => "media",
         Hit::More => "tray",
         Hit::Awake => "awake",
         Hit::Net | Hit::Sound | Hit::Battery => "status",
         Hit::Bell => "bell",
         Hit::Shelf => "shelf",
+        Hit::Bin => "bin",
         Hit::App => "app",
         Hit::Ctl(id) | Hit::Slide(id) | Hit::Extra(id) => id,
         Hit::Skip(_) => "media",
         Hit::Live(_) => "island",
         Hit::Tray(_) => return None,
     })
+}
+
+/// The start button's icon, by what it shows (`start_button`). Hull's logo is no icon: where it can be drawn, it is.
+pub fn start_icon(kind: &str) -> &'static str {
+    match kind {
+        "search" => icon::SEARCH,
+        "image" => icon::PERSON,
+        _ => icon::WINDOWS,
+    }
 }
 
 /// An item's icon, for what is dragged.
@@ -178,12 +198,15 @@ pub fn icon_of(item: &str) -> &'static str {
         "app" => icon::WINDOW,
         "island" | "clock" => icon::CLOCK,
         "search" => icon::SEARCH,
+        "start" => start_icon(&config::get().start_button),
+        "desktop" => icon::DESKTOP,
         "media" => icon::PLAY,
         "tray" => icon::CHEVRON_UP,
         "awake" => icon::CUP,
         "status" => icon::CONTROLS,
         "bell" => icon::BELL,
         "shelf" => icon::SHELF,
+        "bin" => super::bin::picture(),
         "wifi" => icon::WIFI,
         "bluetooth" => icon::BLUETOOTH,
         "airplane" => icon::PLANE,
@@ -207,6 +230,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "battery" => icon::BATTERY,
         "accessibility" => icon::PERSON,
         "cpu" => icon::CPU,
+        "gpu" => icon::GPU,
         "memory" => icon::MEMORY,
         "disk" => icon::DISK,
         "network" => icon::TRAFFIC,
@@ -216,6 +240,7 @@ pub fn icon_of(item: &str) -> &'static str {
         "todo" => icon::TODO,
         "in-use" => icon::SHIELD,
         "limits" => icon::GAUGE,
+        "usb" => icon::USB,
         _ => icon::SLIDERS,
     }
 }
@@ -236,11 +261,16 @@ pub struct BarView {
     slots: Vec<(usize, usize, R)>,
     /// How far left of `rest`, and above it, the picture begins (in the bar's DIPs).
     lead: (f32, f32),
+    lengths: Lengths,
+    lights: Lights,
+    /// Whether it is out, when it hides; and whether it was drawn since it slid away (false makes it be drawn again).
+    pub reveal: Reveal,
+    away: bool,
 }
 
 impl BarView {
     fn new(hwnd: HWND, monitor: RECT) -> BarView {
-        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0) }
+        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0), lengths: Lengths::default(), lights: Lights::default(), reveal: Reveal::new(), away: false }
     }
 
     /// Hidden under a full-screen app, or back from under it.
@@ -260,8 +290,6 @@ pub struct Topbar {
     pub hwnd: HWND,
     /// One per screen with a bar; the main one first.
     pub views: Vec<BarView>,
-    /// How many of them were drawn since they slid away (None: they are out). None makes them be drawn again.
-    pub away: Option<usize>,
     pub desks: (usize, usize),
     desk_x: Tween,
     /// The tray arrow: 0 pointing down (closed), 1 up (open).
@@ -319,7 +347,6 @@ impl Topbar {
         Topbar {
             hwnd,
             views: vec![BarView::new(hwnd, gdi::screen())],
-            away: None,
             desks: (1, 0),
             desk_x: Tween::new(0.0),
             arrow: Tween::new(0.0),
@@ -348,6 +375,11 @@ impl Topbar {
         self.drag.is_some_and(|d| d.active)
     }
 
+    /// What is slid away is drawn again too, where it belongs now.
+    pub fn draw_hidden(&mut self) {
+        self.views.iter_mut().for_each(|v| v.away = false);
+    }
+
     fn view(&mut self, hwnd: HWND) -> Option<&mut BarView> {
         self.views.iter_mut().find(|v| v.hwnd == hwnd)
     }
@@ -361,8 +393,7 @@ impl Topbar {
 
 /// One bar on each screen when the settings ask for it, only the main one otherwise (see `screens`).
 pub fn sync_screens() {
-    let c = config::get();
-    let want: Vec<RECT> = if c.bar_all_monitors { gdi::monitors().into_iter().skip(1).collect() } else { Vec::new() };
+    let want: Vec<RECT> = super::screens::layout::matching(|l| l.bar.present).into_iter().filter(|s| *s != gdi::screen()).collect();
     let same = super::taskbar::same;
     let (gone, keep) = with_app(|a| {
         let tb = &mut a.topbar;
@@ -382,7 +413,11 @@ pub fn sync_screens() {
     let class = gdi::register_class("HullBarView", Some(view_proc));
     for m in want.iter().filter(|m| !keep.iter().any(|k| same(k, m))) {
         let h = draw::layered_popup(class, WS_EX_TOPMOST | WS_EX_NOACTIVATE);
-        with_app(|a| a.topbar.views.push(BarView::new(h, *m)));
+        with_app(|a| {
+            let mut v = BarView::new(h, *m);
+            v.reveal = Reveal::beside(super::screens::layout::on(m).bar);
+            a.topbar.views.push(v);
+        });
         super::drop::register_bar(h);
     }
     let shell = with_app(|a| a.mode == sys::mode::Mode::Shell).unwrap_or(false);
@@ -396,7 +431,7 @@ pub fn sync_screens() {
 pub fn set_fullscreen(on: Option<RECT>) {
     with_app(|a| {
         // Auto-hidden, it may have slid away while it was covered, which moved nothing: it is drawn again where it belongs.
-        a.topbar.away = None;
+        a.topbar.draw_hidden();
         for v in &mut a.topbar.views {
             v.cover(on.is_some_and(|m| super::taskbar::same(&m, &v.monitor)));
         }
@@ -420,14 +455,16 @@ pub fn start(hwnd: HWND) {
 pub fn place(hwnd: HWND, shell: bool, first: bool) {
     let cfg = config::get();
     let edge = cfg.bar_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
     let main = with_app(|a| a.topbar.hwnd == hwnd).unwrap_or(true);
     let s = if main { gdi::screen() } else { with_app(|a| a.topbar.view(hwnd).map(|v| v.monitor)).flatten().unwrap_or_else(gdi::screen) };
-    let s = super::beside_other(s, false, hwnd);
+    // By its screen's scaling: a new one is not there yet.
+    let t = gdi::px_on(&s, thickness() as i32);
+    let fixed = super::screens::layout::on(&s).bar.fixed();
+    let s = super::beside_other(s, false);
     let strip = sys::appbar::strip(s, edge, t);
     let rc = if shell {
         strip
-    } else if !cfg.bar_reserves() {
+    } else if !fixed || !cfg.bar_reserve {
         sys::appbar::unregister(hwnd);
         strip
     } else if first {
@@ -446,7 +483,7 @@ pub fn place(hwnd: HWND, shell: bool, first: bool) {
 /// The main bar is there at once, drawn, before Explorer is asked for its strip: that can take Explorer seconds.
 pub fn first_look(hwnd: HWND) {
     refresh();
-    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), false, hwnd), config::get().bar_edge, gdi::px(hwnd, thickness() as i32));
+    let strip = sys::appbar::strip(super::beside_other(gdi::screen(), false), config::get().bar_edge, gdi::px(hwnd, thickness() as i32));
     if !put(hwnd, strip, false) {
         with_app(render);
         draw::show(hwnd, true, false);
@@ -456,30 +493,26 @@ pub fn first_look(hwnd: HWND) {
 /// Moves a bar to its strip. Whether a full-screen app covers it.
 fn put(hwnd: HWND, rc: RECT, work_area: bool) -> bool {
     let edge = config::get().bar_edge;
-    let t = gdi::px(hwnd, thickness() as i32);
+    let t = if edge.vertical() { rc.right - rc.left } else { rc.bottom - rc.top };
     // Hidden, it stays past its edge, and is drawn again: nothing else would take it off the screen (a bar with nothing on it
     // has no edge to touch).
-    let ((x, y), covered) = with_app(|a| {
-        let covered = a.topbar.view(hwnd).is_some_and(|v| {
+    let (to, covered) = with_app(|a| {
+        let main = a.topbar.hwnd == hwnd;
+        a.topbar.view(hwnd).map_or((rc, false), |v| {
             v.rest = rc;
-            v.hidden_for_fullscreen
-        });
-        a.topbar.away = None;
-        (a.bar_reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), covered)
+            v.away = false;
+            let s = if main { gdi::screen() } else { v.monitor };
+            (super::screens::put_at(rc, v.reveal.spot(rc, edge, t + gdi::px(hwnd, 4)), s), v.hidden_for_fullscreen)
+        })
     })
-    .unwrap_or(((rc.left, rc.top), false));
+    .unwrap_or((rc, false));
     if work_area {
         super::shell_work_area();
     }
     unsafe {
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOACTIVATE);
     }
     covered
-}
-
-/// The main screen's bar's strip while it shows, in pixels.
-pub fn rest(a: &App) -> RECT {
-    a.topbar.views[0].rest
 }
 
 /// The inner side of what a bar draws, in pixels: (edge, line, screen). See `screens::Anchor`.
@@ -499,19 +532,22 @@ pub fn line_of(rest: RECT, edge: Edge, t: i32) -> i32 {
     }
 }
 
-/// The main screen's bar's inner side (None before there is one).
-pub fn main_line() -> Option<(Edge, i32, RECT)> {
-    let h = with_app(|a| a.topbar.hwnd)?;
+/// The inner side of the bar on `s` (None before there is one).
+pub fn line_on(s: &RECT) -> Option<(Edge, i32, RECT)> {
+    if !super::screens::layout::on(s).bar.shows() { return None }
+    let h = with_app(|a| a.topbar.views.iter().find(|v| super::taskbar::same(&v.monitor, s)).map(|v| v.hwnd))??;
     Some(inner_line(h))
 }
 
-/// Where an item is on the bar of screen `s` (the main screen's when that one has none), while the bar shows: the bar's
+/// Where an item is on the bar of screen `s`, while the bar shows: the bar's
 /// window, and the item in pixels.
 pub fn item_rect(item: &str, s: &RECT) -> Option<(HWND, RECT)> {
     let cfg = config::get();
     with_app(|a| {
         let views = &a.topbar.views;
-        let v = views.iter().find(|v| super::taskbar::same(&v.monitor, s)).or(views.first())?;
+        let layout = super::screens::layout::on(s);
+        if !layout.bar.shows() || layout.omit.contains(item) { return None }
+        let v = views.iter().find(|v| super::taskbar::same(&v.monitor, s))?;
         let (_, _, r) = v.slots.iter().find(|(z, k, _)| cfg.zone(*z).get(*k).is_some_and(|i| i == item))?;
         Some((v.hwnd, to_screen(v, *r)))
     })
@@ -526,6 +562,8 @@ pub fn refresh() {
         with_app(|a| a.topbar.desks_read = Some(std::time::Instant::now()));
         sys::desktops::read()
     });
+    // On the way to another one, that one: not each that is passed.
+    let desks = (desks.0, sys::desktops::heading().unwrap_or(desks.1));
     let fg = sys::tasks::front();
     let title = if super::film::on() || sys::tasks::is_task(fg) && util::window_pid(fg) != std::process::id() { app_name(fg) } else { String::new() };
     with_app(|a| {
@@ -533,12 +571,18 @@ pub fn refresh() {
         if t.desks != desks || t.title != title {
             if t.desks.1 != desks.1 {
                 t.desk_x.to(desks.1 as f32, 260, Curve::InOut);
+                gdi::invalidate(a.taskbar.hwnd);
             }
             t.desks = desks;
             t.title = title;
             gdi::invalidate(t.hwnd);
         }
     });
+}
+
+/// The desktop that is lit, and whether its light is still on its way.
+pub fn desk_lit(a: &App) -> (usize, bool) {
+    (a.topbar.desks.1, !a.topbar.desk_x.done())
 }
 
 /// Windows' list of desktops changed.
@@ -633,7 +677,10 @@ fn tray_icon(i: usize) -> Option<Picture> {
 
 /// What the bar's items need, copied out of the app before drawing (the dock draws them too).
 pub struct Ctx {
-    hover: Option<Hit>,
+    pub omit: std::rc::Rc<std::collections::BTreeSet<String>>,
+    pub hover: Option<Hit>,
+    /// How much brighter each thing is for the pointer (see `Lights::warmth`).
+    pub warm: Vec<(Hit, f32)>,
     pressed: Option<Hit>,
     desks: (usize, usize),
     dx: f32,
@@ -653,7 +700,7 @@ pub struct Ctx {
     count: usize,
     vol: Option<sys::audio::Volume>,
     status: Option<super::quick::Snapshot>,
-    media: Option<sys::media::Now>,
+    media: Option<super::playing::Song>,
     launcher_open: bool,
     clock: String,
     /// How far items give way because there is no room for them (0 to 2).
@@ -661,6 +708,8 @@ pub struct Ctx {
     island_w: f32,
     /// What the island shows beside the date and time.
     island: Vec<super::island::Part>,
+    /// The lengths of items that are on their way to another one (see `Lengths`).
+    pub lengths: HashMap<String, f32>,
     tray_drop: Option<usize>,
     airplane: bool,
     mic_off: bool,
@@ -681,9 +730,15 @@ pub struct Ctx {
     bright: Option<u8>,
     /// The shelf, when it is an item here.
     shelf: Option<super::shelf::Tile>,
+    /// The user's picture for the start button, when that is what it shows.
+    start_image: Option<std::sync::Arc<sys::image::Image>>,
 }
 
 impl Ctx {
+    pub(super) fn title_moves(&self, hwnd: HWND) -> bool {
+        self.media.as_ref().is_some_and(|song| super::playing::runs_on(song, hwnd))
+    }
+
     /// An item's size. A side edge has no room for words: what an item says there stands under its picture.
     fn size(&self, item: &str) -> Size {
         let s = self.cfg.item_size(item);
@@ -700,6 +755,27 @@ impl Ctx {
             // A side edge has no room for the large ones, whatever else they come in.
             (Size::Large, _) if self.vertical() => Size::Medium,
             _ => s,
+        }
+    }
+
+    /// How much the pointer brightens this, 0 to 1.
+    fn warm(&self, h: Hit) -> f32 {
+        self.warm.iter().find(|w| w.0 == h).map_or(0.0, |w| w.1)
+    }
+
+    /// Whether what this opens is open: it is lit for as long.
+    fn open(&self, h: Hit) -> bool {
+        match h {
+            Hit::Clock => self.calendar_open,
+            Hit::Search | Hit::Start => self.launcher_open,
+            Hit::More => self.flyout_open,
+            Hit::Net | Hit::Sound | Hit::Battery => self.quick_open,
+            Hit::Bell => self.notif_open,
+            Hit::Shelf => self.shelf.as_ref().is_some_and(|t| t.is_open()),
+            // Without the control centre's button it is what the open control centre belongs to.
+            Hit::Ctl("battery") => self.quick_open && self.cfg.zone_of("status").is_none(),
+            Hit::Ctl(id) | Hit::Extra(id) => self.page_of == Some(id),
+            _ => false,
         }
     }
 
@@ -724,6 +800,17 @@ impl Ctx {
     /// The length of an item that is one icon.
     fn one(&self) -> f32 {
         if self.on_dock { self.half * 2.0 } else { 30.0 }
+    }
+
+    /// Whether what can stand above each other here does. Two rows need 18 each: the bar has no room for them, nor has a dock
+    /// with small tiles.
+    fn two_rows(&self) -> bool {
+        self.on_dock && self.cfg.dock_two_rows && self.half >= 18.0
+    }
+
+    /// How the tray's icons are laid out.
+    fn grid(&self) -> Grid {
+        Grid::of(self.on_bar.len(), self.two_rows().then_some(self.half))
     }
 
     /// How round what is lit on the dock is: as its tiles.
@@ -771,56 +858,130 @@ fn bat(cx: &Ctx) -> Option<(u8, Battery)> {
     cx.status.as_ref().and_then(|s| s.battery).and_then(|b| b.percent.map(|p| (p, b)))
 }
 
-fn bat_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
-}
-
-fn media_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500)
-}
-
-/// The time (and the date under it), a line each, for the dock and the side edges: text, size, strong.
-fn clock_lines(cx: &Ctx) -> Vec<(String, f32, bool)> {
-    let (date, _) = super::island::clock();
-    if !cx.vertical() {
-        return vec![(cx.clock.clone(), 12.5, true), (date, 10.5, false)];
+/// The length of the battery's own item: none without a battery. Pure.
+fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> f32 {
+    match percent {
+        None => 0.0,
+        Some(_) if size == Size::Small => one,
+        // Its number under it.
+        Some(_) if vertical => one + 14.0,
+        Some(p) => 34.0 + number_room("battery", &format!("{p}%"), more_t()) + 8.0,
     }
-    // "9:25 PM" is too wide for a side edge: two lines. The weekday goes.
-    let mut v: Vec<(String, f32, bool)> = cx.clock.split(' ').enumerate().map(|(i, p)| (p.to_string(), if i == 0 { 12.5 } else { 10.0 }, i == 0)).collect();
-    v.push((date.split_once(' ').map(|d| d.1.to_string()).unwrap_or(date), 10.0, false));
+}
+
+/// The time over the date. A side edge may need a line of its own for AM or PM and the month.
+fn clock_lines(cx: &Ctx) -> Vec<(String, Text)> {
+    let (date, _) = super::island::clock();
+    let time = Text::strong().color(theme::text_2()).num();
+    let small = Text::caption();
+    if !cx.vertical() {
+        return vec![(cx.clock.clone(), time), (date, small)];
+    }
+    let room = cx.half * 2.0 + 4.0;
+    let mut v = Vec::new();
+    for (i, part) in cx.clock.split(' ').enumerate() {
+        v.push((part.to_string(), if i == 0 { time.fitted(part, room) } else { small }));
+    }
+    let date = date.split_once(' ').map_or(date.as_str(), |d| d.1);
+    if draw::measure(date, &small) > room {
+        v.extend(date.split(' ').map(|part| (part.to_string(), small)));
+    } else {
+        v.push((date.to_string(), small));
+    }
     v
 }
 
 fn lines_width(cx: &Ctx) -> f32 {
-    clock_lines(cx).iter().map(|l| draw::measure(&l.0, &line_text(l.1, l.2))).fold(0.0, f32::max)
+    clock_lines(cx).iter().map(|(s, t)| draw::measure(s, t)).fold(0.0, f32::max)
+}
+
+fn lines_height(lines: &[(String, Text)]) -> f32 {
+    lines.iter().map(|(_, t)| t.line_height()).sum()
 }
 
 /// Draws those lines in the middle of `r`.
 fn draw_lines(c: &mut draw::Canvas, r: R, cx: &Ctx) {
     let lines = clock_lines(cx);
-    let mut y = r.cy() - lines.iter().map(|l| l.1 + 4.0).sum::<f32>() / 2.0;
-    for (t, size, strong) in &lines {
-        c.text(t, r.x - 2.0, y, r.w + 4.0, size + 4.0, &line_text(*size, *strong).center());
-        y += size + 4.0;
+    let mut y = r.cy() - lines_height(&lines) / 2.0;
+    for (s, t) in lines {
+        c.text(&s, r.x - 2.0, y, r.w + 4.0, t.line_height(), &t.center());
+        y += t.line_height();
     }
 }
 
 /// What goes on, on a bar at a side: the room each takes along it.
 const LIVE: f32 = 24.0;
 
-fn line_text(size: f32, strong: bool) -> Text {
-    if strong { Text::new(size, theme::text_2()).w(600).num() } else { Text::new(size, theme::muted()) }
-}
-
 /// A tray icon's cell along the bar.
 const TRAY: f32 = 28.0;
 
+/// The tray's icons on the bar or the dock: one row, or two of smaller ones (side by side at a side edge).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grid {
+    /// How many icons there is room for.
+    shown: usize,
+    /// How many are in a row, and a cell's size along it.
+    per: usize,
+    cell: f32,
+    two: bool,
+}
+
+impl Grid {
+    /// For `n` icons, in rows `row` high where there are two. Pure.
+    fn of(n: usize, row: Option<f32>) -> Grid {
+        match row {
+            Some(row) if n > 1 => {
+                let shown = n.min(24);
+                Grid { shown, per: shown.div_ceil(2), cell: row, two: true }
+            }
+            _ => Grid { shown: n.min(12), per: n.min(12), cell: TRAY, two: false },
+        }
+    }
+
+    /// The row and the place in it that an icon has, or one that would come after the last. Pure.
+    fn place(&self, i: usize) -> (usize, usize) {
+        let row = if self.two { (i / self.per).min(1) } else { 0 };
+        (row, i.min(self.shown) - row * self.per)
+    }
+
+    /// The `i`th icon's cell, from `x` along the bar, in the slot `half` to either side of `cc` across it. Pure.
+    fn at(&self, i: usize, x: f32, cc: f32, half: f32, vertical: bool) -> R {
+        let (row, k) = self.place(i);
+        let across = if self.two { self.cell } else { half * 2.0 };
+        let (u, v) = (x + k as f32 * self.cell, cc - half + row as f32 * across);
+        if vertical { R::new(v, u, across, self.cell) } else { R::new(u, v, self.cell, across) }
+    }
+
+    /// How large an icon is.
+    fn icon(&self) -> f32 {
+        if self.two { (self.cell - 5.0).min(16.0) } else { 16.0 }
+    }
+}
+
+/// How large the words on an item are.
+
 /// The words beside an item's picture.
 fn word_t() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
+    Text::label().color(theme::text_2()).num()
 }
+/// What stands beside a number: what it is of, a name.
 fn more_t() -> Text {
-    Text::new(12.0, theme::muted()).num()
+    Text::detail().num()
+}
+
+/// An item's number, which is what is looked for.
+fn number_t() -> Text {
+    more_t().selected(true).color(theme::text())
+}
+
+/// What an item tells, as large as `t`: its number leads, in `ink`, and its unit steps back.
+fn told(s: &str, t: Text, ink: draw::Color) -> draw::Parts<'_> {
+    extras::told(s, t.selected(true).color(ink), t)
+}
+
+/// Whether what a control's item says is a number.
+fn is_number(id: &str) -> bool {
+    matches!(id, "volume" | "brightness" | "battery")
 }
 /// A graph on the bar.
 const GRAPH: f32 = 42.0;
@@ -852,20 +1013,38 @@ fn ctl_word(id: &str, cx: &Ctx) -> String {
         "color-picker" => "Colour".into(),
         "record" => "Record".into(),
         "lock" => "Lock".into(),
+        "bin" => match super::bin::holds().things {
+            0 => "Empty".into(),
+            n => n.to_string(),
+        },
         _ => config::BAR_ITEMS.iter().find(|b| b.0 == id).map(|b| b.1.to_string()).unwrap_or_default(),
     }
 }
 
-/// How much room numbers get, so that what is beside them stays where it is as they change.
-fn steady(id: &str, t: &Tell) -> f32 {
-    let w = draw::measure(&t.value, &word_t());
-    let least = match id {
-        "cpu" | "memory" | "limits" => "88%",
-        "network" => "↓ 88.8M",
-        "timer" => "88:88",
-        _ => return w,
-    };
-    w.max(draw::measure(least, &word_t()))
+/// What an item's text is at its widest, where it changes by itself or under the wheel.
+fn widest(id: &str) -> &'static [&'static str] {
+    match id {
+        "volume" => &["100%", "Muted"],
+        "brightness" | "battery" | "cpu" | "gpu" | "memory" | "limits" => &["100%"],
+        "disk" => &["88.8 GB", "88.8 MB"],
+        "network" => &["↓ 88.8M"],
+        "timer" => &["88:88"],
+        _ => &[],
+    }
+}
+
+/// How much room an item's text gets, as large as `t`: as much as it can need, so that what is beside it stays where it is as it
+/// changes.
+fn number_room(id: &str, text: &str, t: Text) -> f32 {
+    // In bits a speed is a letter longer.
+    let bits = if id == "network" && text.ends_with('b') { "↓ 88.8Mb" } else { "" };
+    widest(id).iter().chain([&text, &bits]).map(|s| draw::measure_parts(&told(s, t, theme::text()))).fold(0.0, f32::max)
+}
+
+/// The same for a control's item: its number, or the word it says.
+fn word_room(id: &str, cx: &Ctx) -> f32 {
+    let word = ctl_word(id, cx);
+    if is_number(id) { number_room(id, &word, more_t()) } else { draw::measure(&word, &word_t()) }
 }
 
 /// The length of an item that tells something.
@@ -883,15 +1062,16 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     if cx.vertical() {
         return if t.value.is_empty() { cx.one() } else { cx.one() + 14.0 };
     }
-    let head = 30.0 + if t.value.is_empty() { 0.0 } else { steady(id, t) + 10.0 };
-    if size == Size::Medium {
-        return head;
-    }
+    let head = 30.0 + if t.value.is_empty() { 0.0 } else { number_room(id, &t.value, more_t()) + 10.0 };
     let full = draw::measure(&t.full, &more_t()).min(LONG);
+    if size == Size::Medium {
+        // That a plan will not last is worth the room in this size too.
+        return if id == "limits" && !t.full.is_empty() { head + full + 6.0 } else { head };
+    }
     match id {
-        "cpu" | "memory" => head + GRAPH + 2.0,
-        "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
-        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0,
+        "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
+        "network" => head + number_room(id, &t.full, more_t()) + 6.0 + GRAPH + 4.0,
+        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", more_t()) + 6.0).sum::<f32>() + 8.0 + if full > 0.0 { full + 6.0 } else { 0.0 },
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
     }
@@ -902,7 +1082,9 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     let Some(t) = cx.tell(id) else { return };
     let size = cx.size(id);
     let v = cx.vertical();
-    let ink = if t.warn && id != "event" { theme::low() } else if t.warn { theme::accent() } else { theme::text_2() };
+    let marked = t.notice.colour();
+    // Its picture's colour, and its number's.
+    let (ink, lead) = (marked.unwrap_or(theme::text_2()), marked.unwrap_or(theme::text()));
     if id == "in-use" {
         // Orange for the microphone, green for the camera, as phones have taught everybody.
         let on = [(cx.in_use.0, icon::MIC, theme::low()), (cx.in_use.1, icon::CAMERA, theme::good())];
@@ -923,7 +1105,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     let small = |c: &mut draw::Canvas, x: f32, y: f32| match t.level {
         // How full it is, around its picture.
         Some(l) if alone => {
-            c.gauge(x, y, 9.0, l, if t.warn { theme::low() } else { theme::accent() }, 2.0);
+            c.gauge(x, y, 9.0, l, t.notice.level(), 2.0);
             c.icon(t.icon, x, y, 10.0, ink, 1.6);
         }
         _ => c.icon(t.icon, x, y, 15.0, ink, 1.7),
@@ -933,7 +1115,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         small(c, slot.cx(), if word { slot.y + 15.0 } else { slot.cy() });
         if word {
             let short = t.value.trim_start_matches("↓ ").replace(' ', "");
-            c.text(&short, slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0, &Text::new(10.0, ink).w(500).num().center());
+            c.parts_centred(&told(&short, line_t(), lead), R::new(slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0));
         }
         return;
     }
@@ -947,12 +1129,13 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     if id == "limits" && size == Size::Large && cx.limits.len() > 1 {
         let mut x = slot.x + 6.0;
         for (_, used) in &cx.limits {
-            let col = if *used > 0.9 { theme::low() } else { theme::accent() };
-            c.gauge(x + 9.0, slot.cy(), 6.5, *used, col, 2.2);
-            let w = draw::measure("88%", &word_t());
-            c.text(&extras::percent(*used), x + 21.0, slot.y, w + 8.0, slot.h, &word_t());
+            let notice = extras::standing(id, *used);
+            c.gauge(x + 9.0, slot.cy(), 6.5, *used, notice.level(), 2.2);
+            let w = number_room("limits", "", more_t());
+            c.parts(&told(&extras::percent(*used), more_t(), notice.colour().unwrap_or(theme::text())), R::new(x + 21.0, slot.y, w + 8.0, slot.h));
             x += 24.0 + w + 6.0;
         }
+        c.text(&t.full, x + 2.0, slot.y, slot.right() - x - 6.0, slot.h, &more_t());
         return;
     }
     small(c, slot.x + 15.0, slot.cy());
@@ -960,24 +1143,26 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     // An event is its name first, then when it is; anything else its number.
     let named = id == "event" && size == Size::Large;
     if named {
-        let w = draw::measure(&t.full, &word_t()).min(LONG);
-        c.text(&t.full, x, slot.y, w + 2.0, slot.h, &word_t());
-        c.text(&t.value, x + w + 7.0, slot.y, slot.right() - x - w - 7.0, slot.h, &more_t().color(if t.warn { theme::accent() } else { theme::muted() }));
+        let w = draw::measure(&t.full, &more_t()).min(LONG);
+        c.text(&t.full, x, slot.y, w + 2.0, slot.h, &more_t());
+        c.parts(&told(&t.value, more_t(), lead), R::new(x + w + 7.0, slot.y, slot.right() - x - w - 7.0, slot.h));
         return;
     }
     if !t.value.is_empty() {
-        let w = steady(id, t);
-        c.text(&t.value, x, slot.y, w + 2.0, slot.h, &word_t().color(ink));
-        x += w + 8.0;
+        let w = number_room(id, &t.value, more_t());
+        let said = told(&t.value, more_t(), lead);
+        c.parts(&said, R::new(x, slot.y, w + 2.0, slot.h));
+        // "212 GB free on C:" is read as one: the room that is kept comes after it.
+        x += if id == "disk" { draw::measure_parts(&said) + 4.0 } else { w + 8.0 };
     }
-    if size != Size::Large {
+    if size != Size::Large && id != "limits" {
         return;
     }
-    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.bars(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, theme::accent().alpha(0.85));
+    let graph = |c: &mut draw::Canvas, x: f32, g: &[f32]| c.graph(R::new(x, slot.cy() - 7.0, GRAPH, 14.0), g, t.notice.level());
     match id {
-        "cpu" | "memory" => graph(c, x - 2.0, &t.graph),
+        "cpu" | "gpu" | "memory" => graph(c, x - 2.0, &t.graph),
         "network" => {
-            c.text(&t.full, x, slot.y, 80.0, slot.h, &more_t());
+            c.parts(&told(&t.full, more_t(), lead), R::new(x, slot.y, 80.0, slot.h));
             graph(c, slot.right() - GRAPH - 6.0, &extras::scaled(&t.graph));
         }
         _ => {
@@ -992,13 +1177,14 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
 
 /// An item's length along the bar in DIPs (0: nothing to show now).
 fn width_of(item: &str, cx: &Ctx) -> f32 {
+    if cx.omit.contains(item) { return 0.0 }
     let v = cx.vertical();
     // One that is a picture and a word.
-    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + draw::measure(&ctl_word(id, cx), &word_t()).min(LONG) + 10.0 };
+    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + word_room(id, cx).min(LONG) + 10.0 };
     match item {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
-        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::new(12.5, theme::text_2()).w(500)).min(280.0) + 16.0,
+        "app" if !cx.title.is_empty() && !v => draw::measure(&cx.title, &Text::label().color(theme::text_2())).min(280.0) + 16.0,
         "island" if cx.island.is_empty() => 0.0,
         // At a side only the pictures of what goes on fit, one above the other.
         "island" if v => {
@@ -1009,32 +1195,68 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "island" if cx.on_dock => super::island::span(&cx.island, lines_width(cx)) + 20.0,
         "clock" if cx.clock_on_a_line() => super::island::clock_width() + 20.0,
         // In a pill of its own the round ends leave less room for the date.
-        "clock" if v => clock_lines(cx).iter().map(|l| l.1 + 4.0).sum::<f32>() + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
+        "clock" if v => lines_height(&clock_lines(cx)) + if cx.on_dock || config::get().bar_form().whole() { 10.0 } else { 18.0 },
         "clock" if cx.on_dock => lines_width(cx) + 20.0,
         "island" => cx.island_w,
         "clock" => draw::measure(&cx.clock, &super::island::time_t()) + 20.0,
-        "search" => worded("search"),
+        "search" | "desktop" | "bin" => worded(item),
+        "start" if cx.cfg.start_button != "none" => cx.one(),
         "media" => match &cx.media {
-            Some(m) if !m.title.is_empty() && v => cx.one(),
-            Some(m) if !m.title.is_empty() => match cx.size("media") {
-                Size::Small => cx.one(),
-                Size::Large => 30.0 + draw::measure(&media_word(m), &media_text()).min(260.0) + 12.0 + 52.0,
-                _ => 30.0 + draw::measure(&m.title, &media_text()).min(180.0) + 12.0,
-            },
+            Some(m) if !v && cx.size("media") != Size::Small => super::playing::width(m, cx.size("media") == Size::Large, cx.half * 2.0),
+            Some(_) => cx.one(),
             _ => 0.0,
         },
-        "tray" => cx.on_bar.len().min(12) as f32 * TRAY + if cx.more { TRAY } else { 0.0 },
+        "tray" => cx.grid().per as f32 * cx.grid().cell + if cx.more { TRAY } else { 0.0 },
         "awake" if cx.awake => worded("awake"),
         "status" if v => 6.0 + 26.0 + 26.0 + if bat(cx).is_some() { 32.0 } else { 0.0 } + 4.0,
         "status" => {
-            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + draw::measure(&format!("{p}%"), &bat_text())).unwrap_or(0.0);
+            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + number_room("battery", &format!("{p}%"), more_t())).unwrap_or(0.0);
             8.0 + 26.0 + 26.0 + b + 8.0
         }
         "bell" | "shelf" => cx.one(),
-        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + draw::measure("100%", &word_t()) + 8.0,
+        "battery" => battery_length(bat(cx).map(|b| b.0), cx.size("battery"), v, cx.one()),
+        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + number_room(item, "", more_t()) + 8.0,
         name if ctl_id(name).is_some() => worded(name),
         name if extras::is_mine(name) => extra_width(name, cx),
         _ => 0.0,
+    }
+}
+
+/// An item's length as it is now: what it has to be, or on the way there.
+fn length_of(item: &str, cx: &Ctx) -> f32 {
+    cx.lengths.get(item).copied().unwrap_or_else(|| width_of(item, cx))
+}
+
+/// The lengths of the items of one bar or dock. Where a text changes that is not a number (a song's title, an event's name),
+/// its item goes to its new length over a moment, and what is beside it goes along.
+#[derive(Default)]
+pub struct Lengths {
+    of: HashMap<String, Tween>,
+    /// What they were laid out with: with other settings, or when items have to give way, they are at once as they should be.
+    with: Option<(std::rc::Rc<config::Config>, u8)>,
+}
+
+impl Lengths {
+    /// What these items are long now, for `cx`, and whether one still moves. `still`: nobody saw how they were before.
+    pub fn follow(&mut self, items: &[&[String]], cx: &mut Ctx, still: bool) -> bool {
+        let same = self.with.as_ref().is_some_and(|(c, s)| std::rc::Rc::ptr_eq(c, &cx.cfg) && *s == cx.squeeze);
+        self.with = Some((cx.cfg.clone(), cx.squeeze));
+        cx.lengths.clear();
+        let now: Vec<(&String, f32)> = items.iter().flat_map(|z| z.iter()).map(|i| (i, width_of(i, cx))).collect();
+        self.of.retain(|k, _| now.iter().any(|(i, _)| *i == k));
+        for (item, w) in now {
+            let t = self.of.entry(item.clone()).or_insert_with(|| Tween::new(w));
+            // What comes or goes does so in its place, and less than a pixel is no way to go.
+            if still || !same || w <= 0.0 || t.target() <= 0.0 || t.done() && (t.target() - w).abs() < 1.0 {
+                t.set(w);
+            } else {
+                t.to(w, 300, Curve::Settle);
+            }
+            if !t.done() {
+                cx.lengths.insert(item.clone(), t.value());
+            }
+        }
+        !cx.lengths.is_empty()
     }
 }
 
@@ -1043,30 +1265,58 @@ thread_local! {
     static IN_PILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A button's hover and press look: a soft pill behind (squared on the dock, as its tiles are), a slight shrink while pressed.
-fn button(c: &mut draw::Canvas, cx: &Ctx, r: R, hover: bool, pressed: bool, active: bool, f: impl FnOnce(&mut draw::Canvas)) {
-    let s = if pressed { 0.95 } else { 1.0 };
-    let b = if !IN_PILL.with(|p| p.get()) {
-        r
-    } else if cx.vertical() {
-        R::new(r.x + 3.0, r.y + 1.0, r.w - 6.0, r.h - 2.0)
-    } else {
-        R::new(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0)
-    };
+/// What of an item's slot is lit: inside a pill, clear of its edge.
+fn lit_part(r: R, cx: &Ctx) -> R {
+    match (IN_PILL.with(|p| p.get()), cx.vertical()) {
+        (false, _) => r,
+        (true, true) => R::new(r.x + 3.0, r.y + 1.0, r.w - 6.0, r.h - 2.0),
+        (true, false) => R::new(r.x + 1.0, r.y + 3.0, r.w - 2.0, r.h - 6.0),
+    }
+}
+
+/// A soft pill behind an item (squared on the dock, as its tiles are).
+fn lit_ground(c: &mut draw::Canvas, cx: &Ctx, b: R, col: draw::Color) {
     let rad = if cx.on_dock { cx.dock_round() } else { (b.h.min(b.w) / 2.0).min(13.0) };
-    c.with_transform(s, r.cx(), r.cy(), 0.0, 0.0, |c| {
+    c.rrect(b.x, b.y, b.w, b.h, rad, col);
+}
+
+/// The light under the pointer in an island, before what is in it is drawn.
+pub fn draw_light(c: &mut draw::Canvas, cx: &Ctx, lights: &Lights, island: usize) {
+    for (r, lit) in lights.of(island) {
+        lit_ground(c, cx, r, theme::fill_hover().alpha(1.4 * lit));
+    }
+}
+
+/// Where the light under the pointer belongs if it is on this item, which has the slot `slot`. Not where something is lit
+/// already: what is pressed, or open. Pure but for the settings.
+fn light_at(item: &str, slot: R, cx: &Ctx) -> Option<(Hit, R)> {
+    let h = cx.hover.filter(|h| cx.pressed != Some(*h) && !cx.open(*h))?;
+    let along = if cx.vertical() { slot.y } else { slot.x };
+    let cc = if cx.vertical() { slot.cx() } else { slot.cy() };
+    let r = match h {
+        Hit::Tray(i) if item == "tray" => cx.grid().at(cx.on_bar.iter().position(|t| *t == i)?, along, cc, cx.half, cx.vertical()),
+        Hit::More if item == "tray" => cx.slot(along + cx.grid().per as f32 * cx.grid().cell, TRAY, cc),
+        // The desktops' numbers brighten, and so do a song's two buttons; a knob grows. A start button on the dock is a tile.
+        Hit::Desk(_) | Hit::App | Hit::Skip(_) | Hit::Slide(_) | Hit::Tray(_) | Hit::More => return None,
+        Hit::Start if cx.on_dock => return None,
+        // The island without a clock of its own is all what goes on.
+        Hit::Live(id) if item != "island" || cx.island.first().is_none_or(|p| p.id != id) || cx.island.iter().any(|p| p.id == "clock") => return None,
+        // Of the three that are one button, one that is pressed lights them all.
+        Hit::Net | Hit::Sound | Hit::Battery if matches!(cx.pressed, Some(Hit::Net | Hit::Sound | Hit::Battery)) => return None,
+        _ if item_of(h) == Some(item) => slot,
+        _ => return None,
+    };
+    Some((h, lit_part(r, cx)))
+}
+
+/// A button: lit while it is pressed or `active`, with a slight shrink while pressed.
+fn button(c: &mut draw::Canvas, cx: &Ctx, r: R, pressed: bool, active: bool, f: impl FnOnce(&mut draw::Canvas)) {
+    c.with_transform(if pressed { 0.95 } else { 1.0 }, r.cx(), r.cy(), 0.0, 0.0, |c| {
         if pressed || active {
-            c.rrect(b.x, b.y, b.w, b.h, rad, theme::fill_sel().alpha(1.5));
-        } else if hover {
-            c.rrect(b.x, b.y, b.w, b.h, rad, theme::fill_hover().alpha(1.4));
+            lit_ground(c, cx, lit_part(r, cx), theme::fill_sel().alpha(1.5));
         }
         f(c);
     });
-}
-
-/// What is playing, in full.
-fn media_word(m: &sys::media::Now) -> String {
-    if m.artist.is_empty() { m.title.clone() } else { format!("{}  ·  {}", m.title, m.artist) }
 }
 
 /// How the tray's arrow is turned from pointing up, at `k` (0 closed, 1 open): it points where the tray will open, and
@@ -1080,9 +1330,34 @@ fn arrow_angle(edge: Edge, k: f32) -> f32 {
     }
 }
 
+/// Draws an item in the `w` there is for it now. On its way to being longer it is drawn as it will be, as far as there is room.
+fn draw_in(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
+    let whole = width_of(item, cx);
+    if whole <= w {
+        return draw_item(c, item, x, whole, cc, cx, hits);
+    }
+    let (slot, from) = (cx.slot(x, w, cc), hits.len());
+    c.push_clip(slot);
+    draw_item(c, item, x, whole, cc, cx, hits);
+    c.pop_clip();
+    for (r, _) in &mut hits[from..] {
+        if cx.vertical() { r.h = r.h.min(slot.bottom() - r.y).max(0.0) } else { r.w = r.w.min(slot.right() - r.x).max(0.0) }
+    }
+    // The next and previous buttons of a growing title can still be completely outside its slot.
+    let mut i = from;
+    while i < hits.len() {
+        if hits[i].0.w <= 0.0 || hits[i].0.h <= 0.0 {
+            hits.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
 /// Draws one item in its slot: `w` long at `x` along the bar, centred on `cc` across it.
 fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
-    let is = |h: Hit| (cx.hover == Some(h), cx.pressed == Some(h));
+    let pressed = |h: Hit| cx.pressed == Some(h);
+    let bright = |h: Hit, from: draw::Color| from.lerp(theme::text(), cx.warm(h));
     let v = cx.vertical();
     let slot = cx.slot(x, w, cc);
     match item {
@@ -1099,33 +1374,30 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             for i in 0..n {
                 let r = cell(i as f32);
                 let on = i == cx.desks.1;
-                let col = if on { theme::text() } else if cx.hover == Some(Hit::Desk(i)) { theme::text_2() } else { theme::muted() };
-                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::new(12.0, col).w(if on { 600 } else { 500 }).num().center());
+                let col = if on { theme::text() } else { theme::muted().lerp(theme::text_2(), cx.warm(Hit::Desk(i))) };
+                c.text(&(i + 1).to_string(), r.x, r.y, r.w, r.h, &Text::label().selected(on).color(col).num().center());
                 hits.push((r, Hit::Desk(i)));
             }
         }
         "app" => {
-            c.text(&cx.title, x + 8.0, slot.y, w - 8.0, slot.h, &Text::new(12.5, theme::text_2()).w(500));
+            c.text(&cx.title, x + 8.0, slot.y, w - 8.0, slot.h, &Text::label().color(theme::text_2()));
             hits.push((slot, Hit::App));
         }
         "clock" if cx.clock_on_a_line() => {
-            let (hv, pr) = is(Hit::Clock);
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| super::island::draw_clock(c, slot.x + 10.0, slot.y, slot.h));
+            button(c, cx, slot, pressed(Hit::Clock), cx.open(Hit::Clock), |c| super::island::draw_clock(c, slot.x + 10.0, slot.y, slot.h));
             hits.push((slot, Hit::Clock));
         }
         // On the dock and the side edges: the time over the date.
         "clock" if cx.on_dock || v => {
-            let (hv, pr) = is(Hit::Clock);
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| draw_lines(c, slot, cx));
+            button(c, cx, slot, pressed(Hit::Clock), cx.open(Hit::Clock), |c| draw_lines(c, slot, cx));
             hits.push((slot, Hit::Clock));
         }
         // What goes on, and the date and time, on the dock or the bar itself.
         "island" => {
             // Without a clock of its own it is all what goes on.
             let whole = if cx.island.iter().any(|p| p.id == "clock") { Hit::Clock } else { cx.island.first().map_or(Hit::Clock, |p| Hit::Live(p.id)) };
-            let (hv, pr) = is(whole);
             let mut at = Vec::new();
-            button(c, cx, slot, hv, pr, cx.calendar_open && whole == Hit::Clock, |c| {
+            button(c, cx, slot, pressed(whole), cx.open(whole), |c| {
                 if v {
                     let h = |p: &super::island::Part| if p.id == "clock" { width_of("clock", cx) } else { LIVE };
                     let mut y = slot.cy() - cx.island.iter().map(h).sum::<f32>() / 2.0;
@@ -1146,37 +1418,46 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             hits.push((slot, whole));
         }
         "clock" => {
-            let (hv, pr) = is(Hit::Clock);
-            button(c, cx, slot, hv, pr, cx.calendar_open, |c| c.text(&cx.clock, slot.x, slot.y, slot.w, slot.h, &super::island::time_t().center()));
+            button(c, cx, slot, pressed(Hit::Clock), cx.open(Hit::Clock), |c| c.text(&cx.clock, slot.x, slot.y, slot.w, slot.h, &super::island::time_t().center()));
             hits.push((slot, Hit::Clock));
         }
         "search" => {
-            let (hv, pr) = is(Hit::Search);
-            button(c, cx, slot, hv, pr, cx.launcher_open, |c| with_word(c, cx, "search", slot, |c, x| c.icon(icon::SEARCH, x, slot.cy(), 15.0, theme::text_2(), 1.8)));
+            button(c, cx, slot, pressed(Hit::Search), cx.open(Hit::Search), |c| with_word(c, cx, "search", slot, |c, x| c.icon(icon::SEARCH, x, slot.cy(), 15.0, theme::text_2(), 1.8)));
             hits.push((slot, Hit::Search));
+        }
+        "desktop" => {
+            button(c, cx, slot, pressed(Hit::Desktop), false, |c| with_word(c, cx, "desktop", slot, |c, x| c.icon(icon::DESKTOP, x, slot.cy(), 15.0, theme::text_2(), 1.7)));
+            hits.push((slot, Hit::Desktop));
+        }
+        "start" => {
+            let (warm, pr) = (cx.warm(Hit::Start), pressed(Hit::Start));
+            let f = |c: &mut draw::Canvas| super::taskbar::draw_start(c, slot, &cx.cfg.start_button, cx.start_image.as_ref(), cx.launcher_open, warm, cx.on_dock);
+            if cx.on_dock {
+                // A tile, as beside the apps.
+                c.with_transform(if pr { 0.97 } else { 1.0 }, slot.cx(), slot.cy(), 0.0, 0.0, f);
+            } else {
+                button(c, cx, slot, pr, cx.open(Hit::Start), f);
+            }
+            hits.push((slot, Hit::Start));
         }
         "media" => {
             let Some(m) = &cx.media else { return };
-            let (hv, pr) = is(Hit::Media);
-            button(c, cx, slot, hv, pr, false, |c| {
-                let size = if v { Size::Small } else { cx.size("media") };
-                let ix = if size == Size::Small { slot.cx() } else { slot.x + 15.0 };
-                c.icon(if m.playing { icon::PAUSE } else { icon::PLAY }, ix, slot.cy(), 13.0, theme::text_2(), 1.8);
-                match size {
-                    Size::Small => {}
-                    Size::Large => {
-                        c.text(&media_word(m), slot.x + 30.0, slot.y, slot.w - 38.0 - 52.0, slot.h, &media_text());
-                        for (i, (next, ic)) in [(false, icon::PREV), (true, icon::NEXT)].into_iter().enumerate() {
-                            let b = R::new(slot.right() - 56.0 + i as f32 * 26.0, slot.y, 26.0, slot.h);
-                            let hot = cx.hover == Some(Hit::Skip(next));
-                            c.icon(ic, b.cx(), b.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 1.8);
-                            // Before the whole of it: the first that fits is the one pressed.
-                            hits.push((b, Hit::Skip(next)));
-                        }
-                    }
-                    _ => c.text(&m.title, slot.x + 30.0, slot.y, slot.w - 38.0, slot.h, &media_text()),
-                }
+            let hv = cx.hover == Some(Hit::Media);
+            let size = if v { Size::Small } else { cx.size("media") };
+            let round = if cx.on_dock { cx.dock_round() } else { draw::round::CHIP };
+            let skip = match cx.hover {
+                Some(Hit::Skip(next)) => Some(next),
+                _ => None,
+            };
+            button(c, cx, slot, pressed(Hit::Media), false, |c| match size {
+                Size::Small => super::playing::draw_small(c, m, slot, round, hv),
+                _ => super::playing::draw(c, m, slot, round, size == Size::Large, (hv, skip)),
             });
+            if size == Size::Large {
+                // Before the whole of it: the first that fits is the one pressed.
+                let [before, _, after] = super::playing::buttons(slot);
+                hits.extend([(before, Hit::Skip(false)), (after, Hit::Skip(true))]);
+            }
             hits.push((slot, Hit::Media));
         }
         "tray" => {
@@ -1186,43 +1467,39 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 c.rrect(slot.x, slot.y, slot.w, slot.h, rad, theme::accent().alpha(0.14));
                 c.rrect_line(slot.x, slot.y, slot.w, slot.h, rad, theme::accent(), 1.2);
             }
-            let mut tx = x;
-            for &idx in cx.on_bar.iter().take(12) {
-                let r = cx.slot(tx, TRAY, cc);
-                let (hv, pr) = is(Hit::Tray(idx));
-                button(c, cx, r, hv, pr, false, |c| match tray_icon(idx) {
-                    Some(p) => c.picture(&p, r.cx() - 8.0, r.cy() - 8.0, 16.0, 1.0),
-                    None => c.circle(r.cx(), r.cy(), 3.0, theme::faint()),
+            let grid = cx.grid();
+            for (i, &idx) in cx.on_bar.iter().take(grid.shown).enumerate() {
+                let r = grid.at(i, x, cc, cx.half, v);
+                let s = grid.icon();
+                button(c, cx, r, pressed(Hit::Tray(idx)), false, |c| match tray_icon(idx) {
+                    Some(p) => c.picture(&p, r.cx() - s / 2.0, r.cy() - s / 2.0, s, 1.0),
+                    None => c.circle(r.cx(), r.cy(), 3.0, theme::pale()),
                 });
                 hits.push((r, Hit::Tray(idx)));
-                tx += TRAY;
             }
             if let Some(at) = cx.tray_drop {
                 // And between these two.
-                let r = cx.slot(x + at.min(cx.on_bar.len().min(12)) as f32 * TRAY - 1.0, 2.0, cc);
-                let (dx, dy) = if v { (cx.half - 9.0, 0.0) } else { (0.0, cx.half - 9.0) };
-                c.rrect(r.x + dx, r.y + dy, r.w - dx * 2.0, r.h - dy * 2.0, 1.0, theme::accent());
+                let r = grid.at(at, x, cc, cx.half, v);
+                let long = if grid.two { grid.cell - 4.0 } else { 18.0 };
+                let m = if v { R::new(r.cx() - long / 2.0, r.y - 1.0, long, 2.0) } else { R::new(r.x - 1.0, r.cy() - long / 2.0, 2.0, long) };
+                c.rrect(m.x, m.y, m.w, m.h, 1.0, theme::accent());
             }
             if cx.more {
-                let r = cx.slot(tx, TRAY, cc);
-                let (hv, pr) = is(Hit::More);
-                let col = if cx.flyout_open || hv { theme::text() } else { theme::muted() };
-                button(c, cx, r, hv, pr, cx.flyout_open, |c| c.with_rotation(arrow_angle(cx.edge, cx.arrow), r.cx(), r.cy(), |c| c.icon(icon::CHEVRON_UP, r.cx(), r.cy(), 13.0, col, 1.8)));
+                let r = cx.slot(x + grid.per as f32 * grid.cell, TRAY, cc);
+                let col = if cx.flyout_open { theme::text() } else { bright(Hit::More, theme::muted()) };
+                button(c, cx, r, pressed(Hit::More), cx.open(Hit::More), |c| c.with_rotation(arrow_angle(cx.edge, cx.arrow), r.cx(), r.cy(), |c| c.icon(icon::CHEVRON_UP, r.cx(), r.cy(), 13.0, col, 1.8)));
                 hits.push((r, Hit::More));
             }
         }
         "awake" => {
-            let (hv, pr) = is(Hit::Awake);
-            button(c, cx, slot, hv, pr, false, |c| with_word(c, cx, "awake", slot, |c, x| c.icon(icon::CUP, x, slot.cy(), 15.0, theme::accent(), 1.7)));
+            button(c, cx, slot, pressed(Hit::Awake), false, |c| with_word(c, cx, "awake", slot, |c, x| c.icon(icon::CUP, x, slot.cy(), 15.0, theme::accent(), 1.7)));
             hits.push((slot, Hit::Awake));
         }
         "status" => {
             // Wi-Fi, sound and battery are one button: they open the control centre together and light up together.
-            let parts = [Hit::Net, Hit::Sound, Hit::Battery];
-            let hv = parts.iter().any(|h| cx.hover == Some(*h));
-            let pr = parts.iter().any(|h| cx.pressed == Some(*h));
-            let lit = |h: Hit| if cx.hover == Some(h) || cx.quick_open { theme::text() } else { theme::text_2() };
-            button(c, cx, slot, hv, pr, cx.quick_open, |c| {
+            let pr = [Hit::Net, Hit::Sound, Hit::Battery].into_iter().any(pressed);
+            let lit = |h: Hit| if cx.quick_open { theme::text() } else { bright(h, theme::text_2()) };
+            button(c, cx, slot, pr, cx.quick_open, |c| {
                 let mut ix = x + if v { 6.0 } else { 8.0 };
                 let (net_icon, off) = match cx.status.as_ref().and_then(|s| s.network.as_ref()) {
                     Some(n) if n.wifi => (icon::WIFI, false),
@@ -1230,7 +1507,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                     None => (icon::WIFI_OFF, true),
                 };
                 let r = cx.slot(ix, 26.0, cc);
-                c.icon(net_icon, r.cx(), r.cy(), 15.0, if off { theme::faint() } else { lit(Hit::Net) }, 1.7);
+                c.icon(net_icon, r.cx(), r.cy(), 15.0, if off { theme::pale() } else { lit(Hit::Net) }, 1.7);
                 hits.push((r, Hit::Net));
                 ix += 26.0;
                 let r = cx.slot(ix, 26.0, cc);
@@ -1240,21 +1517,35 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 if let Some((p, b)) = bat(cx) {
                     if v {
                         battery(c, cc - 11.0, ix + 9.0, p, b);
-                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::new(10.5, lit(Hit::Battery)).w(500).num().center());
+                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::caption().selected(true).color(theme::text()).num().center());
                         hits.push((R::new(slot.x, ix, slot.w, slot.bottom() - ix), Hit::Battery));
                     } else {
                         battery(c, ix + 4.0, cc, p, b);
-                        let t = bat_text().color(lit(Hit::Battery));
-                        c.text(&format!("{p}%"), ix + 31.0, slot.y, slot.right() - ix - 31.0, slot.h, &t);
+                        c.text(&format!("{p}%"), ix + 31.0, slot.y, slot.right() - ix - 31.0, slot.h, &number_t());
                         hits.push((R::new(ix, slot.y, slot.right() - ix, slot.h), Hit::Battery));
                     }
                 }
             });
         }
+        "battery" => {
+            let Some((p, b)) = bat(cx) else { return };
+            let h = Hit::Ctl("battery");
+            button(c, cx, slot, pressed(h), cx.open(h), |c| match cx.size("battery") {
+                Size::Small => battery(c, slot.cx() - 11.0, slot.cy(), p, b),
+                _ if v => {
+                    battery(c, slot.cx() - 11.0, slot.cy() - 8.0, p, b);
+                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::caption().selected(true).color(theme::text()).num().center());
+                }
+                _ => {
+                    battery(c, slot.x + 7.0, slot.cy(), p, b);
+                    c.text(&format!("{p}%"), slot.x + 34.0, slot.y, slot.w - 34.0, slot.h, &number_t());
+                }
+            });
+            hits.push((slot, h));
+        }
         name if ctl_id(name).is_some() => {
             let id = ctl_id(name).unwrap_or("wifi");
             let h = Hit::Ctl(id);
-            let (hv, pr) = is(h);
             let snap = cx.status.as_ref();
             let radio = |r: Option<crate::sys::status::RadioOn>| r == Some(crate::sys::status::RadioOn::On);
             let on = match id {
@@ -1270,14 +1561,15 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let slides = !v && cx.size(id) == Size::Large && matches!(id, "volume" | "brightness");
             let picture = |c: &mut draw::Canvas, x: f32| match id {
                 "volume" => super::island::speaker(c, x, slot.cy(), 15.0, cx.vol.map(|v| if v.muted { None } else { Some(v.level) }).unwrap_or(Some(0.5)), theme::text_2()),
-                "wifi" if !on => c.icon(icon::WIFI_OFF, x, slot.cy(), 15.0, theme::faint(), 1.7),
+                "wifi" if !on => c.icon(icon::WIFI_OFF, x, slot.cy(), 15.0, theme::pale(), 1.7),
                 "dnd" if on => c.icon(icon::DND_F, x, slot.cy(), 14.0, col, 1.8),
-                "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::DANGER, 1.7),
+                "mic" if cx.mic_off => c.icon(icon::MIC_OFF, x, slot.cy(), 15.0, theme::danger(), 1.7),
                 // The layout's own letters, as Windows' taskbar shows them.
-                "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::new(11.5, theme::text_2()).w(600).center()),
+                "keyboard" if !cx.layout.is_empty() && (v || cx.size(id) == Size::Small) => c.text(&cx.layout, slot.x, slot.y, slot.w, slot.h, &Text::caption().selected(true).color(theme::text_2()).center()),
                 _ => c.icon(icon_of(id), x, slot.cy(), 15.0, col, 1.7),
             };
-            button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| {
+            // In a contrast theme the accent alone does not say that it is on.
+            button(c, cx, slot, pressed(h), cx.open(h) || on && theme::contrast(), |c| {
                 if !slides {
                     return with_word(c, cx, id, slot, picture);
                 }
@@ -1286,15 +1578,14 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 let t = R::new(slot.x + 30.0, slot.cy() - 2.0, SLIDER, 4.0);
                 c.rrect(t.x, t.y, t.w, t.h, 2.0, theme::fill_sel().alpha(1.8));
                 c.rrect(t.x, t.y, t.w * level, t.h, 2.0, theme::accent());
-                c.handle(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::accent(), None);
-                c.text(&ctl_word(id, cx), t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h, &word_t());
+                c.knob(t.x + t.w * level, slot.cy(), 5.0 + cx.warm(Hit::Slide(id)), theme::accent(), None);
+                say_word(c, cx, id, R::new(t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h));
                 hits.push((R::new(t.x - 6.0, slot.y, t.w + 12.0, slot.h), Hit::Slide(id)));
             });
             hits.push((slot, h));
         }
         "bell" => {
-            let (hv, pr) = is(Hit::Bell);
-            button(c, cx, slot, hv, pr, cx.notif_open, |c| {
+            button(c, cx, slot, pressed(Hit::Bell), cx.open(Hit::Bell), |c| {
                 if cx.focus {
                     c.icon(icon::DND_F, slot.cx(), slot.cy(), 14.0, theme::accent(), 1.8);
                 } else {
@@ -1308,17 +1599,18 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
         }
         "shelf" => {
             let Some(t) = &cx.shelf else { return };
-            let (hv, pr) = is(Hit::Shelf);
             let rad = if cx.on_dock { cx.dock_round() } else { (cx.half - if IN_PILL.with(|p| p.get()) { 3.0 } else { 0.0 }).min(13.0) };
-            let at = if IN_PILL.with(|p| p.get()) { R::new(slot.x + if v { 3.0 } else { 1.0 }, slot.y + if v { 1.0 } else { 3.0 }, slot.w - if v { 6.0 } else { 2.0 }, slot.h - if v { 2.0 } else { 6.0 }) } else { slot };
-            button(c, cx, slot, hv, pr, t.is_open(), |c| super::shelf::draw_item(c, at, t, rad, hv));
+            button(c, cx, slot, pressed(Hit::Shelf), t.is_open(), |c| super::shelf::draw_item(c, lit_part(slot, cx), t, rad, cx.hover == Some(Hit::Shelf)));
             hits.push((slot, Hit::Shelf));
+        }
+        "bin" => {
+            button(c, cx, slot, pressed(Hit::Bin), false, |c| with_word(c, cx, "bin", slot, |c, x| c.icon(super::bin::picture(), x, slot.cy(), 15.0, theme::text_2(), 1.7)));
+            hits.push((slot, Hit::Bin));
         }
         name => {
             let Some(id) = extras::ITEMS.iter().find(|i| **i == name).copied() else { return };
             let h = Hit::Extra(id);
-            let (hv, pr) = is(h);
-            button(c, cx, slot, hv, pr, cx.page_of == Some(id), |c| draw_extra(c, id, slot, cx));
+            button(c, cx, slot, pressed(h), cx.open(h), |c| draw_extra(c, id, slot, cx));
             hits.push((slot, h));
         }
     }
@@ -1330,7 +1622,13 @@ fn with_word(c: &mut draw::Canvas, cx: &Ctx, id: &str, slot: R, picture: impl Fn
         return picture(c, slot.cx());
     }
     picture(c, slot.x + 15.0);
-    c.text(&ctl_word(id, cx), slot.x + 28.0, slot.y, slot.w - 34.0, slot.h, &word_t());
+    say_word(c, cx, id, R::new(slot.x + 28.0, slot.y, slot.w - 34.0, slot.h));
+}
+
+/// What a control's item says: its number, or a word.
+fn say_word(c: &mut draw::Canvas, cx: &Ctx, id: &str, r: R) {
+    let word = ctl_word(id, cx);
+    if is_number(id) { c.parts(&told(&word, more_t(), theme::text()), r) } else { c.text(&word, r.x, r.y, r.w, r.h, &word_t()) }
 }
 
 /// What an empty bar or dock says in each of its three parts while something is dragged.
@@ -1347,15 +1645,36 @@ pub fn drop_parts(len: f32, island: Option<f32>, end: f32) -> [(f32, f32); 3] {
 
 /// Draws every screen's bar (a redraw of any of them draws them all).
 fn render(a: &mut App) {
-    // Slid away, nobody sees it change: it is drawn as it comes out.
-    let away = a.bar_reveal.away(a.topbar.views.len()).filter(|_| !a.topbar.flyout.pres.open && a.topbar.flyout.pres.gone());
-    if away.is_some() && away == a.topbar.away {
-        return;
-    }
-    a.topbar.away = away;
+    let flyout = a.topbar.flyout.pres.open || !a.topbar.flyout.pres.gone();
     for i in 0..a.topbar.views.len() {
-        render_view(a, i);
+        // Slid away, nobody sees it change: it is drawn as it comes out.
+        let v = &mut a.topbar.views[i];
+        let away = v.reveal.away() && !flyout;
+        // What changed meanwhile has changed already when it comes out.
+        let unseen = std::mem::replace(&mut v.away, away);
+        if !(unseen && away) {
+            render_view(a, i, unseen, false);
+        }
     }
+}
+
+/// A bar was asked to draw: all of it, and the others with it, or only what the pointer moved on it.
+fn drawn(hwnd: HWND, all: bool) {
+    with_app(|a| {
+        let light = a.topbar.views.iter().position(|v| v.hwnd == hwnd && !v.reveal.away());
+        match light.filter(|_| !all) {
+            Some(i) => render_view(a, i, false, true),
+            None => render(a),
+        }
+    });
+}
+
+/// One part of a bar as it is laid out along it: where it begins, and the items in it with their places.
+struct Laid<'a> {
+    x: f32,
+    width: f32,
+    island: bool,
+    items: Vec<(&'a str, f32, f32)>,
 }
 
 /// What the items need to draw, read from the app; `hover` and `pressed` are the pointer's on the bar (or dock) drawing
@@ -1373,7 +1692,9 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
     a.topbar.flyout.icons = in_flyout;
     let tb = &a.topbar;
     Ctx {
+        omit: Default::default(),
         hover,
+        warm: Vec::new(),
         pressed,
         desks: tb.desks,
         dx: tb.desk_x.value(),
@@ -1391,12 +1712,13 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         count: a.notif.items.len(),
         vol: a.taskbar.volume,
         status: a.taskbar.status.clone(),
-        media: a.quick.media.clone(),
+        media: super::playing::song(a),
         launcher_open: a.launcher.open,
         clock,
         squeeze: 0,
         island_w,
         island,
+        lengths: HashMap::new(),
         tray_drop: tb.tray_drop,
         airplane: a.quick.airplane,
         mic_off: a.quick.mic_muted == Some(true),
@@ -1410,32 +1732,138 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         tells: extras::ITEMS.iter().filter(|i| cfg.zone_of(i).is_some_and(|z| (z > 2) == on_dock)).map(|i| (*i, a.extras.tell(i, cfg.clock_24h))).collect(),
         bright: a.taskbar.brightness,
         shelf: cfg.zone_of("shelf").filter(|z| (*z > 2) == on_dock).map(|_| super::shelf::item(a)),
+        start_image: a.taskbar.start_image.as_ref().filter(|(p, _)| *p == cfg.start_image).map(|(_, i)| i.clone()),
         cfg,
     }
 }
 
+/// Whether these two stand above each other where there is room for two rows. Pure.
+fn stacks(a: &str, b: &str) -> bool {
+    const THESE: [&str; 3] = ["cpu", "gpu", "memory"];
+    a != b && THESE.contains(&a) && THESE.contains(&b)
+}
+
+/// What shows of a row of items with these lengths (0: nothing to show now): each one's place in the row, or with `two` those
+/// of two that stand above each other. Pure.
+fn in_columns(items: &[String], ws: &[f32], two: bool) -> Vec<(usize, Option<usize>)> {
+    let shown: Vec<usize> = (0..items.len()).filter(|k| ws[*k] > 0.0).collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < shown.len() {
+        let under = shown.get(i + 1).copied().filter(|n| two && stacks(&items[shown[i]], &items[*n]));
+        out.push((shown[i], under));
+        i += 1 + under.is_some() as usize;
+    }
+    out
+}
+
+/// The columns of a row of items on the dock, and how long each is. At a side edge there is no room for two short lines.
+fn columns(items: &[String], cx: &Ctx) -> Vec<((usize, Option<usize>), f32)> {
+    let ws: Vec<f32> = items.iter().map(|i| length_of(i, cx)).collect();
+    let long = |(k, under): (usize, Option<usize>)| match under {
+        Some(u) => line_width(&items[k], cx).max(line_width(&items[u], cx)),
+        None => ws[k],
+    };
+    in_columns(items, &ws, cx.two_rows() && !cx.vertical()).into_iter().map(|c| (c, long(c))).collect()
+}
+
+/// An item that stands above another: a small picture and its number, whatever its size.
+fn line_t() -> Text {
+    Text::caption().num()
+}
+
+fn line_width(item: &str, cx: &Ctx) -> f32 {
+    22.0 + number_room(item, cx.tell(item).map_or("", |t| &t.value), line_t()) + 7.0
+}
+
+fn draw_line(c: &mut draw::Canvas, item: &str, r: R, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
+    let Some(id) = extras::ITEMS.iter().find(|i| **i == item).copied() else { return };
+    let Some(t) = cx.tell(id) else { return };
+    let h = Hit::Extra(id);
+    let marked = t.notice.colour();
+    button(c, cx, r, cx.pressed == Some(h), cx.open(h), |c| {
+        c.icon(t.icon, r.x + 13.0, r.cy(), 12.0, marked.unwrap_or(theme::text_2()), 1.3);
+        c.parts(&told(&t.value, line_t(), marked.unwrap_or(theme::text())), R::new(r.x + 22.0, r.y, r.w - 24.0, r.h));
+    });
+    hits.push((r, h));
+}
+
 /// The length of a row of items on the dock (DIPs; 0 when none shows).
 pub fn row_width(items: &[String], cx: &Ctx) -> f32 {
-    let ws: Vec<f32> = items.iter().map(|i| width_of(i, cx)).filter(|w| *w > 0.0).collect();
+    let ws: Vec<f32> = columns(items, cx).into_iter().map(|c| c.1).collect();
     if ws.is_empty() { 0.0 } else { ws.iter().sum::<f32>() + GAP * (ws.len() - 1) as f32 }
+}
+
+/// Where the slots of such a row are: of each item its place in `items`, and whether it stands above or below another.
+fn slots_in_row(items: &[String], x: f32, cc: f32, cx: &Ctx) -> Vec<(usize, R, bool)> {
+    let mut out = Vec::new();
+    let mut ix = x;
+    for ((k, under), w) in columns(items, cx) {
+        match under {
+            Some(u) => out.extend([(k, R::new(ix, cc - cx.half, w, cx.half), true), (u, R::new(ix, cc, w, cx.half), true)]),
+            None => out.push((k, cx.slot(ix, w, cc), false)),
+        }
+        ix += w + GAP;
+    }
+    out
+}
+
+/// Where the light under the pointer belongs in such a row.
+pub fn light_in_row(items: &[String], x: f32, cc: f32, cx: &Ctx) -> Option<(Hit, R)> {
+    IN_PILL.with(|p| p.set(false));
+    slots_in_row(items, x, cc, cx).into_iter().find_map(|(k, r, _)| light_at(&items[k], r, cx))
 }
 
 /// Draws a row of items from `x` along the dock, centred on `cc` across it, returning where each went: (its place in
 /// `items`, rectangle).
 pub fn draw_row(c: &mut draw::Canvas, items: &[String], x: f32, cc: f32, cx: &Ctx, hits: &mut Vec<(R, Hit)>) -> Vec<(usize, R)> {
-    let mut out = Vec::new();
-    let mut ix = x;
     IN_PILL.with(|p| p.set(false));
-    for (k, item) in items.iter().enumerate() {
-        let w = width_of(item, cx);
-        if w <= 0.0 {
-            continue;
+    let slots = slots_in_row(items, x, cc, cx);
+    for &(k, r, line) in &slots {
+        if line {
+            draw_line(c, &items[k], r, cx, hits);
+        } else {
+            let (x, w) = if cx.vertical() { (r.y, r.h) } else { (r.x, r.w) };
+            draw_in(c, &items[k], x, w, cc, cx, hits);
         }
-        draw_item(c, item, ix, w, cc, cx, hits);
-        out.push((k, cx.slot(ix, w, cc)));
-        ix += w + GAP;
     }
-    out
+    slots.into_iter().map(|(k, r, _)| (k, r)).collect()
+}
+
+/// From an item to the corner of the screen it is next to, in a window `w` by `h` along that edge: `first` is the corner where
+/// the edge begins. Pure.
+fn to_corner(r: R, edge: Edge, (w, h): (f32, f32), first: bool) -> R {
+    let (mut x0, mut y0, mut x1, mut y1) = (r.x, r.y, r.right(), r.bottom());
+    match edge {
+        Edge::Top => y0 = 0.0,
+        Edge::Bottom => y1 = h,
+        Edge::Left => x0 = 0.0,
+        Edge::Right => x1 = w,
+    }
+    match (edge.vertical(), first) {
+        (false, true) => x0 = 0.0,
+        (false, false) => x1 = w,
+        (true, true) => y0 = 0.0,
+        (true, false) => y1 = h,
+    }
+    R::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// Where the button that shows the desktop is the last item at an end of the bar or the dock, it is pressed in the corner of
+/// the screen too, as far out as the pointer goes. `slots`: where the items are, `ends`: the zones at the edge's two ends.
+/// Windows gives a click where nothing is drawn to the window below, so a trace of black is there, too faint to see.
+pub fn corners(c: &mut draw::Canvas, edge: Edge, window: (f32, f32), slots: &[(usize, usize, R)], ends: [usize; 2], hits: &mut Vec<(R, Hit)>) {
+    for (zone, first) in [(ends[0], true), (ends[1], false)] {
+        let along = |r: &R| if edge.vertical() { r.y } else { r.x };
+        let in_zone = slots.iter().filter(|s| s.0 == zone).map(|s| s.2);
+        let last = if first { in_zone.min_by(|a, b| along(a).total_cmp(&along(b))) } else { in_zone.max_by(|a, b| along(a).total_cmp(&along(b))) };
+        let Some(r) = last.filter(|r| hits.contains(&(*r, Hit::Desktop))) else { continue };
+        let r = to_corner(r, edge, window, first);
+        // A little past the screen, so that its last pixel is whole.
+        c.rect(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0, theme::BLACK.alpha(1.0 / 255.0));
+        // After the item itself, whose own place is asked for.
+        hits.push((r, Hit::Desktop));
+    }
 }
 
 /// Whether the three parts of a bar (their lengths) leave each other alone, `side` from the screen's sides, the middle one
@@ -1445,10 +1873,11 @@ fn fits(left: f32, middle: f32, right: f32, width: f32, side: f32) -> bool {
     if middle > 0.0 { end(left).max(end(right)) <= (width - middle) / 2.0 } else { end(left) + end(right) <= width }
 }
 
-fn render_view(a: &mut App, vi: usize) {
+/// `light`: nothing but the pointer moved, and only what that changes is drawn.
+fn render_view(a: &mut App, vi: usize, unseen: bool, light: bool) {
     let cfg = config::get();
-    let reveal = a.bar_reveal.value();
-    let reveal_moving = a.bar_reveal.moving();
+    let reveal = a.topbar.views[vi].reveal.value();
+    let reveal_moving = a.topbar.views[vi].reveal.moving();
     let hwnd = a.topbar.views[vi].hwnd;
     // The tray arrow follows the tray's state.
     {
@@ -1458,7 +1887,9 @@ fn render_view(a: &mut App, vi: usize) {
         }
     }
     let (hv, pr) = (a.topbar.views[vi].hover, a.topbar.views[vi].pressed);
+    let layout = super::screens::layout::on(&a.topbar.views[vi].monitor);
     let mut ctx = item_ctx(a, hv, pr, false);
+    ctx.omit = layout.omit;
     let target = super::itemdrag::target();
     let dragging = super::itemdrag::moving().is_some() || a.topbar.dragging();
     let tb = &a.topbar;
@@ -1489,9 +1920,9 @@ fn render_view(a: &mut App, vi: usize) {
             break;
         }
     }
+    let moving = a.topbar.views[vi].lengths.follow(&[&zones[0], &zones[1], &zones[2]], &mut ctx, unseen) || moving;
     let mut hits = Vec::new();
     let mut slots: Vec<(usize, usize, R)> = Vec::new();
-    let mut island_x = None;
     let tb = &mut a.topbar;
     let mut edges = (0.0, 0.0);
     // The island is the main screen's; another screen's bar shows the date and time itself, in a pill of its own when
@@ -1499,7 +1930,7 @@ fn render_view(a: &mut App, vi: usize) {
     let main = vi == 0;
     let v = &mut tb.views[vi];
     IN_PILL.with(|p| p.set(!whole));
-    let empty = cfg.bar_is_empty();
+    let empty = layout.bar.empty;
     let total = thick + over;
     let (sw, sh) = if vert { (total, width) } else { (width, total) };
     // At the bottom and at the right the picture begins above, or left of, the strip.
@@ -1509,23 +1940,53 @@ fn render_view(a: &mut App, vi: usize) {
         _ => {}
     }
     v.lead = edges;
-    v.surf.draw(sw, sh, |c| {
-        // From (along the bar, in from the screen's edge) to the picture.
-        let at = |u: f32, n: f32| match edge {
-            Edge::Top => (u, n),
-            Edge::Bottom => (u, total - n),
-            Edge::Left => (n, u),
-            Edge::Right => (total - n, u),
+    // From (along the bar, in from the screen's edge) to the picture.
+    let at = |u: f32, n: f32| match edge {
+        Edge::Top => (u, n),
+        Edge::Bottom => (u, total - n),
+        Edge::Left => (n, u),
+        Edge::Right => (total - n, u),
+    };
+    let area = |u: f32, n: f32, w: f32, t: f32| {
+        let (a, b) = (at(u, n), at(u + w, n + t));
+        R::new(a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs())
+    };
+    let mid = at(0.0, geo.gap + geo.tall / 2.0);
+    let cy = if vert { mid.0 } else { mid.1 };
+    let on_px = |v: f32| (v * scale).round() / scale;
+    // A part of the bar, and its background.
+    let pill = |x: f32, w: f32| area(on_px(x), geo.gap, on_px(x + w) - on_px(x), geo.tall);
+    // Every part and every item in its place.
+    let mut laid: Vec<Laid> = Vec::new();
+    for (z, items) in zones.iter().enumerate() {
+        let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), length_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
+        let place = |item: &str| items.iter().position(|i| i == item).unwrap_or(0);
+        let runs = runs(&sized, pad);
+        let total: f32 = runs.iter().map(|r| r.width).sum::<f32>() + RUN_GAP * runs.len().saturating_sub(1) as f32;
+        let mut x = match z {
+            0 => side,
+            1 => (width - total) / 2.0,
+            _ => width - side - total,
         };
-        let area = |u: f32, n: f32, w: f32, t: f32| {
-            let (a, b) = (at(u, n), at(u + w, n + t));
-            R::new(a.0.min(b.0), a.1.min(b.1), (b.0 - a.0).abs(), (b.1 - a.1).abs())
-        };
-        let mid = at(0.0, geo.gap + geo.tall / 2.0);
-        let cy = if vert { mid.0 } else { mid.1 };
-        let on_px = |v: f32| (v * scale).round() / scale;
-        // A part of the bar, and its background.
-        let pill = |x: f32, w: f32| area(on_px(x), geo.gap, on_px(x + w) - on_px(x), geo.tall);
+        for run in runs {
+            let mut ix = x + run.pad;
+            let mut items = Vec::new();
+            for (item, w) in run.items {
+                slots.push((z, place(item), if run.island { pill(x, run.width) } else { ctx.slot(ix, w, cy) }));
+                items.push((item, ix, w));
+                ix += w + GAP;
+            }
+            laid.push(Laid { x, width: run.width, island: run.island, items });
+            x += run.width + RUN_GAP;
+        }
+    }
+    let spot = laid.iter().enumerate().find_map(|(island, l)| l.items.iter().find_map(|(item, x, w)| light_at(item, ctx.slot(*x, *w, cy), &ctx)).map(|(hit, at)| Spot { island, hit, at }));
+    v.lights.follow(hv, spot);
+    ctx.warm = v.lights.warmth();
+    let changed = v.lights.changed(v.hits.iter().copied());
+    let (ctx, lights) = (ctx, &v.lights);
+    let mut picture = |c: &mut draw::Canvas| {
+        hits.clear();
         let back = |c: &mut draw::Canvas, p: R| {
             if form == BarForm::Hanging {
                 c.hanging(p, edge, 13.0);
@@ -1539,7 +2000,7 @@ fn render_view(a: &mut App, vi: usize) {
                 BarForm::Islands | BarForm::Hanging => {}
                 BarForm::Floating => {
                     let p = pill(geo.end, width - geo.end * 2.0);
-                    c.panel_close(p.x, p.y, p.w, p.h, 15.0);
+                    c.panel_bare(p.x, p.y, p.w, p.h, 15.0);
                 }
                 BarForm::Bar => {
                     let p = area(0.0, 0.0, width, thick);
@@ -1577,63 +2038,39 @@ fn render_view(a: &mut App, vi: usize) {
                 if vert {
                     c.icon(icon::PLUS, p.cx(), p.cy(), 14.0, theme::accent(), 1.8);
                 } else {
-                    c.text(DROP_WORDS[z], p.x, p.y, p.w, p.h, &Text::new(12.0, col).w(500).center());
+                    c.text(DROP_WORDS[z], p.x, p.y, p.w, p.h, &Text::label().color(col).center());
                 }
             }
         }
-        for (z, items) in zones.iter().enumerate() {
-            let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), width_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
-            let place = |item: &str| items.iter().position(|i| i == item).unwrap_or(0);
-            let runs = runs(&sized, pad);
-            let total: f32 = runs.iter().map(|r| r.width).sum::<f32>() + RUN_GAP * runs.len().saturating_sub(1) as f32;
-            let mut x = match z {
-                0 => side,
-                1 => (width - total) / 2.0,
-                _ => width - side - total,
+        for (n, l) in laid.iter().enumerate() {
+            let p = pill(l.x, l.width);
+            if l.island && main && edge == Edge::Top && !whole {
+                // The island draws itself, unless the bar is one piece: the date and time sit on it then.
+                continue;
+            }
+            if !whole {
+                // A piece of its own, the island's colour.
+                back(c, p);
+            }
+            let mut inside = |c: &mut draw::Canvas| {
+                draw_light(c, &ctx, lights, n);
+                for (item, x, w) in &l.items {
+                    if l.island { draw_item(c, item, *x, *w, cy, &ctx, &mut hits) } else { draw_in(c, item, *x, *w, cy, &ctx, &mut hits) }
+                }
             };
-            for run in runs {
-                if run.island {
-                    slots.push((z, place("island"), pill(x, run.width)));
-                }
-                if run.island && main && edge == Edge::Top {
-                    // The island draws itself, unless the bar is one piece: the date and time sit on it then.
-                    island_x = Some(x + run.width / 2.0);
-                    if whole {
-                        draw_item(c, "island", x, run.width, cy, &ctx, &mut hits);
-                    }
-                } else if run.island {
-                    if !whole {
-                        back(c, pill(x, run.width));
-                    }
-                    draw_item(c, "island", x, run.width, cy, &ctx, &mut hits);
-                } else {
-                    if !whole {
-                        // A piece of its own, the island's colour.
-                        back(c, pill(x, run.width));
-                    }
-                    let mut ix = x + run.pad;
-                    let mut draw_run = |c: &mut draw::Canvas| {
-                        for (item, w) in &run.items {
-                            draw_item(c, item, ix, *w, cy, &ctx, &mut hits);
-                            slots.push((z, place(item), ctx.slot(ix, *w, cy)));
-                            ix += w + GAP;
-                        }
-                    };
-                    if whole {
-                        draw_run(c);
-                    } else if form == BarForm::Hanging {
-                        c.push_clip(pill(x, run.width));
-                        draw_run(c);
-                        c.pop_clip();
-                    } else {
-                        // Nothing of an item (its hover look, a pressed shrink) goes past its pill's edge.
-                        let p = pill(x, run.width).inset(1.0);
-                        c.with_clip(p.x, p.y, p.w, p.h, 12.0, 1.0, draw_run);
-                    }
-                }
-                x += run.width + RUN_GAP;
+            if whole || l.island {
+                inside(c);
+            } else if form == BarForm::Hanging {
+                c.push_clip(p);
+                inside(c);
+                c.pop_clip();
+            } else {
+                // Nothing of an item (its hover look, a pressed shrink) goes past its pill's edge.
+                let p = p.inset(1.0);
+                c.with_clip(p.x, p.y, p.w, p.h, 12.0, 1.0, inside);
             }
         }
+        corners(c, edge, (sw, sh), &slots, [0, 2], &mut hits);
         // An item being dragged would land here: a short accent bar between its neighbours.
         if let super::itemdrag::Target::Zone(z, place) = target {
             if z < 3 {
@@ -1642,16 +2079,29 @@ fn render_view(a: &mut App, vi: usize) {
                 c.rrect(m.x, m.y, m.w, m.h, 1.5, theme::accent());
             }
         }
-    });
+    };
+    // Only the pointer moved: what it left and what it is on, as long as everything is where it was.
+    if light && !moving && v.slots == slots && changed.iter().all(|r| v.surf.patch(*r, &mut picture)) {
+        if v.lights.moving() {
+            anim::frame_light(hwnd);
+        }
+        return;
+    }
+    v.surf.draw(sw, sh, &mut picture);
     v.hits = hits;
+    v.lights.changed(v.hits.iter().copied());
     v.slots = slots;
     let off = ((1.0 - reveal) * (total + 4.0) * scale) as i32;
     if !v.hidden_for_fullscreen {
         let (x, y) = slid(rest, edge, off);
+        v.surf.keep_on(super::screens::bounds(if main { gdi::screen() } else { v.monitor }, off));
         v.surf.present(x - v.surf.px(edges.0), y - v.surf.px(edges.1), 1.0);
     }
-    if moving {
+    // A long title that runs to its end: only where somebody sees it.
+    if moving || !v.hidden_for_fullscreen && ctx.title_moves(hwnd) {
         anim::frame(hwnd);
+    } else if v.lights.moving() {
+        anim::frame_light(hwnd);
     }
     if !main {
         return;
@@ -1660,6 +2110,7 @@ fn render_view(a: &mut App, vi: usize) {
         gdi::invalidate(tb.flyout.hwnd);
     }
     // The island sits where the layout put it (or shows its clock nowhere).
+    let island_x = laid.iter().filter(|l| l.island && edge == Edge::Top).last().map(|l| l.x + l.width / 2.0);
     let (dx, shown) = match island_x {
         Some(x) => (x - width / 2.0, !whole),
         None => (0.0, false),
@@ -1728,6 +2179,10 @@ pub fn slid(r: RECT, edge: Edge, off: i32) -> (i32, i32) {
 /// any wallpaper.
 fn shade(c: &mut draw::Canvas, edge: Edge, w: f32, h: f32) {
     let s = theme::solid();
+    if theme::contrast() {
+        c.rect(0.0, 0.0, w, h, s);
+        return edge_line(c, edge, w, h);
+    }
     // Even behind the text, white wallpaper or not, then out in a soft curve: its end does not show.
     let mut stops: Vec<(f32, draw::Color)> = (0..=8)
         .map(|i| i as f32 / 8.0)
@@ -1785,7 +2240,7 @@ pub fn drop_slot(pt: (i32, i32)) -> Option<(usize, usize)> {
     let vert = config::get().bar_edge.vertical();
     with_app(|a| {
         a.topbar.views.iter().find_map(|v| {
-            if !over(&v.rest, pt, v.surf.px(10.0)) {
+            if !super::screens::layout::on(&v.monitor).bar.present || !over(&v.rest, pt, v.surf.px(10.0)) {
                 return None;
             }
             let s = v.surf.scale;
@@ -1804,7 +2259,7 @@ fn on_wheel(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
     }
-    let up = (util::hiword(wparam.0) as i16) > 0;
+    let up = config::get().turn(util::hiword(wparam.0) as i16 as i32) > 0;
     match hit_at(hwnd, pt.x, pt.y).map(|(h, _)| h) {
         Some(Hit::Ctl("volume") | Hit::Slide("volume") | Hit::Sound) => super::quick::nudge("volume", up),
         Some(Hit::Ctl("brightness") | Hit::Slide("brightness")) => super::quick::nudge("brightness", up),
@@ -1821,19 +2276,17 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
         Hit::More => ("Hidden icons".into(), ""),
         Hit::Awake => ("Keep awake".into(), "awake"),
         Hit::Net => (a.taskbar.status.as_ref().and_then(|s| s.network.as_ref()).map(|n| if n.internet { n.name.clone() } else { format!("{}\nNo internet", n.name) }).unwrap_or_else(|| "Not connected".into()), "control"),
-        Hit::Sound => (volume_said(a.taskbar.volume), "control"),
-        Hit::Battery => {
-            let b = a.taskbar.status.as_ref().and_then(|s| s.battery);
-            let said = b.and_then(|b| b.percent.map(|p| format!("Battery {p}%{}", if b.charging { ", charging" } else if b.on_ac { ", plugged in" } else { "" })));
-            (said.unwrap_or_else(|| "Battery".into()), "control")
-        }
+        Hit::Sound => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
+        Hit::Battery | Hit::Ctl("battery") => (a.taskbar.status.as_ref().and_then(|s| s.battery).map(|b| b.said()).unwrap_or_else(|| "Battery".into()), "control"),
         Hit::Bell => ("Notifications".into(), "notifications"),
-        Hit::Search => ("Search".into(), "search"),
+        Hit::Search | Hit::Start => ("Search".into(), "search"),
+        Hit::Desktop => ("Show desktop".into(), "desktop"),
         Hit::Shelf => ("Shelf".into(), "shelf"),
+        Hit::Bin => (format!("Recycle Bin\n{}", super::bin::holds().said()), ""),
         Hit::Media => ("Play or pause".into(), "play"),
         Hit::Clock => ("Calendar".into(), "calendar"),
         Hit::App => (String::new(), ""),
-        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume), "control"),
+        Hit::Ctl("volume") | Hit::Slide("volume") => (volume_said(a.taskbar.volume, a.taskbar.output.as_deref()), "control"),
         Hit::Skip(next) => (if next { "Next track" } else { "Previous track" }.into(), if next { "next" } else { "previous" }),
         Hit::Slide(id) => (label(id), "control"),
         Hit::Live(id) => (super::island::part_said(a, id), ""),
@@ -1845,13 +2298,11 @@ pub fn say(a: &App, hit: Hit) -> (String, &'static str) {
     }
 }
 
-/// Pure.
-fn volume_said(v: Option<sys::audio::Volume>) -> String {
-    match v {
-        Some(v) if v.muted => "Volume: muted".into(),
-        Some(v) => format!("Volume {:.0}%", v.level * 100.0),
-        None => "No sound output".into(),
-    }
+/// "Volume 40%", and where it plays on a line of its own: "Headphones (Realtek(R) Audio)". Pure.
+fn volume_said(v: Option<sys::audio::Volume>, output: Option<&str>) -> String {
+    let Some(v) = v else { return "No sound output".into() };
+    let level = if v.muted { "Volume: muted".into() } else { format!("Volume {:.0}%", v.level * 100.0) };
+    output.map(|o| format!("{level}\n{o}")).unwrap_or(level)
 }
 
 /// A tray icon's own tip, else its program's name.
@@ -1881,13 +2332,8 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
     };
     match hit {
         Hit::Desk(i) => {
-            let cur = with_app(|a| a.topbar.desks.1).unwrap_or(0);
-            sys::desktops::switch(i as i32 - cur as i32);
-            with_app(|a| {
-                a.topbar.desks.1 = i;
-                a.topbar.desk_x.to(i as f32, 260, Curve::InOut);
-                gdi::invalidate(a.topbar.hwnd);
-            });
+            sys::desktops::go(i);
+            refresh();
         }
         Hit::Tray(i) => {
             let what = if double { tray::Click::Double } else if right { tray::Click::Right } else { tray::Click::Left };
@@ -1903,6 +2349,9 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         }
         Hit::Shelf if right => super::shelf::tile_menu(super::screens::panel_anchor(&[])),
         Hit::Shelf => super::shelf::toggle(),
+        // The start button does what it does beside the apps: the search, and the power menu on a right click.
+        Hit::Start if right => super::power_menu::toggle(None),
+        Hit::Start => super::launcher::toggle(),
         _ if right => super::item_menu::for_item(item_of(hit).unwrap_or("tray"), super::screens::panel_anchor(&[])),
         Hit::Awake if !right => super::quick::run("awake"),
         Hit::Net | Hit::Sound | Hit::Battery if !right => super::quick::toggle(),
@@ -1911,7 +2360,9 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
         Hit::Bell if !right => super::notif::toggle_panel(),
         Hit::Clock if !right => super::calendar::toggle(),
         Hit::Search if !right => super::launcher::toggle(),
-        Hit::Ctl("volume" | "brightness") if !right => super::quick::toggle(),
+        Hit::Desktop => super::show_desktop(),
+        Hit::Bin => super::bin::open(),
+        Hit::Ctl("volume" | "brightness" | "battery") if !right => super::quick::toggle(),
         Hit::Slide(_) => {}
         Hit::Live(id) => super::island::part_click(id),
         Hit::Extra("event") => super::calendar::toggle(),
@@ -1933,15 +2384,15 @@ pub fn item_click(from: HWND, hit: Hit, r: RECT, right: bool, double: bool, on_d
 fn hit_at(hwnd: HWND, x: i32, y: i32) -> Option<(Hit, R)> {
     with_app(|a| {
         let v = a.topbar.view(hwnd)?;
-        let (dx, dy) = v.surf.dip(x, y);
+        let (dx, dy) = v.surf.spot(x, y);
         v.hits.iter().find(|(r, _)| r.contains(dx, dy)).map(|(r, h)| (*h, *r))
     })
     .flatten()
 }
 
-/// Whether (`x`, `y`) in a bar's pixels is the shelf, which takes a drop.
+/// What at (`x`, `y`) in a bar's pixels takes a drop: the shelf, or the Recycle Bin.
 pub fn drop_at(bar: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(bar, x, y).map(|h| h.0).filter(|h| *h == Hit::Shelf)
+    hit_at(bar, x, y).map(|h| h.0).filter(|h| matches!(h, Hit::Shelf | Hit::Bin))
 }
 
 /// Something is being dragged over it, or not any more: lit as if hovered.
@@ -2126,6 +2577,12 @@ fn place_among(rects: &[RECT], pt: (i32, i32), vert: bool, per: usize) -> usize 
     0
 }
 
+/// How many of the icons, in their order, are in the first of their rows (or columns, `vert`). Pure.
+fn first_row(rects: &[RECT], vert: bool) -> usize {
+    let across = |r: &RECT| if vert { r.left } else { r.top };
+    rects.iter().take_while(|r| across(r) == across(&rects[0])).count()
+}
+
 fn cursor() -> (i32, i32) {
     gdi::pointer()
 }
@@ -2147,7 +2604,7 @@ fn drop_targets(a: &App, pt: (i32, i32)) -> (Option<usize>, Option<usize>) {
     let icons = if on_dock { super::taskbar::tray_icons_at(a, pt) } else { bar_icons_at(a, pt) };
     let rects: Vec<RECT> = icons.into_iter().map(|i| i.1).collect();
     let edge = if on_dock { cfg.dock_edge } else { cfg.bar_edge };
-    (None, Some(place_among(&rects, pt, edge.vertical(), usize::MAX / 2)))
+    (None, Some(place_among(&rects, pt, edge.vertical(), first_row(&rects, edge.vertical()))))
 }
 
 /// The tray icons on the bar under `pt`, in order: their places in the tray and on the screen, in pixels.
@@ -2310,8 +2767,12 @@ fn render_flyout(a: &mut App) {
         unsafe {
             let _ = ShowWindow(f.hwnd, SW_HIDE);
         }
+        if f.surf.w > 0 {
+            f.surf.rest();
+        }
         return;
     }
+    f.surf.go_to(&f.anchor.screen);
     let icons = f.icons.clone();
     let (w, h) = flyout_size(icons.len());
     let k = f.pres.t.value();
@@ -2329,7 +2790,7 @@ fn render_flyout(a: &mut App) {
                 c.rrect_line(FM, FM, w, h, draw::round::SMALL, theme::accent(), 1.2);
             }
             if icons.is_empty() {
-                c.text("Drop here to hide", FM, FM, w, h, &Text::new(12.0, if hot { theme::accent() } else { theme::muted() }).w(500).center());
+                c.text("Drop here to hide", FM, FM, w, h, &Text::label().color(if hot { theme::accent() } else { theme::muted() }).center());
             }
             for (j, &idx) in icons.iter().enumerate() {
                 let r = R::new(FM + FPAD + (j % FCOLS) as f32 * FCELL, FM + FPAD + (j / FCOLS) as f32 * FCELL, FCELL, FCELL);
@@ -2338,7 +2799,7 @@ fn render_flyout(a: &mut App) {
                 }
                 match tray_icon(idx) {
                     Some(p) => c.picture(&p, r.cx() - 8.0, r.cy() - 8.0, 16.0, 1.0),
-                    None => c.circle(r.cx(), r.cy(), 3.0, theme::faint()),
+                    None => c.circle(r.cx(), r.cy(), 3.0, theme::pale()),
                 }
                 hits.push((r, idx));
             }
@@ -2441,7 +2902,7 @@ unsafe extern "system" fn flyout_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 c
             });
             if changed == Some(true) {
-                gdi::invalidate(hwnd);
+                gdi::invalidate_light(hwnd);
                 super::tips::track_leave(hwnd);
                 let what = h.and_then(|i| Some((with_app(|a| tray_tip(a, i))?, tray_rect(i)?)));
                 super::tips::hover(what.map(|(text, r)| super::tips::Tip { text, command: "", at: super::tips::above(r) }));
@@ -2640,7 +3101,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
             })
             .flatten();
             if changed == Some(true) {
-                gdi::invalidate(hwnd);
+                gdi::invalidate_light(hwnd);
                 super::tips::track_leave(hwnd);
                 let what = with_app(|a| at.and_then(|(h, r)| Some((say(a, h), to_screen(a.topbar.view(hwnd)?, r))))).flatten();
                 super::tips::hover(what.map(|((text, command), r)| super::tips::Tip { text, command, at: super::screens::anchor_of(hwnd, r, false) }));
@@ -2649,13 +3110,12 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
         _ => {
             // WM_MOUSELEAVE
             super::tips::hover(None);
-            with_app(|a| {
-                if let Some(v) = a.topbar.view(hwnd) {
-                    v.hover = None;
-                    v.pressed = None;
-                }
+            let held = with_app(|a| {
+                let v = a.topbar.view(hwnd)?;
+                v.hover = None;
+                v.pressed.take()
             });
-            gdi::invalidate(hwnd);
+            if held.flatten().is_some() { gdi::invalidate(hwnd) } else { gdi::invalidate_light(hwnd) }
         }
     }
     LRESULT(0)
@@ -2665,8 +3125,7 @@ fn mouse(hwnd: HWND, msg: u32, lparam: LPARAM) -> LRESULT {
 unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         super::WM_HULL_REDRAW => {
-            gdi::redraw_taken(hwnd);
-            with_app(render);
+            drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
@@ -2681,6 +3140,16 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
             LRESULT(0)
         }
+        // On its screen, or that screen's scaling is another one now.
+        WM_DPICHANGED => {
+            let fits = with_app(|a| {
+                let v = a.topbar.view(hwnd)?;
+                let t = if config::get().bar_edge.vertical() { v.rest.right - v.rest.left } else { v.rest.bottom - v.rest.top };
+                Some(t == gdi::px_on(&v.monitor, thickness() as i32))
+            });
+            if fits == Some(Some(true)) { gdi::invalidate(hwnd) } else { super::ui_call(super::place_bars) }
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE | WM_POINTERACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => LRESULT(0),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -2690,8 +3159,7 @@ unsafe extern "system" fn view_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         super::WM_HULL_REDRAW => {
-            gdi::redraw_taken(hwnd);
-            with_app(render);
+            drawn(hwnd, gdi::redraw_taken(hwnd));
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | 0x02A3 => mouse(hwnd, msg, lparam),
@@ -2703,6 +3171,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             if wparam.0 == 1 {
                 place(hwnd, false, false);
             }
+            LRESULT(0)
+        }
+        // See the dock's.
+        WM_DPICHANGED if with_app(|_| ()).is_none() => {
+            super::ui_call(super::place_bars);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -2763,10 +3236,422 @@ mod tests {
 
     #[test]
     fn what_a_charge_means() {
-        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false });
+        let _held = draw::tests::LOOK.lock();
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let on_battery = |p| charge(p, Battery { percent: Some(p), charging: false, on_ac: false, left: None });
         assert_eq!([100, 21, 20, 10, 9, 0].map(on_battery), [Charge::Plenty, Charge::Plenty, Charge::Low, Charge::Low, Charge::Empty, Charge::Empty]);
-        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true }), Charge::Plugged);
-        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true }), Charge::Plugged, "held at a limit");
+        // An item of its own takes no room where there is none.
+        for v in [false, true] {
+            assert_eq!([Size::Small, Size::Medium].map(|s| battery_length(None, s, v, 30.0)), [0.0, 0.0]);
+            assert!(battery_length(Some(62), Size::Small, v, 30.0) == 30.0 && battery_length(Some(62), Size::Medium, v, 30.0) > 40.0);
+        }
+        assert_eq!(item_of(Hit::Ctl("battery")), Some("battery"), "not the control centre's button");
+        assert_eq!(charge(5, Battery { percent: Some(5), charging: true, on_ac: true, left: None }), Charge::Plugged);
+        assert_eq!(charge(80, Battery { percent: Some(80), charging: false, on_ac: true, left: None }), Charge::Plugged, "held at a limit");
+    }
+
+    /// What items on a dock with tiles `tile` large are drawn with: `icons` in the tray, and the processor and memory told.
+    fn on_dock(tile: &str, edge: Edge, two: bool, icons: usize) -> Ctx {
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        let mut cfg = config::Config { dock_size: tile.into(), dock_two_rows: two, dock_edge: edge, ..Default::default() };
+        cfg.dock_right = ["cpu", "memory", "tray"].map(String::from).to_vec();
+        let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), notice: extras::Notice::Nothing, graph: Vec::new(), nothing: false };
+        Ctx {
+            omit: Default::default(),
+            hover: None,
+            warm: Vec::new(),
+            pressed: None,
+            desks: (1, 0),
+            dx: 0.0,
+            title: String::new(),
+            on_bar: (0..icons).collect(),
+            more: true,
+            flyout_open: false,
+            arrow: 0.0,
+            quick_open: false,
+            page_of: None,
+            notif_open: false,
+            calendar_open: false,
+            focus: false,
+            awake: false,
+            count: 0,
+            vol: None,
+            status: None,
+            media: None,
+            launcher_open: false,
+            clock: String::new(),
+            squeeze: 0,
+            island_w: 0.0,
+            island: Vec::new(),
+            lengths: HashMap::new(),
+            tray_drop: None,
+            airplane: false,
+            mic_off: false,
+            hotspot: false,
+            layout: String::new(),
+            in_use: (false, false),
+            limits: Vec::new(),
+            on_dock: true,
+            edge,
+            half: cfg.tile() / 2.0 - 1.0,
+            tells: vec![("cpu", tell("41%")), ("memory", tell("63%"))],
+            bright: None,
+            shelf: None,
+            start_image: None,
+            cfg: std::rc::Rc::new(cfg),
+        }
+    }
+
+    /// Where everything on such a dock can be clicked, and the items' places.
+    fn laid_out(cx: &Ctx) -> (Vec<(R, Hit)>, Vec<(usize, R)>) {
+        let (mut hits, mut slots) = (Vec::new(), Vec::new());
+        draw::tests::pixels(1.0, |c| slots = draw_row(c, &cx.cfg.dock_right, 10.0, 100.0, cx, &mut hits));
+        (hits, slots)
+    }
+
+    /// In the fonts of every theme, and in large text; then as it was. The one who calls holds `draw::tests::LOOK`.
+    fn in_every_look(mut f: impl FnMut(&str)) {
+        use crate::ui::looks;
+        for l in &looks::LOOKS {
+            for text_size in [100, 130] {
+                let mut c = config::Config { text_size, ..Default::default() };
+                looks::apply(&mut c, l);
+                config::publish(&c);
+                f(&format!("{}, text at {text_size}%", l.name));
+            }
+        }
+        config::publish(&config::Config::default());
+    }
+
+    /// Every item whose text changes by itself or under the wheel, with all it can say: each as what it does to what is drawn.
+    #[allow(clippy::type_complexity)]
+    fn what_changes() -> Vec<(&'static str, Vec<Box<dyn Fn(&mut Ctx)>>)> {
+        type Change = Box<dyn Fn(&mut Ctx)>;
+        let told = |id: &'static str, v: Vec<(String, String)>| -> (&'static str, Vec<Change>) {
+            let set = move |(value, full): (String, String)| Box::new(move |cx: &mut Ctx| cx.tells = vec![(id, Tell { value: value.clone(), full: full.clone(), ..cx.tells[0].1.clone() })]) as Change;
+            (id, v.into_iter().map(set).collect())
+        };
+        let hundred = || (0..=100).map(|p| (format!("{p}%"), String::new())).collect::<Vec<_>>();
+        let bytes: Vec<u64> = (20..50).flat_map(|e| [1u64 << e, 3 << (e - 2), 7 << (e - 3), (1 << e) + 88_000_000]).collect();
+        let battery = |p| Some(super::super::quick::Snapshot { battery: Some(Battery { percent: Some(p), charging: false, on_ac: false, left: None }), ..Default::default() });
+        let mut all = vec![
+            told("cpu", hundred()),
+            told("gpu", hundred()),
+            told("memory", hundred()),
+            told("limits", hundred()),
+            told("disk", bytes.iter().filter(|b| **b > 1 << 29).map(|b| (sys::load::size(*b), "free on C:".to_string())).collect()),
+            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b, false)), format!("↑ {}", sys::load::speed(b / 7, false)))).collect()),
+            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b, true)), format!("↑ {}", sys::load::speed(b / 7, true)))).collect()),
+            told("timer", (0..3600).step_by(7).map(|s| (sys::when::countdown(s), "of 1 h".to_string())).collect()),
+        ];
+        let mut volume: Vec<Change> = (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.vol = Some(sys::audio::Volume { level: p as f32 / 100.0, muted: false })) as Change).collect();
+        volume.push(Box::new(|cx| cx.vol = Some(sys::audio::Volume { level: 0.4, muted: true })));
+        all.push(("volume", volume));
+        all.push(("brightness", (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.bright = Some(p)) as Change).collect()));
+        for id in ["battery", "status"] {
+            all.push((id, (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.status = battery(p)) as Change).collect()));
+        }
+        // Within an hour: the hour itself has a digit more or less, where there are twelve of them.
+        all.push(("clock", (0..60).map(|m| Box::new(move |cx: &mut Ctx| cx.clock = format!("9:{m:02} PM")) as Change).collect()));
+        all
+    }
+
+    /// What is drawn on a bar along `edge`.
+    fn on_bar(edge: Edge) -> Ctx {
+        Ctx { on_dock: false, edge, half: 13.0, ..on_dock("medium", edge, false, 0) }
+    }
+
+    /// Going from one thing to the next, everything that changes in the picture lies in the parts that are drawn again.
+    #[test]
+    fn a_move_of_the_pointer_changes_only_what_is_drawn_again() {
+        let _held = draw::tests::LOOK.lock();
+        let bar: Vec<String> = ["search", "cpu", "volume", "status", "bell"].map(String::from).to_vec();
+        for (what, mut cx, k) in [
+            ("bar", on_bar(Edge::Top), 1.0),
+            ("bar at 150%", on_bar(Edge::Top), 1.5),
+            ("dock", on_dock("medium", Edge::Bottom, false, 4), 1.0),
+            ("two rows", on_dock("medium", Edge::Bottom, true, 4), 1.25),
+            ("side", on_dock("medium", Edge::Left, false, 2), 1.25),
+        ] {
+            cx.vol = Some(sys::audio::Volume { level: 0.4, muted: false });
+            cx.status = Some(Default::default());
+            let row = if cx.on_dock { cx.cfg.dock_right.clone() } else { bar.clone() };
+            let picture = |cx: &Ctx, lights: &Lights, hits: &mut Vec<(R, Hit)>| {
+                hits.clear();
+                draw::tests::pixels(k, |c| {
+                    draw_light(c, cx, lights, 0);
+                    draw_row(c, &row, 10.0, 100.0, cx, hits);
+                })
+            };
+            let (mut hits, mut lit) = (Vec::new(), 0);
+            picture(&cx, &Lights::default(), &mut hits);
+            let stops: Vec<Option<Hit>> = hits.iter().map(|h| Some(h.1)).chain([None]).collect();
+            // From each to the next, to one farther on, and to nothing.
+            for (i, from) in stops.iter().enumerate() {
+                for to in [&stops[(i + 1) % stops.len()], &stops[(i + 3) % stops.len()], &None] {
+                    let mut lights = Lights::default();
+                    let mut last: Option<Vec<u8>> = None;
+                    // On the first, half way to the other, and there.
+                    for (hover, wait) in [(from, 0), (from, 200), (to, 0), (to, 50), (to, 100)] {
+                        anim::later(wait);
+                        cx.hover = *hover;
+                        let spot = light_in_row(&row, 10.0, 100.0, &cx).map(|(hit, at)| Spot { island: 0, hit, at });
+                        lit += spot.is_some() as u32;
+                        lights.follow(*hover, spot);
+                        cx.warm = lights.warmth();
+                        let parts = lights.changed(hits.iter().copied());
+                        let now = picture(&cx, &lights, &mut hits);
+                        let wide = (360.0 * k) as usize;
+                        let drawn = |i: usize| {
+                            let (x, y) = ((i % wide) as f32, (i / wide) as f32);
+                            parts.iter().any(|r| x >= (r.x * k - 0.5).round() && x < (r.right() * k + 0.5).round() && y >= (r.y * k - 0.5).round() && y < (r.bottom() * k + 0.5).round())
+                        };
+                        if let Some(was) = last.replace(now.clone()) {
+                            let stale = was.chunks_exact(4).zip(now.chunks_exact(4)).enumerate().filter(|(i, (a, b))| a != b && !drawn(*i)).count();
+                            assert_eq!(stale, 0, "{what}: from {from:?} to {to:?}, {parts:?}");
+                        }
+                    }
+                }
+            }
+            assert!(lit > 0, "{what}: nothing was lit");
+        }
+    }
+
+    #[test]
+    fn a_number_that_changes_moves_nothing_beside_it() {
+        let _held = draw::tests::LOOK.lock();
+        let all = what_changes();
+        in_every_look(|look| {
+            for (id, says) in &all {
+                for (what, mut cx) in [("bar", on_bar(Edge::Top)), ("side", on_bar(Edge::Left)), ("dock", on_dock("medium", Edge::Bottom, false, 0)), ("two rows", on_dock("medium", Edge::Bottom, true, 0))] {
+                    for size in [Size::Small, Size::Medium, Size::Large] {
+                        let mut cfg = (*cx.cfg).clone();
+                        cfg.set_item_size(id, size);
+                        cx.cfg = std::rc::Rc::new(cfg);
+                        let long: Vec<f32> = says
+                            .iter()
+                            .map(|say| {
+                                say(&mut cx);
+                                if what == "two rows" && stacks(id, if *id == "cpu" { "gpu" } else { "cpu" }) { line_width(id, &cx) } else { width_of(id, &cx) }
+                            })
+                            .collect();
+                        // A font may set "7 P" a quarter of a pixel closer than "8 P".
+                        assert!(long[0] > 0.0 && long.iter().all(|w| (w - long[0]).abs() < 0.5), "{id}, {size:?} on the {what} in {look}: {long:?}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_number_that_leads_takes_no_more_room() {
+        let _held = draw::tests::LOOK.lock();
+        on_bar(Edge::Top);
+        in_every_look(|look| {
+            for s in ["100%", "88.8 GB", "↓ 88.8M", "88:88", "-12°", "Tomorrow 10:10", "12"] {
+                let (was, is) = (draw::measure(s, &word_t()), draw::measure_parts(&told(s, more_t(), theme::text())));
+                assert!(is < was + 3.0, "{s} in {look}: {was} then {is}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_growing_title_only_offers_the_buttons_already_in_view() {
+        let _held = draw::tests::LOOK.lock();
+        let mut cx = on_bar(Edge::Top);
+        std::rc::Rc::make_mut(&mut cx.cfg).set_item_size("media", Size::Large);
+        cx.media = Some(crate::ui::playing::tests::playing("The name of a much longer song", "Artist"));
+        let whole = width_of("media", &cx);
+        for scale in [1.0, 2.0, 3.0] {
+            for (w, buttons) in [(60.0, 0), (whole - 40.0, 1), (whole, 2)] {
+                let mut hits = Vec::new();
+                draw::tests::pixels(scale, |c| draw_in(c, "media", 10.0, w, 100.0, &cx, &mut hits));
+                assert_eq!(hits.iter().filter(|(_, h)| matches!(h, Hit::Skip(_))).count(), buttons);
+                assert!(hits.iter().all(|(r, _)| r.w > 0.0 && r.right() <= 10.0 + w + 0.01));
+                assert_eq!(hits.last().unwrap().1, Hit::Media);
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_title_goes_to_its_length() {
+        let _held = draw::tests::LOOK.lock();
+        let items = ["media".to_string(), "cpu".to_string()];
+        let mut cx = on_bar(Edge::Top);
+        let play = |cx: &mut Ctx, title: &str| cx.media = Some(crate::ui::playing::tests::playing(title, ""));
+        play(&mut cx, "Short");
+        let mut l = Lengths::default();
+        assert!(!l.follow(&[&items], &mut cx, false), "the first time in its place");
+        let was = width_of("media", &cx);
+        play(&mut cx, "A much longer title");
+        let moves = l.follow(&[&items], &mut cx, false);
+        // Where Windows has animation off (as GitHub's machines have) it is there at once.
+        assert_eq!(moves, !anim::reduced());
+        if moves {
+            assert!((length_of("media", &cx) - was).abs() < 4.0 && width_of("media", &cx) > was + 40.0);
+            assert_eq!(length_of("cpu", &cx), width_of("cpu", &cx));
+            // What is drawn meanwhile keeps to the room there is, and so does what can be clicked.
+            let mut hits = Vec::new();
+            let w = length_of("media", &cx);
+            draw::tests::pixels(1.0, |c| draw_in(c, "media", 10.0, w, 100.0, &cx, &mut hits));
+            assert!(!hits.is_empty() && hits.iter().all(|(r, _)| r.right() <= 10.0 + w + 0.01), "{hits:?}");
+        }
+        // Nothing plays any more: gone at once, and back at once.
+        cx.media = None;
+        assert!(!l.follow(&[&items], &mut cx, false) && length_of("media", &cx) == 0.0);
+        play(&mut cx, "Short");
+        assert!(!l.follow(&[&items], &mut cx, false));
+        // Items that have to give way do so at once.
+        play(&mut cx, "A much longer title");
+        cx.squeeze = 1;
+        assert!(!l.follow(&[&items], &mut cx, false));
+    }
+
+    #[test]
+    fn omitted_items_keep_the_other_slots_in_the_shared_order() {
+        let _held = draw::tests::LOOK.lock();
+        let mut cx = on_dock("medium", Edge::Bottom, true, 5);
+        cx.omit = std::rc::Rc::new(["cpu", "tray"].map(String::from).into());
+        let (hits, slots) = laid_out(&cx);
+        assert_eq!(slots.iter().map(|s| s.0).collect::<Vec<_>>(), [1]);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(cx.cfg.dock_right[slots[0].0], "memory");
+    }
+
+    #[test]
+    fn two_rows_on_the_dock_where_there_is_room() {
+        let _held = draw::tests::LOOK.lock();
+        // Measuring alone does not make ready for drawing, as it does when another test was first.
+        draw::tests::pixels(1.0, |_| {});
+        let row = |cx: &Ctx| row_width(&cx.cfg.dock_right, cx);
+        for (tile, high) in [("medium", 38.0), ("large", 46.0)] {
+            for edge in config::EDGES.map(|e| e.0) {
+                let (one, two) = (on_dock(tile, edge, false, 5), on_dock(tile, edge, true, 5));
+                assert!(row(&two) < row(&one) - 50.0, "{tile}, {edge:?}: {} then {}", row(&one), row(&two));
+                let (hits, _) = laid_out(&two);
+                // Everything has a place of its own, across the whole height of an item and no more.
+                assert_eq!(hits.len(), 2 + 5 + 1);
+                let apart = |a: &R, b: &R| a.right() <= b.x + 0.01 || b.right() <= a.x + 0.01 || a.bottom() <= b.y + 0.01 || b.bottom() <= a.y + 0.01;
+                for (i, (r, h)) in hits.iter().enumerate() {
+                    assert!(hits[..i].iter().all(|(o, _)| apart(o, r)), "{tile}, {edge:?}: {h:?} lies over another");
+                    let (a, b, along) = if edge.vertical() { (r.x, r.right(), r.bottom()) } else { (r.y, r.bottom(), r.right()) };
+                    assert!(a >= 100.0 - high / 2.0 - 0.01 && b <= 100.0 + high / 2.0 + 0.01 && along <= 10.0 + row(&two) + 0.01, "{tile}, {edge:?}: {h:?} at {r:?}");
+                }
+                // Three icons in the first row, two in the second, in their order.
+                let cell = |i: usize| hits.iter().find(|h| h.1 == Hit::Tray(i)).unwrap().0;
+                let v = |r: R| if edge.vertical() { r.x } else { r.y };
+                let u = |r: R| if edge.vertical() { r.y } else { r.x };
+                assert!(v(cell(0)) == v(cell(2)) && v(cell(3)) > v(cell(0)) && v(cell(3)) == v(cell(4)) && u(cell(3)) == u(cell(0)) && u(cell(1)) > u(cell(0)));
+            }
+        }
+        // Small tiles have no room, and off is off.
+        assert_eq!(row(&on_dock("small", Edge::Bottom, true, 5)), row(&on_dock("small", Edge::Bottom, false, 5)));
+        // One icon alone is as large as ever.
+        assert_eq!(on_dock("medium", Edge::Bottom, true, 1).grid(), on_dock("medium", Edge::Bottom, false, 1).grid());
+    }
+
+    #[test]
+    fn the_processor_stands_over_the_memory() {
+        let _held = draw::tests::LOOK.lock();
+        let (hits, slots) = laid_out(&on_dock("medium", Edge::Bottom, true, 0));
+        let of = |id| hits.iter().find(|h| h.1 == Hit::Extra(id)).unwrap().0;
+        let (cpu, memory) = (of("cpu"), of("memory"));
+        assert!(cpu.bottom() == memory.y && cpu.x == memory.x && cpu.w == memory.w && cpu.h == 19.0, "{cpu:?} {memory:?}");
+        assert_eq!(slots[..2], [(0, cpu), (1, memory)], "a drop finds both");
+        // At a side they are one after the other, as ever.
+        let (hits, _) = laid_out(&on_dock("medium", Edge::Left, true, 0));
+        assert!(hits[1].0.y >= hits[0].0.bottom());
+
+        let items = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let all = [40.0; 4];
+        assert_eq!(in_columns(&items(&["bell", "memory", "cpu", "clock"]), &all, true), [(0, None), (1, Some(2)), (3, None)], "in the order they have");
+        assert_eq!(in_columns(&items(&["cpu", "bell", "memory", "cpu"]), &all, true), [(0, None), (1, None), (2, Some(3))]);
+        assert_eq!(in_columns(&items(&["cpu", "awake", "memory", "tray"]), &[40.0, 0.0, 40.0, 0.0], true), [(0, Some(2))], "what does not show is not between them");
+        assert_eq!(in_columns(&items(&["cpu", "gpu", "memory"]), &all, true), [(0, Some(1)), (2, None)], "the graphics card too, two at a time");
+        assert_eq!(in_columns(&items(&["cpu", "memory"]), &all, false), [(0, None), (1, None)]);
+    }
+
+    #[test]
+    fn a_dragged_icon_finds_its_place_in_both_rows() {
+        let _held = draw::tests::LOOK.lock();
+        for edge in [Edge::Bottom, Edge::Right] {
+            let v = edge.vertical();
+            let cx = on_dock("medium", edge, true, 5);
+            let (hits, _) = laid_out(&cx);
+            let rects: Vec<RECT> = hits.iter().filter(|h| matches!(h.1, Hit::Tray(_))).map(|(r, _)| gdi::rect(r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32)).collect();
+            let per = first_row(&rects, v);
+            assert_eq!(per, 3, "{edge:?}");
+            // Just before the middle of an icon is in front of it, just after is behind it.
+            let near = |i: usize, d: i32| {
+                let m = ((rects[i].left + rects[i].right) / 2, (rects[i].top + rects[i].bottom) / 2);
+                place_among(&rects, if v { (m.0, m.1 + d) } else { (m.0 + d, m.1) }, v, per)
+            };
+            assert_eq!([near(0, -4), near(0, 4), near(2, -4), near(2, 4)], [0, 1, 2, 3], "{edge:?}");
+            assert_eq!([near(3, -4), near(3, 4), near(4, 4)], [3, 4, 5], "{edge:?}");
+        }
+        let (a, b) = (gdi::rect(0, 0, 28, 38), gdi::rect(28, 0, 56, 38));
+        assert_eq!([first_row(&[a, b], false), first_row(&[], false)], [2, 0], "one row holds them all");
+        // The mark for the place after the last is behind it, in its row.
+        for (n, last) in [(5, (1, 2)), (6, (1, 3)), (2, (1, 1))] {
+            assert_eq!(Grid::of(n, Some(19.0)).place(n), last, "{n} icons");
+        }
+    }
+
+    #[test]
+    fn the_desktops_button_is_pressed_in_the_corner_of_the_screen_too() {
+        let _held = draw::tests::LOOK.lock();
+        let (w, h) = (360.0, 250.0);
+        for edge in config::EDGES.map(|e| e.0) {
+            // An item 30 long `u` along the edge, 7 in from it, 24 thick.
+            let at = |u: f32| match edge {
+                Edge::Top => R::new(u, 7.0, 30.0, 24.0),
+                Edge::Bottom => R::new(u, h - 31.0, 30.0, 24.0),
+                Edge::Left => R::new(7.0, u, 24.0, 30.0),
+                Edge::Right => R::new(w - 31.0, u, 24.0, 30.0),
+            };
+            let len = if edge.vertical() { h } else { w };
+            let (first, second, last) = (at(8.0), at(42.0), at(len - 38.0));
+            // The screen's two corners at this edge, `d` in from them.
+            let corner = |end: bool, d: f32| match edge {
+                Edge::Top => (if end { w - d } else { d }, d),
+                Edge::Bottom => (if end { w - d } else { d }, h - d),
+                Edge::Left => (d, if end { h - d } else { d }),
+                Edge::Right => (w - d, if end { h - d } else { d }),
+            };
+            let press = |hits: &[(R, Hit)], (x, y): (f32, f32)| hits.iter().find(|(r, _)| r.contains(x, y)).map(|h| h.1);
+            for scale in [1.0, 1.25, 1.5, 1.75] {
+                let of = |slots: &[(usize, usize, R)], mut hits: Vec<(R, Hit)>| {
+                    let px = draw::tests::pixels(scale, |c| corners(c, edge, (w, h), slots, [0, 2], &mut hits));
+                    let (pw, ph) = ((w * scale) as i32, (h * scale) as i32);
+                    let seen = move |(x, y): (f32, f32)| px[((((y * scale) as i32).min(ph - 1) * pw + ((x * scale) as i32).min(pw - 1)) * 4 + 3) as usize];
+                    (hits, seen)
+                };
+                let (hits, seen) = of(&[(0, 0, first), (0, 1, second), (2, 0, last)], vec![(first, Hit::Search), (second, Hit::Desktop), (last, Hit::Desktop)]);
+                for d in [0.3, 3.0, 6.0] {
+                    assert_eq!((press(&hits, corner(true, d)), seen(corner(true, d))), (Some(Hit::Desktop), 1), "{edge:?} at {scale}, {d} in");
+                    assert_eq!((press(&hits, corner(false, d)), seen(corner(false, d))), (None, 0), "{edge:?}: another item is the last one there");
+                }
+                assert_eq!(hits.iter().find(|h| h.1 == Hit::Desktop).map(|h| h.0), Some(second), "its own place comes first");
+                let (hits, seen) = of(&[(0, 0, first), (0, 1, second)], vec![(first, Hit::Desktop), (second, Hit::Search)]);
+                assert_eq!((press(&hits, corner(false, 0.3)), seen(corner(false, 0.3))), (Some(Hit::Desktop), 1), "{edge:?} at {scale}");
+                assert_eq!(press(&hits, (second.cx(), second.cy())), Some(Hit::Search));
+            }
+        }
+    }
+
+    #[test]
+    fn the_volume_says_where_it_plays() {
+        let v = |muted| Some(sys::audio::Volume { level: 0.4, muted });
+        assert_eq!(volume_said(v(false), Some("Headphones (USB)")), "Volume 40%\nHeadphones (USB)");
+        assert_eq!(volume_said(v(true), Some("Headphones (USB)")), "Volume: muted\nHeadphones (USB)");
+        assert_eq!(volume_said(v(false), None), "Volume 40%", "its name is not known");
+        assert_eq!(volume_said(None, None), "No sound output");
     }
 
     #[test]

@@ -1,78 +1,50 @@
-# Temporary: builds and tests the controller work. Never merged.
-name: Controller test
+# Temporary: builds and tests the merge with the original. Never merged.
+name: Merge test
 on:
   push:
     branches: [controller-build-tmp]
 permissions: {}
 concurrency:
-  group: controller-test
+  group: merge-test
   cancel-in-progress: true
 jobs:
   unit:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked --bins
   self:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ["touch controller", "fullscreen panels swipes edges", "in-the-way dock items settings"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - name: animations on, as on most PCs
         shell: pwsh
         run: .github/animate.ps1
-      - name: selftest controller
+      - name: self-tests
         shell: bash
-        timeout-minutes: 6
         run: |
-          powershell -NoProfile -File .github/snap.ps1 pictures/touch 75 &
-          ./target/debug/hull.exe selftest controller
-      - name: pictures
-        if: success() || failure()
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe --shots pictures/shots settings
-      - name: sheet
-        if: success() || failure()
-        shell: powershell
-        run: .github/sheet.ps1
-      - uses: actions/upload-artifact@v4
-        if: success() || failure()
-        with:
-          name: pictures
-          path: pictures
-      - name: selftest touch
-        if: success() || failure()
-        shell: bash
-        timeout-minutes: 5
-        run: ./target/debug/hull.exe selftest touch
-      - name: selftest fullscreen
-        if: success() || failure()
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest fullscreen
-      - name: selftest panels
-        if: success() || failure()
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest panels
-      - name: selftest swipes
-        if: success() || failure()
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest swipes
-  installer:
-    if: contains(github.event.head_commit.message, 'installer')
+          bad=0
+          for t in ${{ matrix.tests }}; do
+            echo "=== $t"
+            timeout 300 ./target/debug/hull.exe selftest $t || { echo "=== $t: ended with $?"; bad=1; }
+          done
+          exit $bad
+  setup:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
@@ -92,31 +64,7 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
           & "$dir\ISCC.exe" "/DAppVersion=$version" "/DSourceDir=$PWD\dist\hull" "/DOutputDir=$PWD\dist" installer\windows\hull.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
-          name: hull-controller-setup
+          name: hull-3.4.0-test-setup
           path: dist/hull-windows-x64-setup.exe
-  more:
-    if: contains(github.event.head_commit.message, 'more')
-    runs-on: windows-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --locked
-      - name: selftest keys
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 5
-        run: ./target/debug/hull.exe selftest keys --edge
-      - name: selftest dock
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest dock
-      - name: selftest frames
-        continue-on-error: true
-        shell: bash
-        timeout-minutes: 4
-        run: ./target/debug/hull.exe selftest frames

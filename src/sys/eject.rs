@@ -1,4 +1,4 @@
-//! USB drives, and taking one out safely: Windows writes what is still to be written and lets go of the drive, or says that
+//! USB drives and memory cards, and taking one out safely: Windows writes what is still to be written and lets go of the drive, or says that
 //! something on it is in use.
 
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -8,19 +8,35 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::*;
 use windows::core::{GUID, HSTRING, PCWSTR};
 
-/// A USB drive: its number among the disks, its letters, and its name (the volume's, else the maker's).
-#[derive(Clone, Debug, PartialEq)]
+/// A USB drive or a card: its number among the disks, its letters, its name (the volume's), and its room, of all its letters
+/// together (`total` 0: Windows cannot read it, as one that is locked).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drive {
-    number: u32,
+    pub number: u32,
     pub letters: String,
     pub name: String,
+    pub free: u64,
+    pub total: u64,
+    /// A card in a reader that is part of the PC: only the card leaves, not its reader.
+    pub card: bool,
 }
 
 impl Drive {
     /// "KINGSTON (E:)". Pure.
     pub fn label(&self) -> String {
         let l: Vec<String> = self.letters.chars().map(|c| format!("{c}:")).collect();
-        format!("{} ({})", if self.name.is_empty() { "USB drive" } else { &self.name }, l.join(", "))
+        let plain = if self.card { "Memory card" } else { "USB drive" };
+        format!("{} ({})", if self.name.is_empty() { plain } else { &self.name }, l.join(", "))
+    }
+
+    /// "14.2 GB free". Pure.
+    pub fn room(&self) -> String {
+        if self.total == 0 { "Locked or not formatted".into() } else { format!("{} free", super::load::size(self.free)) }
+    }
+
+    /// Where it is opened. Pure.
+    pub fn root(&self) -> String {
+        format!("{}:\\", self.letters.chars().next().unwrap_or('?'))
     }
 }
 
@@ -43,9 +59,43 @@ fn number(path: &str) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(path, IOCTL_STORAGE_GET_DEVICE_NUMBER, None).map(|n| n.DeviceNumber)
 }
 
-fn on_usb(path: &str) -> bool {
+/// What of it can be taken out, if anything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leaves {
+    Drive,
+    Card,
+}
+
+/// By what it hangs on, and whether Windows calls it removable: a card's reader and the soldered storage of a small PC hang on the
+/// same kind of bus, and only the card is. Pure.
+fn leaves(bus: STORAGE_BUS_TYPE, removable: bool) -> Option<Leaves> {
+    match bus {
+        b if b == BusTypeUsb => Some(Leaves::Drive),
+        b if removable && (b == BusTypeSd || b == BusTypeMmc) => Some(Leaves::Card),
+        _ => None,
+    }
+}
+
+fn bus(path: &str) -> Option<STORAGE_BUS_TYPE> {
     let q = STORAGE_PROPERTY_QUERY { PropertyId: StorageDeviceProperty, QueryType: PropertyStandardQuery, ..Default::default() };
-    ask::<STORAGE_DEVICE_DESCRIPTOR>(path, IOCTL_STORAGE_QUERY_PROPERTY, Some(&q)).is_some_and(|d| d.BusType == windows::Win32::Storage::FileSystem::BusTypeUsb)
+    ask::<STORAGE_DEVICE_DESCRIPTOR>(path, IOCTL_STORAGE_QUERY_PROPERTY, Some(&q)).map(|d| d.BusType)
+}
+
+/// Whether something is in it: a card reader has its letters without a card, too.
+fn filled(path: &str) -> bool {
+    ask::<u32>(path, IOCTL_STORAGE_CHECK_VERIFY2, None).is_some()
+}
+
+/// (what is free, all of it), 0 when it cannot be read.
+fn room(letter: char) -> (u64, u64) {
+    let (mut free, mut total) = (0, 0);
+    let _ = unsafe { GetDiskFreeSpaceExW(&HSTRING::from(format!("{letter}:\\")), Some(&mut free), Some(&mut total), None) };
+    (free, total)
+}
+
+/// The disk Windows runs from: never offered, also when it is a USB drive.
+fn windows_disk() -> Option<u32> {
+    number(&format!(r"\\.\{}", std::env::var("SystemDrive").unwrap_or("C:".into())))
 }
 
 fn volume_name(letter: char) -> String {
@@ -54,23 +104,32 @@ fn volume_name(letter: char) -> String {
     crate::util::from_wide(&b)
 }
 
-/// The USB drives with a letter, one for each disk however many letters it has.
+/// The USB drives and cards with a letter, one for each disk however many letters it has. One that sleeps may wake for it: a
+/// worker thread.
 pub fn drives() -> Vec<Drive> {
     let have = unsafe { GetLogicalDrives() };
+    let own = windows_disk();
     let mut out: Vec<Drive> = Vec::new();
     for letter in (0..26u8).filter(|i| have & 1 << i != 0).map(|i| (b'A' + i) as char) {
         // 2: removable, 3: fixed, as a large USB disk is.
-        if !matches!(unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) }, 2 | 3) {
+        let kind = unsafe { GetDriveTypeW(&HSTRING::from(format!("{letter}:\\"))) };
+        if !matches!(kind, 2 | 3) {
             continue;
         }
         let path = format!(r"\\.\{letter}:");
-        if !on_usb(&path) {
+        let Some(what) = bus(&path).and_then(|b| leaves(b, kind == 2)) else { continue };
+        let Some(n) = number(&path).filter(|n| Some(*n) != own) else { continue };
+        if !filled(&path) {
             continue;
         }
-        let Some(n) = number(&path) else { continue };
+        let (free, total) = room(letter);
         match out.iter_mut().find(|d| d.number == n) {
-            Some(d) => d.letters.push(letter),
-            None => out.push(Drive { number: n, letters: letter.into(), name: volume_name(letter) }),
+            Some(d) => {
+                d.letters.push(letter);
+                d.free += free;
+                d.total += total;
+            }
+            None => out.push(Drive { number: n, letters: letter.into(), name: volume_name(letter), free, total, card: what == Leaves::Card }),
         }
     }
     out
@@ -108,12 +167,49 @@ fn device(disk: u32) -> Option<u32> {
     }
 }
 
+/// Lets go of a card: nobody else may use it, what is to be written is, and the reader gives it out where it can. None: something
+/// on it is in use.
+fn release_card(d: &Drive) -> Option<()> {
+    struct Held(HANDLE);
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+    let tell = |h: &Held, code: u32| unsafe { DeviceIoControl(h.0, code, None, 0, None, 0, None, None) };
+    let mut all = Vec::new();
+    for l in d.letters.chars() {
+        // To read and to write: else it cannot be held.
+        let h = unsafe { CreateFileW(&HSTRING::from(format!(r"\\.\{l}:")), 0xC000_0000, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) };
+        let h = Held(h.ok()?);
+        tell(&h, FSCTL_LOCK_VOLUME).ok()?;
+        all.push(h);
+    }
+    for h in &all {
+        tell(h, FSCTL_DISMOUNT_VOLUME).ok()?;
+    }
+    if let Some(Err(e)) = all.first().map(|h| tell(h, IOCTL_STORAGE_EJECT_MEDIA)) {
+        // It is written and let go of all the same.
+        crate::log!("eject a card: its reader says {e}");
+    }
+    Some(())
+}
+
+/// What is said of one that something still uses.
+fn in_use(d: &Drive) -> String {
+    format!("{} is in use: close what is open on it", d.label())
+}
+
 /// Lets go of a drive. The error is for the user. Takes up to some seconds: a worker thread.
 pub fn eject(d: &Drive) -> Result<(), String> {
-    let first = d.letters.chars().next().unwrap_or('?');
+    let first = format!(r"\\.\{}:", d.letters.chars().next().unwrap_or('?'));
     // Still the same one: another may have taken its number since.
-    if number(&format!(r"\\.\{first}:")) != Some(d.number) || !on_usb(&format!(r"\\.\{first}:")) {
+    let what = bus(&first).and_then(|b| leaves(b, d.card));
+    if number(&first) != Some(d.number) || what != Some(if d.card { Leaves::Card } else { Leaves::Drive }) {
         return Err(format!("{} is gone already", d.label()));
+    }
+    if d.card {
+        return release_card(d).ok_or_else(|| in_use(d));
     }
     let dev = device(d.number).ok_or("Windows does not know that drive")?;
     for n in 0..3 {
@@ -129,7 +225,7 @@ pub fn eject(d: &Drive) -> Result<(), String> {
         }
         crate::log!("eject {}: {r:?}, {why:?} {}", d.label(), crate::util::from_wide(&who));
     }
-    Err(format!("{} is in use: close what is open on it", d.label()))
+    Err(in_use(d))
 }
 
 #[cfg(test)]
@@ -138,8 +234,27 @@ mod tests {
 
     #[test]
     fn named_with_its_letters() {
-        let d = |letters: &str, name: &str| Drive { number: 1, letters: letters.into(), name: name.into() }.label();
-        assert_eq!((d("E", "KINGSTON").as_str(), d("EF", "").as_str()), ("KINGSTON (E:)", "USB drive (E:, F:)"));
+        let d = |letters: &str, name: &str, card| Drive { letters: letters.into(), name: name.into(), card, ..Default::default() };
+        assert_eq!((d("E", "KINGSTON", false).label().as_str(), d("EF", "", false).label().as_str()), ("KINGSTON (E:)", "USB drive (E:, F:)"));
+        assert_eq!((d("G", "", true).label().as_str(), d("EF", "", false).root().as_str()), ("Memory card (G:)", "E:\\"));
+    }
+
+    #[test]
+    fn says_how_much_is_free() {
+        let d = |free, total| Drive { free, total, ..Default::default() }.room();
+        assert_eq!((d(14 << 30, 29 << 30).as_str(), d(0, 29 << 30).as_str(), d(0, 0).as_str()), ("14.0 GB free", "0 B free", "Locked or not formatted"));
+    }
+
+    #[test]
+    fn what_is_built_in_is_never_offered() {
+        for b in [BusTypeNvme, BusTypeSata, BusTypeAta, BusTypeRAID, BusTypeScsi, BusTypeVirtual] {
+            assert_eq!((leaves(b, false), leaves(b, true)), (None, None), "{b:?}");
+        }
+        // A large USB disk is a fixed one to Windows, and so is soldered storage, on the same bus as a card.
+        assert_eq!((leaves(BusTypeUsb, false), leaves(BusTypeUsb, true)), (Some(Leaves::Drive), Some(Leaves::Drive)));
+        for b in [BusTypeSd, BusTypeMmc] {
+            assert_eq!((leaves(b, false), leaves(b, true)), (None, Some(Leaves::Card)));
+        }
     }
 
     #[test]
@@ -149,8 +264,7 @@ mod tests {
         let path = format!(r"\\.\{sys}");
         let n = number(&path);
         assert!(n.is_some() && device(n.unwrap()).is_some());
-        if !on_usb(&path) {
-            assert!(drives().iter().all(|d| !d.letters.contains(&sys[..1])));
-        }
+        assert!(n == windows_disk() && filled(&path) && room(sys.chars().next().unwrap()).1 > 0);
+        assert!(drives().iter().all(|d| Some(d.number) != n && !d.letters.contains(&sys[..1])));
     }
 }

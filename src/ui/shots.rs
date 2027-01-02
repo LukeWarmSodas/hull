@@ -181,6 +181,8 @@ fn steps() -> Vec<Step> {
             super::island::level(super::island::Level::Brightness, Some(0.4));
             super::popup::hold();
         }),
+        step_(&[(Win::SceneTop, "scene-islands-volume-pointer")], || super::popup::shot_knob(false)),
+        step_(&[(Win::SceneTop, "scene-islands-volume-held")], || super::popup::shot_knob(true)),
         step_(&[(Win::SceneTop, "scene-islands-note")], || {
             super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::popup::hold();
@@ -456,12 +458,18 @@ fn settings_pages() -> Vec<Step> {
         })();
         super::settings::open();
     })];
-    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("limits", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("about", 1)] {
+    for (id, downs) in [("layout", 3), ("topbar", 2), ("look", 3), ("island", 1), ("control", 1), ("notifications", 1), ("day", 1), ("limits", 1), ("tools", 1), ("shortcuts", 2), ("system", 1), ("privacy", 3), ("about", 2)] {
         for k in 0..downs {
             v.push(step_(&[], move || super::settings::shot(id, k as f32 * 560.0)));
             v.push(step_(&[(Win::Settings, &format!("settings-{id}-{}", k + 1))], || {}));
         }
     }
+    // Layout for the last screen alone, when there are several.
+    v.push(step_(&[], || {
+        super::settings::shot("layout", 0.0);
+        super::settings::shot("screen:", 0.0);
+    }));
+    v.push(step_(&[(Win::Settings, "settings-layout-one-screen")], || {}));
     v.push(step_(&[], || {
         super::settings::close();
         look(|_| {})();
@@ -642,7 +650,7 @@ fn battery_steps() -> Vec<Step> {
             setup: Box::new(move || {
                 with_app(|a| {
                     for s in [&mut a.taskbar.status, &mut a.quick.snapshot].into_iter().flatten() {
-                        s.battery = Some(Battery { percent: Some(percent), charging, on_ac });
+                        s.battery = Some(Battery { percent: Some(percent), charging, on_ac, left: (!on_ac).then_some(percent as u32 * 5) });
                     }
                     super::gdi::invalidate(a.taskbar.hwnd);
                 });
@@ -734,6 +742,9 @@ fn corner_steps() -> Vec<Step> {
                 c.corners = shape.into();
                 c.controls = list(&["wifi:m", "bluetooth:m", "cpu", "memory", "timer", "dark", "power", "brightness:l", "volume:l", "todo:xl"]);
                 (c.osd_pos, c.note_pos) = ("bottom".into(), "bottom-right".into());
+                c.right = list(&["volume", "brightness", "bell"]);
+                c.set_item_size("volume", config::Size::Large);
+                c.set_item_size("brightness", config::Size::Large);
             })();
             super::extras::shot();
             quick::toggle();
@@ -746,6 +757,7 @@ fn corner_steps() -> Vec<Step> {
             super::popup::note(super::notif::Item { id: 0, app: "Hull".into(), title: "Studio is here".into(), body: "A sample notification for the picture.".into(), ..Default::default() });
             super::island::level(super::island::Level::Volume, Some(0.64));
             super::popup::hold();
+            super::popup::shot_knob(false);
         }));
         add(Some(Win::Calendar), "calendar", Box::new(|| {
             super::popup::clear();
@@ -857,7 +869,7 @@ fn centre_steps() -> Vec<Step> {
 fn extra_steps() -> Vec<Step> {
     use super::quick::{self, Detail};
     let sized = |s: char, ids: &[&str]| ids.iter().map(|i| format!("{i}:{s}")).collect::<Vec<_>>();
-    const A: [&str; 5] = ["cpu", "memory", "disk", "network", "limits"];
+    const A: [&str; 6] = ["cpu", "gpu", "memory", "disk", "network", "limits"];
     const B: [&str; 5] = ["weather", "timer", "event", "todo", "in-use"];
     let mut v = vec![step_(&[], || {
         look(|_| {})();
@@ -891,6 +903,10 @@ fn extra_steps() -> Vec<Step> {
         c.dock_edge = config::Edge::Left;
         (c.dock_left, c.dock_right) = (list(&["weather", "cpu", "memory"]), list(&["timer", "limits", "todo", "clock"]));
     })));
+    v.push(step_(&[(Win::Dock, "extras-dock-two-rows")], look(|c| {
+        c.dock_two_rows = true;
+        c.dock_right = list(&["cpu", "gpu", "memory", "clock"]);
+    })));
     // The island there: with its clock, beside another one, and with the dock at a side.
     v.push(step_(&[(Win::Dock, "extras-dock-island")], look(|c| (c.center, c.dock_left, c.dock_right) = (vec![], list(&["weather"]), list(&["island", "bell"])))));
     v.push(step_(&[(Win::Dock, "extras-dock-island-and-clock")], look(|c| (c.center, c.dock_far_left, c.dock_right) = (vec![], list(&["island"]), list(&["clock"])))));
@@ -899,13 +915,13 @@ fn extra_steps() -> Vec<Step> {
         (c.center, c.dock_right) = (vec![], list(&["bell", "island"]));
     })));
     v.push(step_(&[], || {
-        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
+        look(|c| c.controls = list(&["weather:xl", "timer:xl", "cpu:l", "gpu:l", "memory:l", "|", "todo:xl", "event:xl", "brightness:l", "usb", "|", "limits:xl", "media:xl", "network:l", "disk:l", "|", "cpu:s", "gpu:s", "memory:s", "disk:s", "network:s", "weather:m", "timer:m", "todo:m", "event:m", "limits:l", "weather:l", "event:l"]))();
         quick::toggle();
     }));
     for p in 0..4 {
         v.push(step_(&[(Win::Quick, &format!("extras-control-{}", p + 1))], move || quick::shot(None, "", p)));
     }
-    for (d, n) in [(Detail::Screens, "screens"), (Detail::Load, "load"), (Detail::Weather, "weather"), (Detail::Timer, "timer"), (Detail::Todo, "todo"), (Detail::Limits, "limits")] {
+    for (d, n) in [(Detail::Screens, "screens"), (Detail::Load, "load"), (Detail::Weather, "weather"), (Detail::Timer, "timer"), (Detail::Todo, "todo"), (Detail::Limits, "limits"), (Detail::Usb, "usb")] {
         v.push(step_(&[(Win::Quick, &format!("extras-page-{n}"))], move || quick::shot(Some(d), "", 0)));
     }
     v.push(step_(&[], || quick::shot(Some(Detail::Todo), "", 0)));
@@ -926,6 +942,11 @@ fn extra_steps() -> Vec<Step> {
         super::capture::shot(false);
     }));
     v.push(step_(&[(Win::Capture, "extras-screenshot-card")], || {}));
+    v.push(step_(&[], || {
+        super::capture::close();
+        super::capture::shot_file();
+    }));
+    v.push(step_(&[(Win::Capture, "extras-download-card")], || {}));
     v.push(step_(&[], || super::capture::shot(true)));
     v.push(step_(&[(Win::CaptureEdit, "extras-screenshot-edit")], || {}));
     v.push(step_(&[], super::capture::close_edit));
@@ -1001,7 +1022,7 @@ fn edit_steps() -> Vec<Step> {
                 c.dock_edge = dock;
                 c.bar_edge = bar;
                 c.set_zone("status", Some(zone));
-                c.controls = list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "brightness", "volume", "|", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "airplane", "limits", "cpu", "memory", "disk", "network", "weather", "timer", "event", "todo"]);
+                c.controls = list(&["wifi:m", "bluetooth:m", "dark:s", "mic", "brightness", "volume", "|", "project", "cast", "keyboard", "hotspot", "screenshot", "record", "airplane", "limits", "cpu", "gpu", "memory", "disk", "network", "weather", "timer", "event", "todo"]);
             })();
         }));
         v.push(step_(&[(Win::Scene, name)], || {
@@ -1262,7 +1283,7 @@ fn shelf_steps() -> Vec<Step> {
 fn clipboard_steps() -> Vec<Step> {
     use super::clipboard::{self, shot_choose, shot_search};
     let mut v = vec![step_(&[], clipboard::shot_open)];
-    for (name, starts) in [("picture", ""), ("text", "Studio"), ("long", "1. A"), ("code", "fn "), ("link", "https"), ("colour", "#7c")] {
+    for (name, starts) in [("picture", "Picture"), ("files", "notepad.exe"), ("text", "Studio"), ("long", "1. A"), ("code", "fn "), ("link", "https"), ("colour", "#7c")] {
         v.push(step_(&[], move || shot_choose(starts, false)));
         v.push(step_(&[(Win::Clip, &format!("clipboard-{name}"))], || {}));
     }

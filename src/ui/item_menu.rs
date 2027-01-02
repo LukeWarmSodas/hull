@@ -18,14 +18,25 @@ pub fn across(zone: Option<usize>) -> usize {
     }
 }
 
+/// Where the numbers of these rows begin: MB/s or Mbit/s, and which one it is about (as many as there are).
+const UNITS: u32 = 20;
+const WHICH: u32 = 30;
+
 pub fn for_item(item: &str, at: Anchor) {
     let Some((id, label)) = config::BAR_ITEMS.iter().find(|b| b.0 == item).copied() else { return };
     let c = config::get();
     let zone = c.zone_of(id);
     let uri = super::quick::settings_uri(id);
     let mut e = Vec::new();
-    if super::quick::Detail::of(id).is_some() || matches!(id, "status" | "clock" | "island" | "bell" | "search" | "desktops" | "event") {
+    if super::quick::Detail::of(id).is_some() || matches!(id, "status" | "battery" | "clock" | "island" | "bell" | "search" | "desktops" | "event") {
         e.push(Entry::item(1, super::topbar::icon_of(id), "Open"));
+    }
+    if id == "bin" {
+        super::bin::look();
+        e.push(Entry::item(1, icon::FOLDER, "Open"));
+        if super::bin::holds().things > 0 {
+            e.push(Entry::item(7, icon::TRASH, "Empty"));
+        }
     }
     if !uri.is_empty() {
         e.push(Entry::item(2, icon::SETTINGS, "Windows settings"));
@@ -49,6 +60,18 @@ pub fn for_item(item: &str, at: Anchor) {
         }
         e.push(Entry::Sep);
     }
+    // Which disk, adapter or card it is about, and how the network is told.
+    let (rows, which) = super::which::rows(&c, id, WHICH);
+    if !rows.is_empty() {
+        e.extend(rows);
+        e.push(Entry::Sep);
+    }
+    if id == "network" {
+        for (i, unit) in ["MB/s", "Mbit/s"].into_iter().enumerate() {
+            e.push(Entry::choice(UNITS + i as u32, icon::TRAFFIC, unit, c.network_bits == (i == 1)));
+        }
+        e.push(Entry::Sep);
+    }
     let on_dock = zone.is_some_and(|z| z >= 3);
     e.push(Entry::item(4, if on_dock { icon::BAR } else { icon::DOCK }, if on_dock { "Move to the top bar" } else { "Move to the dock" }));
     e.push(Entry::item(5, icon::PENCIL, "Arrange items"));
@@ -58,13 +81,15 @@ pub fn for_item(item: &str, at: Anchor) {
         Some(_) => "On the dock",
         None => "",
     };
-    menu::open((label.into(), place.into(), Some(Mark::Icon(super::topbar::icon_of(id)))), e, At::Bar(at), move |pick| match pick {
+    let place = if id == "bin" { super::bin::holds().said() } else { place.into() };
+    menu::open((label.into(), place, Some(Mark::Icon(super::topbar::icon_of(id)))), e, At::Bar(at), move |pick| match pick {
         1 => match id {
-            "status" => super::quick::toggle(),
+            "status" | "battery" => super::quick::toggle(),
             "clock" | "island" | "event" => super::calendar::toggle(),
             "bell" => super::notif::toggle_panel(),
             "search" => super::launcher::toggle(),
             "desktops" => super::overview::toggle(),
+            "bin" => super::bin::open(),
             _ => super::quick::toggle_detail(id),
         },
         2 => super::opening::uri(uri),
@@ -83,6 +108,17 @@ pub fn for_item(item: &str, at: Anchor) {
         5 => super::settings::open_item(id),
         6 => {
             config::update(|c| c.set_zone(id, None));
+            super::apply_layout_change();
+        }
+        7 => super::bin::ask_to_empty(at),
+        n if n >= WHICH => {
+            if let Some(d) = which.into_iter().nth((n - WHICH) as usize) {
+                config::update(|c| super::which::set(c, id, d.id));
+                super::apply_layout_change();
+            }
+        }
+        n if n >= UNITS => {
+            config::update(|c| c.network_bits = n > UNITS);
             super::apply_layout_change();
         }
         n if n >= 10 => {

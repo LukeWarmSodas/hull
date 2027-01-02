@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Shell::{FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_PublicDesktop, FOLDERID_Videos};
@@ -15,6 +16,17 @@ use super::watch::{Of, Watch};
 
 /// The most files kept, of all folders together.
 pub const MOST: usize = 200_000;
+
+/// The names of files were deleted on the Privacy page: none are read again until Hull starts anew. Apps still are.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+pub fn forget() {
+    PAUSED.store(true, Ordering::Release);
+}
+
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::Acquire)
+}
 
 /// What was read. Parts that did not change are `None`.
 pub struct News {
@@ -222,7 +234,8 @@ const UNWATCHED: Duration = Duration::from_secs(30 * 60);
 pub fn follow(tell: impl Fn(News)) {
     let mut first = true;
     loop {
-        follow_these(&roots(), &tell, first);
+        let folders = if paused() { Vec::new() } else { roots() };
+        follow_these(&folders, &tell, first);
         first = false;
     }
 }
@@ -245,8 +258,10 @@ fn follow_these(folders: &[Root], tell: &impl Fn(News), first: bool) {
         w.folder(apps_id, &p.join("Packages"), Of::Folders);
     }
 
-    let mut files = read_these(folders);
-    tell(News { apps: first.then(apps::list_apps), files: Some(files.clone()) });
+    // The window (or its pending mail) owns the names. Deleting them also frees them here, even while asleep.
+    let initial = read_these(folders);
+    let mut saved: Vec<_> = initial.iter().map(Arc::downgrade).collect();
+    tell(News { apps: first.then(apps::list_apps), files: Some(initial) });
     // From here on it is nobody's hurry: Windows gives this thread the processor and the disk when nobody else wants them.
     unsafe {
         use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
@@ -282,17 +297,21 @@ fn follow_these(folders: &[Root], tell: &impl Fn(News), first: bool) {
             (0..=apps_id).filter(|i| !w.has(*i)).for_each(|i| due[i].changed(now));
         }
         let ready = |d: &Due| d.at().is_some_and(|t| t <= now);
-        if ready(&due[0]) && roots() != folders {
+        if !folders.is_empty() && (paused() || ready(&due[0]) && roots() != folders) {
             return;
         }
         let mut news = News { apps: None, files: None };
         for (i, root) in folders.iter().enumerate() {
             if ready(&due[i]) {
+                let files = news.files.get_or_insert_with(|| saved.iter().filter_map(|f| f.upgrade()).collect());
+                if files.len() != folders.len() {
+                    return;
+                }
                 let others: usize = files.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| f.len()).sum();
                 let t = Instant::now();
                 files[i] = Arc::new(read(&root.path, root.deep, MOST.saturating_sub(others)));
                 due[i].read(Instant::now(), t.elapsed());
-                news.files = Some(files.clone());
+                saved[i] = Arc::downgrade(&files[i]);
             }
         }
         let again = apps_again.is_some_and(|t| t <= now);

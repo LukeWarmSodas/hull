@@ -1,6 +1,11 @@
-//! The wallpaper's colours, for a look that goes with it. They are taken from a small copy of the picture, which is not kept. On
-//! a worker: reading a big one takes a moment.
+//! The wallpaper: its colours, for a look that goes with it, and the whole of it out of focus, for glass that is made from it
+//! (`ui::glass`). Both are taken from a small copy of the picture, which is not kept. On a worker: reading a big one takes a
+//! moment.
 
+use windows::Win32::Foundation::RECT;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
+use windows::core::{HSTRING, PWSTR};
 use windows::Win32::UI::WindowsAndMessaging::{SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
 
 use super::image;
@@ -43,6 +48,159 @@ pub fn read() -> Option<Wallpaper> {
 pub fn of(small: &image::Image) -> Option<Wallpaper> {
     let (dark, light) = colours(&small.px)?;
     Some(Wallpaper { dark, light })
+}
+
+// ------------------------------------------------------------------------------------------------- the desktop, out of focus
+
+/// How Windows lays the picture on a screen ("Choose a fit").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fit {
+    Centre,
+    Tile,
+    Stretch,
+    Fit,
+    Fill,
+    /// One picture over all screens.
+    Span,
+}
+
+/// What a screen's desktop is made of. Two that are equal look the same.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Desktop {
+    pub screen: RECT,
+    /// All screens together (for `Fit::Span`).
+    all: RECT,
+    file: Option<String>,
+    /// The same file may be written anew: Windows' own copy is.
+    written: Option<std::time::SystemTime>,
+    fit: Fit,
+    /// Where there is no picture.
+    colour: u32,
+}
+
+/// The desktops of these screens. Asks Windows for each one's picture: on a worker.
+pub fn desktops(screens: &[RECT]) -> Vec<Desktop> {
+    let all = screens.iter().fold(screens.first().copied().unwrap_or_default(), |a, s| RECT { left: a.left.min(s.left), top: a.top.min(s.top), right: a.right.max(s.right), bottom: a.bottom.max(s.bottom) });
+    let own = unsafe { CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) }.ok();
+    let fit = own.as_ref().and_then(|d| unsafe { d.GetPosition() }.ok()).map_or(Fit::Fill, |p| match p {
+        DWPOS_CENTER => Fit::Centre,
+        DWPOS_TILE => Fit::Tile,
+        DWPOS_STRETCH => Fit::Stretch,
+        DWPOS_FIT => Fit::Fit,
+        DWPOS_SPAN => Fit::Span,
+        _ => Fit::Fill,
+    });
+    // Windows has red first.
+    let colour = own.as_ref().and_then(|d| unsafe { d.GetBackgroundColor() }.ok()).map_or(0, |c| c.0.swap_bytes() >> 8);
+    let each = own.as_ref().map(pictures).unwrap_or_default();
+    let usual = file();
+    screens
+        .iter()
+        .map(|s| {
+            let file = each.iter().find(|e| e.0 == *s).map(|e| e.1.clone()).filter(|f| std::path::Path::new(f).exists()).or_else(|| usual.clone());
+            let written = file.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok());
+            Desktop { screen: *s, all, file, written, fit, colour }
+        })
+        .collect()
+}
+
+/// Each screen's own picture, as Windows has them.
+fn pictures(d: &IDesktopWallpaper) -> Vec<(RECT, String)> {
+    let taken = |p: PWSTR| unsafe {
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    };
+    unsafe {
+        (0..d.GetMonitorDevicePathCount().unwrap_or(0))
+            .filter_map(|i| {
+                let id = HSTRING::from(taken(d.GetMonitorDevicePathAt(i).ok()?));
+                Some((d.GetMonitorRECT(&id).ok()?, taken(d.GetWallpaper(&id).ok()?)))
+            })
+            .filter(|p| !p.1.is_empty())
+            .collect()
+    }
+}
+
+/// The longer side of a blurred desktop: more would not be seen.
+const SMALL: u32 = 160;
+/// How far each of the three passes of the blur reaches, in its pixels: some 40 of a full HD screen's in all, as Windows' own.
+const REACH: usize = 3;
+/// How much stronger the colours are made, which a blur mixes towards grey.
+const VIVID: f32 = 1.45;
+
+/// A desktop as it looks out of focus, small, to be stretched over the screen. On a worker.
+pub fn blurred(d: &Desktop) -> image::Image {
+    let bytes = d.file.as_ref().and_then(|f| std::fs::read(f).ok()).unwrap_or_default();
+    let pic = image::decode(&bytes, SMALL * 2).zip(image::size(&bytes));
+    let side = |r: &RECT| ((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32);
+    let (sw, sh) = side(&d.screen);
+    // A spanned picture lies on all screens, of which this is a part.
+    let (on, from) = if d.fit == Fit::Span { (side(&d.all), ((d.screen.left - d.all.left) as f32, (d.screen.top - d.all.top) as f32)) } else { ((sw, sh), (0.0, 0.0)) };
+    let k = SMALL as f32 / sw.max(sh);
+    let (w, h) = (((sw * k).round() as usize).max(1), ((sh * k).round() as usize).max(1));
+    let plain = [16, 8, 0].map(|s| (d.colour >> s & 255) as f32);
+    let mut px = vec![plain; w * h];
+    if let Some((pic, size)) = &pic {
+        let (left, top, pw, ph) = lies(d.fit, on, (size.0 as f32, size.1 as f32));
+        for (i, p) in px.iter_mut().enumerate() {
+            let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+            let (mut u, mut v) = ((from.0 + x / k - left) / pw, (from.1 + y / k - top) / ph);
+            if d.fit == Fit::Tile {
+                (u, v) = (u.rem_euclid(1.0), v.rem_euclid(1.0));
+            }
+            if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+                let at = ((v * pic.h as f32) as usize * pic.w as usize + (u * pic.w as f32) as usize) * 4;
+                // What is see-through in it shows the colour behind.
+                let gone = 1.0 - pic.px[at + 3] as f32 / 255.0;
+                *p = [2, 1, 0].map(|c| pic.px[at + c] as f32 + plain[2 - c] * gone);
+            }
+        }
+    }
+    for _ in 0..3 {
+        px = blur(&blur(&px, w, h, 1), w, h, w);
+    }
+    let out = px
+        .iter()
+        .flat_map(|c| {
+            let grey = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let [r, g, b] = c.map(|v| (grey + (v - grey) * VIVID).round().clamp(0.0, 255.0) as u8);
+            [b, g, r, 255]
+        })
+        .collect();
+    image::Image { id: 0, w: w as u32, h: h as u32, px: out, symbol: false }
+}
+
+/// Where a picture lies on a screen: its left, top, width and height, in the screen's pixels. Pure.
+fn lies(fit: Fit, (sw, sh): (f32, f32), (pw, ph): (f32, f32)) -> (f32, f32, f32, f32) {
+    let k = match fit {
+        Fit::Tile => return (0.0, 0.0, pw, ph),
+        Fit::Stretch => return (0.0, 0.0, sw, sh),
+        Fit::Centre => 1.0,
+        Fit::Fit => (sw / pw).min(sh / ph),
+        Fit::Fill | Fit::Span => (sw / pw).max(sh / ph),
+    };
+    let (w, h) = (pw * k, ph * k);
+    ((sw - w) / 2.0, (sh - h) / 2.0, w, h)
+}
+
+/// Each pixel becomes the mean of those up to `REACH` from it, `step` apart: 1 along the rows, `w` down the columns. Past an
+/// edge the picture goes on as it ends. Pure.
+fn blur(px: &[[f32; 3]], w: usize, h: usize, step: usize) -> Vec<[f32; 3]> {
+    let n = 2 * REACH + 1;
+    (0..w * h)
+        .map(|i| {
+            let (at, len) = if step == 1 { (i % w, w) } else { (i / w, h) };
+            let mut sum = [0.0; 3];
+            for o in 0..n {
+                let p = px[i - at * step + (at + o).saturating_sub(REACH).min(len - 1) * step];
+                for c in 0..3 {
+                    sum[c] += p[c];
+                }
+            }
+            sum.map(|s| s / n as f32)
+        })
+        .collect()
 }
 
 /// A made-up one, for pictures of Hull: hills at dusk. Pure.
@@ -185,6 +343,60 @@ mod tests {
         let (d, _) = colours(&picture(&[(0x808080, 100)])).unwrap();
         assert_eq!((d.accent >> 16, d.accent >> 8 & 255), (d.accent & 255, d.accent & 255), "grey stays grey");
         assert!(colours(&[]).is_none());
+    }
+
+    #[test]
+    fn a_picture_lies_as_windows_lays_it() {
+        let (screen, pic) = ((1920.0, 1080.0), (1000.0, 1000.0));
+        assert_eq!(lies(Fit::Fill, screen, pic), (0.0, -420.0, 1920.0, 1920.0));
+        assert_eq!(lies(Fit::Fit, screen, pic), (420.0, 0.0, 1080.0, 1080.0));
+        assert_eq!(lies(Fit::Centre, screen, pic), (460.0, 40.0, 1000.0, 1000.0));
+        assert_eq!(lies(Fit::Stretch, screen, pic), (0.0, 0.0, 1920.0, 1080.0));
+        assert_eq!(lies(Fit::Tile, screen, pic), (0.0, 0.0, 1000.0, 1000.0));
+    }
+
+    /// A desktop with a picture of `w` by `h`, left half red and right half blue, on a screen at `left`.
+    fn desk(name: &str, fit: Fit, screen: RECT, all: RECT) -> image::Image {
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
+        // The plainest picture file: a BMP.
+        let (w, h) = (64u32, 36u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [0, 0, 200, 0] } else { [200, 0, 0, 0] }).collect();
+        let mut f = b"BM".to_vec();
+        for v in [54 + px.len() as u32, 0, 54, 40, w, h, 1 | 32 << 16, 0, px.len() as u32, 0, 0, 0, 0] {
+            f.extend(v.to_le_bytes());
+        }
+        f.extend(px);
+        let path = std::env::temp_dir().join(format!("hull-desk-{}-{name}.bmp", std::process::id()));
+        std::fs::write(&path, f).unwrap();
+        let d = Desktop { screen, all, file: Some(path.to_string_lossy().into_owned()), written: None, fit, colour: 0x00ff00 };
+        let out = blurred(&d);
+        std::fs::remove_file(path).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_desktop_out_of_focus() {
+        let at = |i: &image::Image, x: u32, y: u32| [2, 1, 0].map(|c| i.px[((y * i.w + x) * 4 + c) as usize]);
+        let one = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let i = desk("fill", Fit::Fill, one, one);
+        assert_eq!((i.w, i.h), (160, 90));
+        // Red, blue, and no edge where they meet.
+        let (l, r) = (at(&i, 5, 45), at(&i, 154, 45));
+        assert!(l[0] > 200 && l[2] < 20 && r[2] > 200 && r[0] < 20, "{l:?} {r:?}");
+        assert!((1..160).all(|x| at(&i, x, 45)[0].abs_diff(at(&i, x - 1, 45)[0]) < 50), "a soft edge");
+        // Spanned over two screens, each has its half.
+        let (two, all) = (RECT { left: 1920, right: 3840, ..one }, RECT { right: 3840, ..one });
+        let (a, b) = (desk("span-a", Fit::Span, one, all), desk("span-b", Fit::Span, two, all));
+        assert!(at(&a, 60, 45)[0] > 200 && at(&b, 100, 45)[2] > 200);
+        // Small in the middle: Windows' colour around it.
+        let i = desk("centre", Fit::Centre, one, one);
+        assert_eq!(at(&i, 10, 10), [0, 255, 0]);
+        assert!(at(&i, 80, 45)[1] < 255);
+        // No picture at all.
+        let i = blurred(&Desktop { screen: one, all: one, file: None, written: None, fit: Fit::Fill, colour: 0x204060 });
+        assert!(i.px.chunks_exact(4).all(|p| p == &i.px[..4]), "one colour stays one");
     }
 
     #[test]

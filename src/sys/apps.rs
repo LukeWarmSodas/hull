@@ -8,6 +8,7 @@
 //! Starting: a Store app through `IApplicationActivationManager` (works without Explorer; `shell:AppsFolder\...` does not,
 //! as RustyFiles measured), everything else through `ShellExecuteEx` on the real file.
 
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoAllowSetForegroundWindow, CoCreateInstance, CoTaskMemFree};
@@ -159,6 +160,58 @@ pub fn score(name: &str, query: &str) -> Option<u32> {
     None
 }
 
+/// What parts the words of a name.
+const PARTS: [char; 4] = [' ', '-', '_', '.'];
+
+/// Fewer letters than this are never taken for a slip: nearly every word is one slip from three others.
+const SLIP_FROM: usize = 4;
+
+/// Whether `query` is worth a second look with `slip`. Pure.
+pub fn may_slip(query: &str) -> bool {
+    query.chars().filter(|c| c.is_alphabetic()).count() >= SLIP_FROM
+}
+
+/// How well `name` matches `query` (lower-case, `may_slip`) with one slip of the fingers in it: a wrong letter, one too many, one
+/// missing, or two swapped. The first letter has to be right. Higher is better, at most 4; `None`: not with one slip. Only for
+/// what `score` finds nothing in, and always below what it does find. Pure.
+pub fn slip(name: &str, query: &str) -> Option<u32> {
+    let first = query.chars().next()?;
+    let starts = name.char_indices().filter(|(i, c)| c.to_lowercase().next() == Some(first) && name[..*i].chars().next_back().is_none_or(|b| PARTS.contains(&b)));
+    starts
+        .filter_map(|(i, _)| {
+            let text = name[i..].to_lowercase();
+            let rest = one_slip(&text, query)?;
+            // The name's first word is better than a later one, and a whole word better than its beginning.
+            Some(1 + 2 * (i == 0) as u32 + (rest.is_empty() || rest.starts_with(PARTS)) as u32)
+        })
+        .max()
+}
+
+/// What is left of `text` behind `query`, when it begins with that but for one slip after the first letter. Until the word is
+/// whole, a letter that is right has to come after the slip, or "spo" and any letter would be Spotify. Pure.
+fn one_slip<'a>(text: &'a str, query: &str) -> Option<&'a str> {
+    fn after(s: &str) -> Option<(char, &str)> {
+        let mut c = s.chars();
+        c.next().map(|f| (f, c.as_str()))
+    }
+    // As far as they are the same. A slip before that is the same as one here ("exxcel": either x is the one too many).
+    let same: usize = text.chars().zip(query.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let (t, q) = (&text[same..], &query[same..]);
+    let (typed, q_rest) = after(q).filter(|_| same > 0)?;
+    let ends = |s: &str| s.is_empty() || s.starts_with(PARTS);
+    let sure = |rest: &'a str| (!q_rest.is_empty() || ends(rest)).then_some(rest);
+    // One too many.
+    if let Some(rest) = t.strip_prefix(q_rest).and_then(sure) {
+        return Some(rest);
+    }
+    let (meant, t_rest) = after(t)?;
+    // A wrong one, one missing, two swapped.
+    t_rest.strip_prefix(q_rest).and_then(sure).or_else(|| t_rest.strip_prefix(q)).or_else(|| {
+        let ((t2, t_rest), (q2, q_rest)) = (after(t_rest)?, after(q_rest)?);
+        (t2 == typed && q2 == meant).then(|| t_rest.strip_prefix(q_rest)).flatten()
+    })
+}
+
 /// The best `max` entries for `query`: apps rank above files at the same quality. (`find::search` goes through many.)
 pub fn search<'a>(entries: &'a [Entry], query: &str, max: usize) -> Vec<&'a Entry> {
     let q = query.trim().to_lowercase();
@@ -169,6 +222,30 @@ pub fn search<'a>(entries: &'a [Entry], query: &str, max: usize) -> Vec<&'a Entr
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
     hits.into_iter().take(max).map(|(_, e)| e).collect()
+}
+
+thread_local! {
+    /// The program started last on this thread, while somebody wants to know it (see `watched`).
+    static STARTED: std::cell::RefCell<Option<Option<OwnedHandle>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, which starts something, and says which program that was, where Windows tells.
+pub fn watched<R>(f: impl FnOnce() -> R) -> (R, Option<OwnedHandle>) {
+    STARTED.set(Some(None));
+    let r = f();
+    (r, STARTED.take().flatten())
+}
+
+fn execute(info: &mut SHELLEXECUTEINFOW) -> windows::core::Result<()> {
+    let watched = STARTED.with_borrow(Option::is_some);
+    if watched {
+        info.fMask |= SEE_MASK_NOCLOSEPROCESS;
+    }
+    unsafe { ShellExecuteExW(info)? };
+    if watched && !info.hProcess.is_invalid() {
+        STARTED.set(Some(Some(unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) })));
+    }
+    Ok(())
 }
 
 /// Starts an entry: through its shortcut's program when known (works with or without Explorer), else by its target.
@@ -185,10 +262,16 @@ pub fn run_program(program: &str, args: &str) -> Result<(), String> {
 
 /// Starts a program; `admin`: Windows asks whether it may make changes to the PC first.
 pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
+    run_in(program, args, "", admin)
+}
+
+/// The same in the folder `dir` (none: the program's own).
+pub fn run_in(program: &str, args: &str, dir: &str, admin: bool) -> Result<(), String> {
     let verb = HSTRING::from("runas");
     let p = HSTRING::from(program);
     let a = HSTRING::from(args);
-    let dir = Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let own = || Path::new(program).parent().map(|d| HSTRING::from(d.as_os_str())).unwrap_or_default();
+    let dir = if dir.is_empty() { own() } else { HSTRING::from(dir) };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
@@ -199,7 +282,7 @@ pub fn run_as(program: &str, args: &str, admin: bool) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not start {program}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not start {program}: {e}"))
 }
 
 /// Starts a target. Returns a short error text when Windows refused.
@@ -222,13 +305,18 @@ pub fn launch(target: &Target) -> Result<(), String> {
 }
 
 pub fn activate_packaged(aumid: &str) -> Result<(), String> {
+    activate_with(aumid, "")
+}
+
+/// Starts a Store app with what one of its own shortcuts tells it.
+pub fn activate_with(aumid: &str, args: &str) -> Result<(), String> {
     unsafe {
         let mgr: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)
             .map_err(|e| format!("activation manager: {e}"))?;
         // It is another process, so it may bring the app to the front only when told so: else the app opens behind the
         // window in use.
         let _ = CoAllowSetForegroundWindow(&mgr, None);
-        mgr.ActivateApplication(&HSTRING::from(aumid), PCWSTR::null(), AO_NONE)
+        mgr.ActivateApplication(&HSTRING::from(aumid), &HSTRING::from(args), AO_NONE)
             .map(|_| ())
             .map_err(|e| format!("could not start {aumid}: {e}"))
     }
@@ -246,12 +334,31 @@ pub fn shell_execute(file: &str, verb: Option<&str>) -> Result<(), String> {
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not open {file}: {e}")) }
+    execute(&mut info).map_err(|e| format!("could not open {file}: {e}"))
 }
 
 /// Opens a Settings page (`ms-settings:...`) or any URI.
 pub fn open_uri(uri: &str) -> Result<(), String> {
     shell_execute(uri, None)
+}
+
+/// Opens a file as a double click in Explorer does: Windows itself asks about one from the internet, and says what is wrong.
+pub fn open_file(path: &str) -> Result<(), String> {
+    let f = HSTRING::from(path);
+    let mut info = SHELLEXECUTEINFOW { cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32, fMask: SEE_MASK_NOASYNC, lpFile: PCWSTR(f.as_ptr()), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+    // What is logged of it does not say which file.
+    unsafe { ShellExecuteExW(&mut info).map_err(|e| format!("could not open it: {e}")) }
+}
+
+/// Shows a file in its folder, marked.
+pub fn show_file(path: &str) -> Result<(), String> {
+    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
+    unsafe {
+        let mut id = std::ptr::null_mut();
+        let shown = SHParseDisplayName(&HSTRING::from(path), None, &mut id, 0, None).and_then(|_| SHOpenFolderAndSelectItems(id, None, 0));
+        ILFree(Some(id));
+        shown.map_err(|e| format!("could not show it: {e}"))
+    }
 }
 
 /// The user's file manager: the default handler of folders (Explorer, or RustyFiles when it is the default).
@@ -288,6 +395,23 @@ mod tests {
         assert!(score("Visual Studio Code", "code") > score("Barcode Reader", "code"));
         assert!(score("Visual Studio Code", "vsc").is_some());
         assert!(score("Paint", "xyz").is_none());
+    }
+
+    #[test]
+    fn one_slip_is_forgiven() {
+        // One missing, one too many, a wrong one, two swapped; and while it is still being typed.
+        for (q, name) in [("exel", "Excel"), ("spotfy", "Spotify"), ("exxcel", "Excel"), ("spotofy", "Spotify"), ("chorme", "Google Chrome"), ("chorm", "Chrome"), ("chor", "Chrome"), ("paintt", "Paint"), ("excek", "Excel"), ("visual stduio", "Visual Studio Code"), ("note pad", "Notepad"), ("übresicht", "Übersicht")] {
+            assert!(score(name, q).is_none() && may_slip(q), "{q}");
+            assert!(slip(name, q).is_some(), "{q} is {name}");
+        }
+        // Another first letter, two slips, a beginning whose last letter is the slip, and a part within a word.
+        for (q, name) in [("rxcel", "Excel"), ("hcrome", "Chrome"), ("chomre", "Chromium"), ("spox", "Spotify"), ("exlec", "Excel"), ("studioxy", "Studio"), ("hrone", "Chrome")] {
+            assert!(slip(name, q).is_none(), "{q} is not {name}");
+        }
+        // Nothing for few letters, and no other number than the one that was typed.
+        assert!(!may_slip("exl") && !may_slip("2021") && !may_slip("vs 2021"));
+        // The whole word before a beginning, the first word before a later one.
+        assert!(slip("Excel", "exel") > slip("Excelsior", "exel") && slip("Excelsior", "exel") > slip("Microsoft Excel", "exel"));
     }
 
     #[test]

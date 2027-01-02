@@ -120,6 +120,14 @@ fn rect_of(m: HMONITOR) -> Option<RECT> {
     unsafe { GetMonitorInfoW(m, &mut mi) }.as_bool().then_some(mi.rcMonitor)
 }
 
+/// Whether a finger (or a pen) was used last, not the mouse: Windows then draws no pointer, and says why. Known also when the
+/// fingers themselves are not heard.
+pub fn used_last() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{CURSOR_SUPPRESSED, CURSORINFO, GetCursorInfo};
+    let mut c = CURSORINFO { cbSize: std::mem::size_of::<CURSORINFO>() as u32, ..Default::default() };
+    unsafe { GetCursorInfo(&mut c) }.is_ok() && c.flags.0 & CURSOR_SUPPRESSED.0 != 0
+}
+
 /// Starts (or stops) hearing the touch screens, on `hwnd` as WM_INPUT.
 pub fn listen(hwnd: HWND, on: bool) -> bool {
     let d = RAWINPUTDEVICE { usUsagePage: 0x0D, usUsage: USAGE, dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE }, hwndTarget: if on { hwnd } else { HWND::default() } };

@@ -260,8 +260,20 @@ fn remove(ids: &[u64]) {
     changed();
 }
 
+impl Shelf {
+    /// How many files wait here.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+}
+
+/// Takes everything off it (Settings, after asking).
+pub fn empty() {
+    remove(&all());
+}
+
 /// Files that were moved or deleted meanwhile leave the shelf. Asked on a thread of its own: a drive can be slow to answer.
-fn look() {
+pub fn look() {
     let all: Vec<(u64, String)> = with_app(|a| a.shelf.items.iter().map(|i| (i.id, i.path.clone())).collect()).unwrap_or_default();
     if all.is_empty() {
         return;
@@ -358,20 +370,31 @@ pub fn draw_item(c: &mut Canvas, slot: R, t: &Tile, round_: f32, hover: bool) {
         return c.icon(icon::SHELF, slot.cx(), slot.cy(), 16.0, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);
     }
     let s = (side * 0.62).round();
-    let b = R::new(slot.cx() - s / 2.0, slot.cy() - s / 2.0, s, s);
+    let lift = if t.count > 1 { (side - s) / 3.0 } else { 0.0 };
+    let b = R::new(slot.cx() - s / 2.0, slot.cy() - s / 2.0 - lift, s, s);
     if t.count > 1 {
-        c.with_rotation(9.0, b.cx(), b.cy(), |c| c.rrect(b.x, b.y, b.w, b.h, 4.0, theme::solid_sel()));
+        c.with_rotation(9.0, b.cx(), b.cy(), |c| {
+            c.rrect(b.x, b.y, b.w, b.h, 4.0, theme::solid_sel());
+            c.outline(b, 4.0);
+        });
     }
     picture(c, b, t.pic.as_ref(), 4.0);
     if t.count > 1 {
-        let n = if t.count > 99 { "99+".to_string() } else { t.count.to_string() };
-        let nt = Text::new(8.5, theme::on_accent()).w(700).num().center();
-        let w = (draw::measure(&n, &nt) + 5.0).max(11.0);
-        let q = R::new(b.right() - w * 0.6, b.bottom() - 7.0, w, 11.0);
-        c.rrect(q.x - 1.0, q.y - 1.0, q.w + 2.0, q.h + 2.0, 6.5, theme::solid());
-        c.rrect(q.x, q.y, q.w, q.h, 5.5, theme::accent());
-        c.text(&n, q.x - 2.0, q.y, q.w + 4.0, q.h, &nt);
+        count_badge(c, slot, t.count);
     }
+}
+
+/// Keep the count over the picture, even on a narrow bar with large text.
+fn count_badge(c: &mut Canvas, r: R, count: usize) {
+    let n = if count > 99 { "99+".to_string() } else { count.to_string() };
+    let t = Text::caption().selected(true).color(theme::on_accent()).num().center();
+    let h = t.line_height() - 3.0;
+    let w = (draw::measure(&n, &t).ceil() + 5.0).max(h);
+    let x = (r.right() - w - 1.0).max(r.cx() - w / 2.0);
+    let y = r.bottom() - h;
+    c.rrect(x - 1.0, y - 1.0, w + 2.0, h + 2.0, h / 2.0 + 1.0, theme::solid());
+    c.rrect(x, y, w, h, h / 2.0, theme::accent());
+    c.text(&n, x, y, w, h, &t);
 }
 
 /// The tile beside the dock's apps, while it shows there.
@@ -392,7 +415,8 @@ pub fn tile(a: &mut App) -> Option<Tile> {
 }
 
 /// Draws it: `p` its island (its ground is drawn by the dock), `r` the tile in it.
-pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: bool) {
+pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, lit: f32, pressed: bool) {
+    let hover = lit > 0.5;
     let grown = if pressed { 0.97 } else if t.offered && hover { 1.06 } else { 0.9 + 0.1 * t.t };
     if t.offered {
         // Here, let go.
@@ -400,8 +424,8 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
         c.rrect_line(p.x + 0.5, p.y + 0.5, p.w - 1.0, p.h - 1.0, draw::dock_island(p.w, p.h), theme::accent().alpha(if hover { 1.0 } else { 0.6 }), if hover { 1.6 } else { 1.0 });
     }
     c.with_transform(grown, r.cx(), r.cy(), 0.0, 0.0, |c| {
-        if t.open || (hover && !t.offered) {
-            c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), if t.open { theme::fill_sel() } else { theme::fill_hover() });
+        if t.open || (lit > 0.0 && !t.offered) {
+            c.rrect(r.x, r.y, r.w, r.h, draw::dock_round(r.w), if t.open { theme::fill_sel() } else { theme::fill_hover().alpha(lit) });
         }
         if t.count == 0 {
             c.icon(icon::SHELF, r.cx(), r.cy(), r.w * 0.5, if t.offered { theme::accent() } else { theme::text_2() }, 1.7);
@@ -413,17 +437,11 @@ pub fn draw_tile(c: &mut Canvas, p: R, r: R, t: &Tile, hover: bool, pressed: boo
             // One more behind it.
             c.with_rotation(9.0, b.cx(), b.cy(), |c| {
                 c.rrect(b.x, b.y, b.w, b.h, round::CHIP, theme::solid_sel());
+                c.outline(b, round::CHIP);
             });
         }
         picture(c, b, t.pic.as_ref(), round::CHIP);
-        // How many.
-        let n = if t.count > 99 { "99+".to_string() } else { t.count.to_string() };
-        let nt = Text::new(10.0, theme::on_accent()).w(700).num().center();
-        let w = (draw::measure(&n, &nt) + 8.0).max(15.0);
-        let q = R::new(r.right() - w - 1.0, r.bottom() - 16.0, w, 15.0);
-        c.rrect(q.x - 1.5, q.y - 1.5, q.w + 3.0, q.h + 3.0, 9.0, theme::solid());
-        c.rrect(q.x, q.y, q.w, q.h, 7.5, theme::accent());
-        c.text(&n, q.x - 2.0, q.y, q.w + 4.0, q.h, &nt);
+        count_badge(c, r, t.count);
     });
 }
 
@@ -437,6 +455,7 @@ fn picture(c: &mut Canvas, b: R, pic: Option<&(Arc<Image>, bool)>, radius: f32) 
         Some((img, false)) => c.image(img, b, 0.0, 1.0),
         None => {
             c.rrect(b.x, b.y, b.w, b.h, radius, theme::solid_sel());
+            c.outline(b, radius);
             c.icon(icon::PAGE, b.cx(), b.cy(), b.w * 0.5, theme::muted(), 1.6);
         }
     }
@@ -699,6 +718,7 @@ pub fn open() {
 
 /// Where the panel goes, for what it holds now.
 fn place(s: &mut Shelf) {
+    s.surf.go_to(&s.anchor.screen);
     let (w, h) = (s.surf.px(W), s.surf.px(s.height()));
     let (x, y) = s.anchor.place(w, h, s.surf.px(super::screens::GAP));
     s.origin = (x - s.surf.px(M), y - s.surf.px(M));
@@ -754,15 +774,15 @@ fn render(a: &mut App) {
         let k = if reduced { 1.0 } else { anim::grow(t) };
         c.with_transform(k, from.0, from.1, 0.0, 0.0, |c| {
             c.panel(M, M, W, h, draw::round::PANEL);
-            c.text("Shelf", M + 18.0, M + 11.0, 160.0, 20.0, &Text::new(13.5, theme::text()).w(600));
+            c.text("Shelf", M + 18.0, M + 11.0, 160.0, 20.0, &Text::strong());
             let line = if selected.is_empty() { holds(n) } else { format!("{} of {n} selected", selected.len()) };
-            c.text(&line, M + 18.0, M + 27.0, 200.0, 22.0, &Text::new(11.5, theme::muted()).num());
+            c.text(&line, M + 18.0, M + 27.0, 200.0, 22.0, &Text::caption().num());
             if n == 0 {
                 let y = M + HEAD;
                 c.icon(icon::SHELF, M + W / 2.0, y + 22.0, 26.0, theme::muted(), 1.6);
                 for (i, l) in ["Drag files or pictures onto the dock and let go here.", "Later, drag them out again wherever you need them."].iter().enumerate() {
                     let col = if i == 0 { theme::text() } else { theme::muted() };
-                    c.text(l, M + 4.0, y + 53.0 + i as f32 * 20.0, W - 8.0, 22.0, &Text::new(12.5, col).center());
+                    c.text(l, M + 4.0, y + 53.0 + i as f32 * 20.0, W - 8.0, 22.0, &Text::body().color(col).center());
                 }
                 return;
             }
@@ -796,7 +816,7 @@ fn render(a: &mut App) {
                 (0, n) => format!("Drag all {n} out from here"),
                 (k, _) => format!("Drag the {k} selected out from here"),
             };
-            c.text(&label, r.x, r.y, r.w, r.h, &Text::new(12.5, theme::text()).w(500).center());
+            c.text(&label, r.x, r.y, r.w, r.h, &Text::body().center());
             hits.push((r, Hit::All));
         });
     });
@@ -838,7 +858,7 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
         let whole = it.pic.as_ref().is_some_and(|p| p.1);
         picture(c, if whole { p } else { p.inset(6.0) }, it.pic.as_ref(), round::ROW);
     });
-    c.text(util::file_name(&it.path), r.x + 7.0, p.bottom() + 4.0, r.w - 14.0, 22.0, &Text::new(11.0, theme::text()).center());
+    c.text(util::file_name(&it.path), r.x + 7.0, p.bottom() + 4.0, r.w - 14.0, 22.0, &Text::caption().color(theme::text()).center());
     let shown = |r: R| {
         let y = r.y.max(list.y);
         R::new(r.x, y, r.w, (r.bottom().min(list.bottom()) - y).max(0.0))
@@ -848,6 +868,9 @@ fn cell(c: &mut Canvas, r: R, list: R, it: &Item, look: Look, hits: &mut Vec<(R,
         let x = R::new(b.right() - 22.0, b.y + 3.0, 19.0, 19.0);
         let hot = look.hover == Some(Hit::Remove(it.id));
         c.knob(x.cx(), x.cy(), 9.5, theme::solid_sel(), None);
+        if theme::contrast() {
+            c.knob(x.cx(), x.cy(), 9.5, theme::border(), Some(1.0));
+        }
         c.icon(icon::CLOSE, x.cx(), x.cy(), 11.0, if hot { theme::text() } else { theme::muted() }, 2.2);
         hits.push((shown(x), Hit::Remove(it.id)));
     }

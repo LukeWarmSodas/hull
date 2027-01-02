@@ -254,6 +254,7 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
         // One piece, the desktop there is now lit in it.
         let all = R::new((sw - n_d as f32 * dw) / 2.0 - 3.0, top, n_d as f32 * dw + 6.0, 36.0);
         c.rrect(all.x, all.y, all.w, all.h, round::CARD, theme::solid());
+        c.outline(all, round::CARD);
         for i in 0..n_d {
             let r = R::new(all.x + 3.0 + i as f32 * dw, top, dw, all.h);
             let on = i == cur_d;
@@ -261,11 +262,11 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             if on || hov {
                 c.rrect(r.x, r.y + 3.0, r.w, r.h - 6.0, round::CARD - 3.0, if on { theme::fill_sel().alpha(1.4) } else { theme::fill() });
             }
-            c.text(&format!("Desktop {}", i + 1), r.x, r.y + 8.0, r.w, 20.0, &Text::new(13.0, if on { theme::text() } else { theme::muted() }).w(if on { 600 } else { 500 }).center());
+            c.text(&format!("Desktop {}", i + 1), r.x, r.y + 8.0, r.w, 20.0, &Text::body().selected(on).color(if on { theme::text() } else { theme::muted() }).center());
             hits.push((r, Hit::Desktop(i)));
         }
         if items.is_empty() {
-            c.text("No windows open", 0.0, sh / 2.0 - 12.0, sw, 24.0, &Text::new(16.0, ON_DARK).center());
+            c.text("No windows open", 0.0, sh / 2.0 - 12.0, sw, 24.0, &Text::title().color(ON_DARK).center());
             return;
         }
         // The previews.
@@ -286,7 +287,9 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             let card = R::new(px_ - 8.0, py_ - HEAD, pw + 16.0, ph + HEAD + 8.0);
             c.rrect(card.x, card.y, card.w, card.h, round::CARD, if on || hov { theme::solid_sel() } else { theme::solid() });
             if on {
-                c.rrect_line(card.x, card.y, card.w, card.h, round::CARD, theme::accent(), 1.5);
+                c.rrect_line(card.x, card.y, card.w, card.h, round::CARD, theme::accent(), if theme::contrast() { 3.0 } else { 1.5 });
+            } else {
+                c.outline(card, round::CARD);
             }
             // Header: icon, title, and a close button on hover.
             let ir = R::new(card.x + 10.0, card.y + 8.0, 18.0, 18.0);
@@ -297,14 +300,14 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
             }
             let exe = t.exe.as_deref().map(util::file_name).unwrap_or("");
             let label = if t.title.is_empty() { exe.to_string() } else { t.title.clone() };
-            c.text(&label, ir.right() + 8.0, card.y + 8.0, card.w - 72.0, 20.0, &Text::new(12.5, theme::text()).w(500));
+            c.text(&label, ir.right() + 8.0, card.y + 8.0, card.w - 72.0, 20.0, &Text::body());
             // A finger rests on nothing: they all show.
             if hov || touched {
                 let xr = R::new(card.right() - 32.0, card.y + 5.0, 24.0, 24.0);
                 if hover == Some(Hit::Close(i)) {
-                    c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::DANGER.alpha(0.9));
+                    c.rrect(xr.x, xr.y, xr.w, xr.h, round::CHIP, theme::danger().alpha(0.9));
                 }
-                c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, theme::text(), 1.8);
+                c.icon(icon::CLOSE, xr.cx(), xr.cy(), 14.0, if theme::contrast() && hover == Some(Hit::Close(i)) { theme::on_danger() } else { theme::text() }, 1.8);
                 hits.push((super::touch::roomy(xr), Hit::Close(i)));
             }
             let pr = R::new(px_, py_, pw, ph);
@@ -316,14 +319,14 @@ fn paint(a: &mut App, part: Option<R>) -> bool {
                     Some(p) => c.picture(&p, pr.cx() - isz / 2.0, pr.cy() - isz / 2.0 - 8.0, isz, 0.8),
                     None => c.letter_tile(&t.title, R::new(pr.cx() - isz / 2.0, pr.cy() - isz / 2.0 - 8.0, isz, isz), 10.0),
                 }
-                c.text("Minimized", pr.x, pr.cy() + isz / 2.0, pr.w, 18.0, &Text::new(11.5, theme::muted()).center());
+                c.text("Minimized", pr.x, pr.cy() + isz / 2.0, pr.w, 18.0, &Text::caption().center());
             } else {
                 c.rrect(pr.x, pr.y, pr.w, pr.h, round::CHIP, theme::fill());
                 thumbs.push((i, pr));
             }
             hits.push((card, Hit::Card(i)));
         }
-        c.text(if touched { "Tap a window to switch   ·   Tap beside them to close" } else { "Click a window to switch   ·   Esc to close" }, 0.0, sh - 34.0, sw, 20.0, &Text::new(12.0, ON_DARK).center());
+        c.text(if touched { "Tap a window to switch   ·   Tap beside them to close" } else { "Click a window to switch   ·   Esc to close" }, 0.0, sh - 34.0, sw, 20.0, &Text::label().color(ON_DARK).center());
     };
     if let Some(p) = part {
         if !o.surf.patch(p, picture) {
@@ -456,9 +459,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                 (Some(Hit::Close(i)), _) | (Some(Hit::Card(i)), true) => close_window(i),
                 (Some(Hit::Card(i)), false) => pick(i),
                 (Some(Hit::Desktop(i)), _) => {
-                    let cur = with_app(|a| a.overview.desktops.1).unwrap_or(0);
                     close();
-                    crate::sys::desktops::switch(i as i32 - cur as i32);
+                    crate::sys::desktops::go(i);
                 }
                 (None, false) => leave(None),
                 _ => {}

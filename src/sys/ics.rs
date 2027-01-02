@@ -2,6 +2,7 @@
 //! events that repeat worked out. Times come out as minutes on the clock on the wall (see `when`). What is not understood is
 //! left out, never guessed. Pure, but for the time zones it is handed.
 
+use super::calls::{self, Call};
 use super::when::{self, DAY, civil, day_of, days_in, weekday};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +14,8 @@ pub struct Event {
     pub all_day: bool,
     /// Which calendar it is from (0: Hull's own).
     pub from: usize,
+    /// The video call it has.
+    pub call: Option<Call>,
 }
 
 /// A line's name, its parameters and its value.
@@ -261,6 +264,10 @@ fn repeats(r: &Rule, start: i64, end: i64) -> Vec<i64> {
     out
 }
 
+/// Where an event says how its video call is joined, the surest first: what Google and Outlook write for that alone, then
+/// its address, its place and what is said of it.
+const CALLS: [&str; 7] = ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-SKYPETEAMSMEETINGURL", "CONFERENCE", "URL", "LOCATION", "DESCRIPTION", "X-ALT-DESC"];
+
 /// The events of a calendar that are on between `from` and `to` (minutes).
 pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
     struct Raw {
@@ -278,6 +285,8 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
         /// It stands for one of the days another event with its name is on.
         instead: Option<Time>,
         off: bool,
+        /// Its video call, and how sure the line it was found in is of it (0: surest).
+        call: Option<(usize, Call)>,
     }
     let mut all: Vec<Raw> = Vec::new();
     let mut now: Option<Raw> = None;
@@ -290,7 +299,7 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
         match (l.name.as_str(), l.value.trim()) {
             ("BEGIN", "VEVENT") => {
                 (inner, started) = (0, false);
-                now = Some(Raw { uid: String::new(), title: String::new(), start: Time { at: 0, all_day: false, utc: false }, zone: None, end: None, length: None, rule: None, lost: false, not: vec![], also: vec![], instead: None, off: false });
+                now = Some(Raw { uid: String::new(), title: String::new(), start: Time { at: 0, all_day: false, utc: false }, zone: None, end: None, length: None, rule: None, lost: false, not: vec![], also: vec![], instead: None, off: false, call: None });
             }
             ("END", "VEVENT") => {
                 if let Some(e) = now.take().filter(|e| started && !e.lost) {
@@ -301,6 +310,12 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
             ("END", _) => inner -= 1,
             (name, v) if inner == 0 => {
                 let Some(e) = now.as_mut() else { continue };
+                if let Some(n) = CALLS.iter().position(|c| *c == name)
+                    && e.call.as_ref().is_none_or(|c| n < c.0)
+                    && let Some(c) = calls::find(&plain(v))
+                {
+                    e.call = Some((n, c));
+                }
                 match name {
                     "UID" => e.uid = v.to_string(),
                     "SUMMARY" => e.title = plain(v),
@@ -375,7 +390,7 @@ pub fn events(text: &str, from: i64, to: i64, zones: Zones) -> Vec<Event> {
             }
             let end = start + length;
             if start < to && (end > from || end == start && start >= from) {
-                out.push(Event { title: if e.title.is_empty() { "Event".into() } else { e.title.clone() }, start, end, all_day: e.start.all_day, from: 0 });
+                out.push(Event { title: if e.title.is_empty() { "Event".into() } else { e.title.clone() }, start, end, all_day: e.start.all_day, from: 0, call: e.call.as_ref().map(|c| c.1.clone()) });
             }
         }
     }
@@ -410,6 +425,24 @@ mod tests {
     fn on(body: &str, from: &str, to: &str) -> Vec<String> {
         let d = |s: &str| when::date(s).unwrap() * DAY;
         events(&cal(body), d(from), d(to), &zones).iter().map(|e| if e.all_day { when::stamp(e.start)[..10].to_string() } else { when::stamp(e.start) }).collect()
+    }
+
+    #[test]
+    fn a_video_call_is_found() {
+        let d = |s: &str| when::date(s).unwrap() * DAY;
+        let call = |body: &str| events(&cal(&format!("DTSTART:20261226T080000\n{body}")), d("2026-12-26"), d("2026-12-27"), &zones)[0].call.as_ref().map(|c| c.address().to_string());
+        let (meet, zoom) = ("https://meet.google.com/abc-defg-hij", "https://zoom.us/j/1?pwd=a");
+        assert_eq!(call("LOCATION:Room 4"), None);
+        assert_eq!(call("URL:https://example.com/j/1"), None, "any other link is not a call");
+        for l in ["LOCATION:", "URL;VALUE=URI:", "DESCRIPTION:Hello\\, all\\nJoin: ", "X-GOOGLE-CONFERENCE:"] {
+            assert_eq!(call(&format!("{l}{zoom}")).as_deref(), Some(zoom), "{l}");
+        }
+        assert_eq!(call("DESCRIPTION:Join at\\nhttps://zoom.us\n /j/1?pwd=a\\nor by phone").as_deref(), Some(zoom), "on two lines");
+        for (a, b) in [("DESCRIPTION", "X-GOOGLE-CONFERENCE"), ("DESCRIPTION", "LOCATION")] {
+            assert_eq!(call(&format!("{a}:{zoom}\n{b}:{meet}")).as_deref(), Some(meet));
+            assert_eq!(call(&format!("{b}:{meet}\n{a}:{zoom}")).as_deref(), Some(meet), "whichever comes first");
+        }
+        assert_eq!(call(&format!("BEGIN:VALARM\nDESCRIPTION:{zoom}\nEND:VALARM")), None, "an alarm's words are not the event's");
     }
 
     #[test]

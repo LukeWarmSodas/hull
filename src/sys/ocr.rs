@@ -1,4 +1,4 @@
-//! Reading the text on a part of the screen, with the text recognition that comes with Windows (`Windows.Media.Ocr`): on this
+//! Reading the text on a part of the screen or in a picture, with the text recognition that comes with Windows (`Windows.Media.Ocr`): on this
 //! PC, in the languages of the user that have it. The picture is only in memory.
 
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
@@ -6,6 +6,8 @@ use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::*;
+
+use super::image;
 
 /// Room around what is read: letters at the very side of a picture are missed.
 const ROOM: usize = 24;
@@ -48,18 +50,47 @@ fn with_room(w: usize, h: usize, px: &[u8]) -> (usize, usize, Vec<u8>) {
     (ww, hh, out)
 }
 
+/// What reads, and the longest side a picture may have for it.
+fn engine() -> Result<(OcrEngine, i32), String> {
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| "Windows has no text recognition for your languages".to_string())?;
+    Ok((engine, OcrEngine::MaxImageDimension().unwrap_or(2600) as i32 - ROOM as i32 * 2))
+}
+
+/// Letters of an ordinary size are read better at twice that: how many times as large something is read that is `long`. Pure.
+fn scale_for(long: i32, most: i32) -> i32 {
+    if long <= 2400 && long * 2 <= most { 2 } else { 1 }
+}
+
 /// The text on a part of the screen, line by line; empty when there is none. A worker thread, with COM.
 pub fn read(r: RECT) -> Result<String, String> {
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| "Windows has no text recognition for your languages".to_string())?;
-    let most = OcrEngine::MaxImageDimension().unwrap_or(2600) as i32 - ROOM as i32 * 2;
-    // Letters of an ordinary size are read better at twice that.
-    let long = (r.right - r.left).max(r.bottom - r.top);
-    let scale = if long <= 2400 && long * 2 <= most { 2 } else { 1 };
+    let (engine, most) = engine()?;
+    let scale = scale_for((r.right - r.left).max(r.bottom - r.top), most);
     let r = RECT { right: r.right.min(r.left + most), bottom: r.bottom.min(r.top + most), ..r };
     let (w, h, px) = grab(r, scale).ok_or("The screen could not be read")?;
+    recognise(&engine, w, h, &px)
+}
+
+/// The text in a picture file, in the same way.
+pub fn read_picture(file: &[u8]) -> Result<String, String> {
+    let (engine, most) = engine()?;
+    let img = image::size(file).and_then(|(w, h)| {
+        let long = w.max(h).min(most as u32) as i32;
+        image::decode_to(file, (long * scale_for(long, most)) as u32)
+    });
+    let img = img.ok_or("This picture could not be read")?;
+    let (w, h, px) = with_room(img.w as usize, img.h as usize, &on_white(&img.px));
+    recognise(&engine, w, h, &px)
+}
+
+/// Pixels that may be see-through, on white. Pure.
+fn on_white(px: &[u8]) -> Vec<u8> {
+    px.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 0].map(|v| v.saturating_add(255 - p[3]))).collect()
+}
+
+fn recognise(engine: &OcrEngine, w: usize, h: usize, px: &[u8]) -> Result<String, String> {
     let read = || -> windows::core::Result<Vec<String>> {
         let d = DataWriter::new()?;
-        d.WriteBytes(&px)?;
+        d.WriteBytes(px)?;
         let bmp = SoftwareBitmap::CreateCopyFromBuffer(&d.DetachBuffer()?, BitmapPixelFormat::Bgra8, w as i32, h as i32)?;
         engine.RecognizeAsync(&bmp)?.join()?.Lines()?.into_iter().map(|l| Ok(l.Text()?.to_string_lossy())).collect()
     };
@@ -73,6 +104,13 @@ pub fn read(r: RECT) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_pictures_are_read_larger() {
+        assert_eq!([(300, 10_000), (2400, 10_000), (2401, 10_000), (1500, 2552)].map(|(long, most)| scale_for(long, most)), [2, 2, 1, 1]);
+        // Solid, half see-through (its colours are premultiplied), and clear: white.
+        assert_eq!(on_white(&[1, 2, 3, 255, 0, 0, 100, 100, 0, 0, 0, 0]), [1, 2, 3, 0, 155, 155, 255, 155, 255, 255, 255, 255]);
+    }
 
     #[test]
     fn room_all_around() {

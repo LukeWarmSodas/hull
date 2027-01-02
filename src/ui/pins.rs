@@ -3,7 +3,8 @@
 //! A pin is a program's path, or a Store app's ID (`Microsoft.WindowsCalculator_8wekyb3d8bbwe!App`), kept in order in
 //! `[dock] pinned`. On the dock an app has one tile, whatever the number of its windows. Each pin keeps its place: it
 //! holds its open windows, and with none its tile starts the app. Apps that are not pinned follow, in the order they were
-//! opened (or dragged to).
+//! opened (or dragged to). With a tile for every window (`[dock] separate_windows`) an app's tiles stand side by side in
+//! the same place.
 
 use crate::sys::apps::{self, Entry, Target};
 use crate::sys::tasks::{self, Picture, Task, in_package};
@@ -36,6 +37,17 @@ pub fn arrange(pins: usize, windows: &[(Option<usize>, Option<String>)]) -> Vec<
     }
     out.extend(apps.into_iter().map(|(_, w)| Slot::Windows(w)));
     out
+}
+
+/// The same with a tile for every window: an app's stay side by side, where its one tile would be. Pure.
+pub fn apart(slots: Vec<Slot>) -> Vec<Slot> {
+    slots
+        .into_iter()
+        .flat_map(|s| match s {
+            Slot::Windows(w) => w.into_iter().map(|i| Slot::Windows(vec![i])).collect(),
+            pin => vec![pin],
+        })
+        .collect()
 }
 
 /// A site installed as an app by a browser, which has the browser's program and an ID of its own. Pure.
@@ -112,15 +124,20 @@ pub fn own_exe() -> String {
 
 /// An app's name: from "All apps" when it is listed there, else from its program's file name or its Store ID.
 pub fn name(pin: &str, index: &[Entry]) -> String {
-    let listed = index.iter().find(|e| {
-        e.is_app
-            && match &e.target {
-                Target::Packaged(id) => id.eq_ignore_ascii_case(pin),
-                Target::Path(p) => p.eq_ignore_ascii_case(pin),
-                Target::Shell(s) => s.eq_ignore_ascii_case(pin) || e.link.as_ref().is_some_and(|(prog, _)| prog.eq_ignore_ascii_case(pin)),
-            }
-    });
-    if let Some(e) = listed {
+    let explorer = util::file_name(pin).eq_ignore_ascii_case("explorer.exe");
+    let starts = |e: &Entry, plain: bool| e.link.as_ref().is_some_and(|(prog, args)| prog.eq_ignore_ascii_case(pin) && args.is_empty() == plain);
+    let of = |plain: bool| {
+        index.iter().find(|e| {
+            e.is_app
+                && match &e.target {
+                    Target::Packaged(id) => id.eq_ignore_ascii_case(pin),
+                    Target::Path(p) => p.eq_ignore_ascii_case(pin),
+                    Target::Shell(s) => s.eq_ignore_ascii_case(pin) || explorer && s == crate::sys::jumplist::EXPLORER || starts(e, plain),
+                }
+        })
+    };
+    // Started with arguments it may be something else: a folder some program put into Start opens in Explorer.
+    if let Some(e) = of(true).or_else(|| if explorer { None } else { of(false) }) {
         return e.name.clone();
     }
     fallback_name(pin)
@@ -197,6 +214,24 @@ mod tests {
         assert_eq!(arrange(2, &w), vec![Slot::Windows(vec![0, 2]), Slot::Pin(1), Slot::Windows(vec![1, 4]), Slot::Windows(vec![3])]);
         assert_eq!(arrange(0, &[of(None, ""), of(None, "")]), vec![Slot::Windows(vec![0]), Slot::Windows(vec![1])], "not known: apart");
         assert_eq!(arrange(1, &[]), vec![Slot::Pin(0)]);
+        // A tile for every window: each app's together, and a pin without windows still starts its app.
+        assert_eq!(apart(arrange(2, &w)), vec![Slot::Windows(vec![0]), Slot::Windows(vec![2]), Slot::Pin(1), Slot::Windows(vec![1]), Slot::Windows(vec![4]), Slot::Windows(vec![3])]);
+    }
+
+    #[test]
+    fn a_shortcut_with_arguments_does_not_name_its_program() {
+        let app = |name: &str, target: &str, program: &str, args: &str| Entry { name: name.into(), target: apps::classify(target), is_app: true, link: (!program.is_empty()).then(|| (program.into(), args.into())) };
+        let index = [
+            app("Sample folder", "Samples", r"C:\Windows\explorer.exe", r"C:\Samples"),
+            app("File Explorer", "Microsoft.Windows.Explorer", "", ""),
+            app("A site", "Chrome._crx_a", r"C:\chrome.exe", "--app-id=a"),
+            app("Browser", "Chrome", r"C:\chrome.exe", ""),
+            app("Chat", "Chat", r"C:\chat.exe", "--start"),
+        ];
+        assert_eq!(name(r"c:\windows\explorer.exe", &index), "File Explorer");
+        assert_eq!(name(r"c:\windows\explorer.exe", &index[..1]), "Explorer");
+        assert_eq!(name(r"C:\chrome.exe", &index), "Browser");
+        assert_eq!(name(r"C:\chat.exe", &index), "Chat", "better than nothing");
     }
 
     #[test]

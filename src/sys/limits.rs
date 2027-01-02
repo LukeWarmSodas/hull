@@ -5,8 +5,13 @@
 //!   that is answered without a model: nothing of the plan is used.
 //! - **Codex** writes them into its sessions (`~/.codex/sessions`, a line for each count of tokens); the newest is read. Its
 //!   account is only in the file with its keys, which stays closed.
+//! - **Antigravity**'s command line tool (`agy`) hands them to its status line too: `hull limits antigravity` writes them
+//!   down. They come with its answers only; it is not asked.
 //! - **Anything else**: a file in `%LOCALAPPDATA%\Hull\limits` like
 //!   `{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": 1798761600}]}`.
+//!
+//! How long a limit runs comes with it (Claude Code's and Codex's) or stands in its file as `"minutes"`; only then can Hull say
+//! whether it will last.
 //!
 //! Two accounts of one program each have a folder of their own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
 
@@ -14,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::json::J;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     /// "5 h", "7 d", or what its file calls it.
     pub label: String,
@@ -22,6 +27,32 @@ pub struct Window {
     pub used: f32,
     /// When it starts over, in seconds since 1970.
     pub resets: Option<i64>,
+    /// From one start to the next, in seconds (None: not known).
+    pub length: Option<i64>,
+    /// When the program said how much is used.
+    pub told: Option<i64>,
+}
+
+impl Window {
+    /// How much of its time is over, 0 to 1. None: it does not say, or has not begun. Pure.
+    pub fn gone(&self, now: i64) -> Option<f32> {
+        let (end, long) = (self.resets?, self.length.filter(|l| *l > 0)?);
+        (now < end).then(|| ((now - (end - long)) as f32 / long as f32).clamp(0.0, 1.0))
+    }
+
+    /// In how many seconds it is used up, if it goes on being used as it was so far. None: it lasts until it starts over, or
+    /// nobody can say: just begun, used up already, or the numbers are too old to go by. Pure.
+    pub fn runs_out(&self, now: i64) -> Option<i64> {
+        /// Before this part of its time is over a few questions say nothing; and numbers older than that are old.
+        const PART: i64 = 20;
+        let (end, long, told) = (self.resets?, self.length.filter(|l| *l > 0)?, self.told?);
+        let went = told.min(now) - (end - long);
+        if now >= end || went < long / PART || now - told > long / PART || self.used <= 0.0 || self.used >= 1.0 {
+            return None;
+        }
+        let at = end - long + (went as f64 / self.used as f64).round() as i64;
+        (at < end).then(|| (at - now).max(0))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,6 +103,11 @@ impl Account {
         }
     }
 
+    /// The limit that is used up first, and in how many seconds (None: all last as far as anybody can say). Pure.
+    pub fn runs_out(&self, now: i64) -> Option<(&Window, i64)> {
+        self.windows.iter().filter_map(|w| Some((w, w.runs_out(now)?))).min_by_key(|w| w.1)
+    }
+
     /// "5 h 17%, 7 d 90%".
     pub fn said(&self) -> String {
         self.windows.iter().map(|w| format!("{} {:.0}%", w.label, w.used * 100.0).trim_start().to_string()).collect::<Vec<_>>().join(", ")
@@ -112,17 +148,25 @@ fn length(minutes: f64) -> String {
 /// A limit that has started over since is unused. Pure.
 fn window(label: String, percent: f64, resets: Option<i64>, now: i64) -> Window {
     let over = resets.is_some_and(|r| r <= now);
-    Window { label, used: if over { 0.0 } else { (percent / 100.0).clamp(0.0, 1.0) as f32 }, resets: resets.filter(|_| !over) }
+    Window { label, used: if over { 0.0 } else { (percent / 100.0).clamp(0.0, 1.0) as f32 }, resets: resets.filter(|_| !over), ..Default::default() }
+}
+
+/// What Claude Code calls its limits, how Hull does, and how long they run.
+const CLAUDE: [(&str, &str, Option<i64>); 3] = [("five_hour", "5 h", Some(5 * 3600)), ("seven_day", "7 d", Some(7 * 86_400)), ("spend_limit", "Spend", None)];
+
+/// Limits written down before Hull knew how long they run. Pure.
+fn claude_length(label: &str) -> Option<i64> {
+    CLAUDE.iter().find(|c| c.1 == label)?.2
 }
 
 /// What Claude Code gives its status line. Pure.
 pub fn claude(j: &J, now: i64) -> Option<Account> {
     let r = j.get("rate_limits")?;
-    let windows: Vec<Window> = [("five_hour", "5 h"), ("seven_day", "7 d"), ("spend_limit", "Spend")]
+    let windows: Vec<Window> = CLAUDE
         .iter()
-        .filter_map(|(k, label)| {
+        .filter_map(|(k, label, length)| {
             let w = r.get(k)?;
-            Some(window(label.to_string(), w.get("used_percentage")?.num()?, w.get("resets_at").and_then(J::num).map(|n| n as i64), now))
+            Some(Window { length: *length, ..window(label.to_string(), w.get("used_percentage")?.num()?, w.get("resets_at").and_then(J::num).map(|n| n as i64), now) })
         })
         .collect();
     (!windows.is_empty()).then(|| Account { id: "claude.json".into(), name: "Claude".into(), windows, ..Default::default() })
@@ -133,8 +177,10 @@ fn codex(text: &str, written: i64, now: i64) -> Option<Account> {
     let j = text.lines().rev().filter(|l| l.contains("\"rate_limits\"")).find_map(|l| {
         let j = J::parse(l)?;
         let r = j.get("payload").and_then(|p| p.get("rate_limits")).or_else(|| j.get("rate_limits"))?.clone();
-        (r.get("primary").is_some() || r.get("secondary").is_some()).then_some(r)
+        let at = j.get("timestamp").and_then(J::str).and_then(moment);
+        (r.get("primary").is_some() || r.get("secondary").is_some()).then_some((r, at))
     })?;
+    let (j, at) = j;
     let windows: Vec<Window> = ["primary", "secondary"]
         .iter()
         .filter_map(|k| {
@@ -142,7 +188,8 @@ fn codex(text: &str, written: i64, now: i64) -> Option<Account> {
             let n = |k: &str| w.get(k).and_then(J::num);
             // Older versions said in how long, not when.
             let resets = n("resets_at").map(|t| t as i64).or_else(|| n("resets_in_seconds").map(|s| written + s as i64));
-            Some(window(length(n("window_minutes").unwrap_or(300.0)), n("used_percent")?, resets, now))
+            let long = n("window_minutes");
+            Some(Window { length: long.map(|m| m as i64 * 60), told: Some(at.unwrap_or(written)), ..window(length(long.unwrap_or(300.0)), n("used_percent")?, resets, now) })
         })
         .collect();
     let plan = j.get("plan_type").and_then(J::str).map(|p| plan_name(p, "")).unwrap_or_default();
@@ -162,7 +209,9 @@ fn own(id: &str, j: &J, now: i64) -> Option<Account> {
                 _ => used,
             };
             let resets = w.get("resets_at").and_then(|r| r.num().map(|n| n as i64).or_else(|| super::when::date(r.str()?).map(|d| d * 86_400)));
-            Some(window(w.get("label").and_then(J::str).unwrap_or("").to_string(), percent, resets, now))
+            let label = w.get("label").and_then(J::str).unwrap_or("").to_string();
+            let long = w.get("minutes").and_then(J::num).map(|m| (m * 60.0) as i64).or_else(|| claude_length(&label).filter(|_| is_claude(id)));
+            Some(Window { length: long, ..window(label, percent, resets, now) })
         })
         .collect();
     let s = |k: &str| j.get(k).and_then(J::str).unwrap_or("").to_string();
@@ -171,18 +220,56 @@ fn own(id: &str, j: &J, now: i64) -> Option<Account> {
 }
 
 fn to_json(a: &Account) -> J {
-    let w = a.windows.iter().map(|w| J::obj([("label", J::s(&w.label)), ("used", J::N((w.used as f64 * 1000.0).round() / 10.0)), ("resets_at", J::opt(w.resets, |r| J::N(r as f64)))])).collect();
+    let w = a.windows.iter().map(|w| J::obj([("label", J::s(&w.label)), ("used", J::N((w.used as f64 * 1000.0).round() / 10.0)), ("resets_at", J::opt(w.resets, |r| J::N(r as f64))), ("minutes", J::opt(w.length, |l| J::N((l / 60) as f64)))])).collect();
     J::obj([("name", J::s(&a.name)), ("email", J::s(&a.email)), ("plan", J::s(&a.plan)), ("windows", J::A(w))])
 }
 
-/// The file of a Claude account: one for each address, which is not in its name. Pure.
+/// What Antigravity gives its status line: how much is left in each of its buckets ("gemini-weekly"), and whose it is. Pure.
+pub fn antigravity(j: &J, now: i64) -> Option<Account> {
+    let Some(J::O(buckets)) = j.get("quota") else { return None };
+    let windows: Vec<Window> = buckets
+        .iter()
+        .filter(|(_, b)| !matches!(b.get("disabled"), Some(J::B(true))))
+        .filter_map(|(id, b)| {
+            // One that says only an amount does not say of how much.
+            let left = b.get("remaining_fraction")?.num()?;
+            let at = b.get("reset_time").and_then(J::str).and_then(moment).or_else(|| b.get("reset_in_seconds")?.num().map(|s| now + s as i64));
+            // A time before 1970 stands for none.
+            Some(window(bucket_name(id), (1.0 - left) * 100.0, at.filter(|t| *t > 0), now))
+        })
+        .collect();
+    let s = |k: &str| j.get(k).and_then(J::str).unwrap_or("").trim().to_string();
+    let email = s("email");
+    (!windows.is_empty()).then(|| Account { id: file_for("antigravity", &email), name: "Antigravity".into(), plan: s("plan_tier"), email, windows })
+}
+
+/// "gemini-weekly" → "Gemini 7 d": whose models, and how long. Pure.
+fn bucket_name(id: &str) -> String {
+    let id = id.replace('_', "-").to_lowercase();
+    let (group, long) = [("weekly", "7 d"), ("7d", "7 d"), ("five-hour", "5 h"), ("5-hour", "5 h"), ("5h", "5 h"), ("daily", "24 h")]
+        .into_iter()
+        .find_map(|(end, long)| Some((id.strip_suffix(end)?, long)))
+        .unwrap_or((&id, ""));
+    let word = |w: &str| {
+        let mut c = w.chars();
+        if w == "gpt" { "GPT".into() } else { c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+    };
+    group.split('-').filter(|w| !w.is_empty()).map(word).chain((!long.is_empty()).then(|| long.to_string())).collect::<Vec<_>>().join(" ")
+}
+
+/// The file of a Claude account.
 fn claude_file(email: &str) -> String {
+    file_for("claude", email)
+}
+
+/// The file of an account: one for each address, which is not in its name. Pure.
+fn file_for(program: &str, email: &str) -> String {
     if email.is_empty() {
-        return "claude.json".into();
+        return format!("{program}.json");
     }
     // FNV-1a: the same in every version of Hull, which the standard library's is not.
     let h = email.trim().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    format!("claude-{:08x}.json", h as u32)
+    format!("{program}-{:08x}.json", h as u32)
 }
 
 /// Whose limits these are: whoever is signed in to Claude Code in the folder now.
@@ -192,7 +279,7 @@ pub fn signed(mut a: Account, folder: &Path) -> Account {
     a
 }
 
-/// Writes an account down (`hull limits claude`), if it says something new.
+/// Writes an account down (`hull limits claude`). The file's time says when it was told, also when it says nothing new.
 pub fn keep(a: &Account) -> std::io::Result<()> {
     // Before Hull told accounts apart there was one file.
     if a.id != "claude.json" {
@@ -201,7 +288,7 @@ pub fn keep(a: &Account) -> std::io::Result<()> {
     let p = folder().join(&a.id);
     let text = to_json(a).to_string();
     if std::fs::read_to_string(&p).is_ok_and(|t| t == text) {
-        return Ok(());
+        return std::fs::File::options().write(true).open(&p)?.set_modified(std::time::SystemTime::now());
     }
     std::fs::create_dir_all(folder())?;
     // Several sessions may write at once.
@@ -210,7 +297,7 @@ pub fn keep(a: &Account) -> std::io::Result<()> {
     std::fs::rename(&new, p)
 }
 
-/// How Claude Code is set up: whether Hull is its status line, which is where it says its limits.
+/// How Claude Code or Antigravity is set up: whether Hull is its status line, which is where it says its limits.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Link {
     /// It is not on this PC.
@@ -236,7 +323,13 @@ fn codex_folder() -> PathBuf {
     std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".codex"))
 }
 
-pub fn claude_settings(folder: &Path) -> PathBuf {
+/// The folder of Antigravity's command line tool.
+fn antigravity_folder() -> PathBuf {
+    home().join(".gemini").join("antigravity-cli")
+}
+
+/// The settings of Claude Code or Antigravity, in its folder.
+pub fn settings_file(folder: &Path) -> PathBuf {
     folder.join("settings.json")
 }
 
@@ -257,40 +350,62 @@ fn whose(j: &J) -> (String, String) {
 }
 
 /// What its settings (None: there is no file) say of the status line. Pure.
-fn link_in(text: Option<&str>) -> Link {
+fn link_in(text: Option<&str>, tool: Tool) -> Link {
     let Some(t) = text.map(|t| t.trim_start_matches('\u{feff}')).filter(|t| !t.trim().is_empty()) else { return Link::Can };
     match J::parse(t) {
         Some(j @ J::O(_)) => match j.get("statusLine") {
             None => Link::Can,
-            Some(l) if l.get("command").and_then(J::str).is_some_and(|c| c.contains("limits claude")) => Link::Ours,
+            Some(l) if l.get("command").and_then(J::str).is_some_and(|c| c.contains(tool.word())) => Link::Ours,
             Some(_) => Link::Other,
         },
         _ => Link::Other,
     }
 }
 
-fn settings_text(p: &Path) -> Result<Option<String>, String> {
+fn settings_text(p: &Path, tool: Tool) -> Result<Option<String>, String> {
     match std::fs::read_to_string(p) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("Claude's settings could not be read ({e})")),
+        Err(e) => Err(format!("{}'s settings could not be read ({e})", tool.name())),
     }
 }
 
-fn link(folder: &Path) -> Link {
+fn link(folder: &Path, tool: Tool) -> Link {
     if !folder.is_dir() {
         return Link::Missing;
     }
-    settings_text(&claude_settings(folder)).map_or(Link::Other, |t| link_in(t.as_deref()))
+    settings_text(&settings_file(folder), tool).map_or(Link::Other, |t| link_in(t.as_deref(), tool))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
     Claude,
     Codex,
+    Antigravity,
 }
 
-/// Claude Code or Codex in a folder of this PC.
+impl Tool {
+    /// As its accounts go by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Claude => "Claude",
+            Tool::Codex => "Codex",
+            Tool::Antigravity => "Antigravity",
+        }
+    }
+
+    /// As what is run in a terminal goes by.
+    pub fn program(self) -> &'static str {
+        if self == Tool::Claude { "Claude Code" } else { self.name() }
+    }
+
+    /// What Hull's status line for it runs.
+    fn word(self) -> &'static str {
+        if self == Tool::Antigravity { "limits antigravity" } else { "limits claude" }
+    }
+}
+
+/// Claude Code, Codex or Antigravity in a folder of this PC.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub tool: Tool,
@@ -310,7 +425,7 @@ impl Place {
     }
 
     pub fn name(&self) -> &'static str {
-        if self.tool == Tool::Claude { "Claude" } else { "Codex" }
+        self.tool.name()
     }
 
     /// Whose it is, or the folder that tells it from the usual one.
@@ -323,6 +438,10 @@ impl Place {
 
 /// Which program a folder is of, by the files it has. None: neither.
 pub fn tool_of(folder: &Path) -> Option<Tool> {
+    // Antigravity's is found by itself: it has one.
+    if folder == antigravity_folder() {
+        return None;
+    }
     let has = |n: &str| folder.join(n).exists();
     if has(".claude.json") || has("settings.json") || has("projects") {
         Some(Tool::Claude)
@@ -333,7 +452,7 @@ pub fn tool_of(folder: &Path) -> Option<Tool> {
     }
 }
 
-/// Every folder of Claude Code and Codex: the usual ones, those beside them (`.claude-work`), and the chosen ones.
+/// Every folder of Claude Code, Codex and Antigravity: the usual ones, those beside them (`.claude-work`), and the chosen ones.
 pub fn places(c: &Choice) -> Vec<Place> {
     let (claude, codex) = (claude_folder(), codex_folder());
     let mut beside: Vec<PathBuf> = std::fs::read_dir(home())
@@ -350,6 +469,7 @@ pub fn places(c: &Choice) -> Vec<Place> {
     let mut all: Vec<(Tool, PathBuf, bool)> = Vec::new();
     all.extend(claude.is_dir().then(|| (Tool::Claude, claude.clone(), true)));
     all.extend(codex.is_dir().then(|| (Tool::Codex, codex.clone(), true)));
+    all.extend(Some(antigravity_folder()).filter(|p| p.is_dir()).map(|p| (Tool::Antigravity, p, true)));
     for p in beside.into_iter().chain(c.folders.iter().map(PathBuf::from)).filter(|p| p.is_dir()) {
         if !all.iter().any(|a| a.1 == p) {
             all.extend(tool_of(&p).map(|t| (t, p, false)));
@@ -358,10 +478,11 @@ pub fn places(c: &Choice) -> Vec<Place> {
     all.into_iter()
         .map(|(tool, folder, usual)| {
             let mut p = Place { tool, email: String::new(), link: Link::Can, folder, usual };
-            if tool == Tool::Claude {
-                (p.email, p.link) = (signed_in(&p.folder).0, link(&p.folder));
-            } else if codex_shown(&p.id(), c) {
-                p.link = Link::Ours;
+            match tool {
+                Tool::Claude => (p.email, p.link) = (signed_in(&p.folder).0, link(&p.folder, tool)),
+                Tool::Antigravity => p.link = link(&p.folder, tool),
+                Tool::Codex if codex_shown(&p.id(), c) => p.link = Link::Ours,
+                Tool::Codex => {}
             }
             p
         })
@@ -373,14 +494,17 @@ fn codex_shown(id: &str, c: &Choice) -> bool {
     if id == CODEX { !c.off.iter().any(|o| o == CODEX) } else { c.folders.iter().any(|f| f == id) }
 }
 
-/// Hull's status line as it stands in the settings of Claude Code.
-pub fn status_line() -> String {
+/// Hull's status line as it stands in the settings of Claude Code or Antigravity.
+pub fn status_line(tool: Tool) -> String {
     let exe = std::env::current_exe().unwrap_or_default().with_file_name("hull.com");
-    // Claude Code runs it in Git Bash or PowerShell: whole slashes, and no spaces to quote, are read alike by both.
+    // Claude Code runs it in Git Bash or PowerShell, Antigravity with cmd: whole slashes, and no spaces to quote, are read
+    // alike by all of them.
     let short = if exe.to_string_lossy().contains(' ') { short_path(&exe) } else { None };
     let p = short.unwrap_or_else(|| exe.to_string_lossy().into_owned()).replace('\\', "/");
     let p = if p.contains(' ') { format!("\"{p}\"") } else { p };
-    let line = J::obj([("type", J::s("command")), ("command", J::s(format!("{p} limits claude")))]);
+    let (kind, command) = (("type", J::s("command")), ("command", J::s(format!("{p} {}", tool.word()))));
+    // Antigravity has a line of its own, which another one would take the place of.
+    let line = if tool == Tool::Antigravity { J::obj([kind, command, ("stack_with_default", J::B(true))]) } else { J::obj([kind, command]) };
     format!("\"statusLine\": {line}")
 }
 
@@ -393,18 +517,18 @@ fn short_path(p: &Path) -> Option<String> {
 
 /// The settings with the status line put in first; everything else stays as it is written. None: not without breaking them.
 /// Pure.
-fn with_line(text: Option<&str>, line: &str) -> Option<String> {
+fn with_line(text: Option<&str>, line: &str, tool: Tool) -> Option<String> {
     let t = text.unwrap_or("");
     if t.trim_start_matches('\u{feff}').trim().is_empty() {
         return Some(format!("{{\n  {line}\n}}\n"));
     }
-    if link_in(Some(t)) != Link::Can {
+    if link_in(Some(t), tool) != Link::Can {
         return None;
     }
     let (before, after) = t.split_at(t.find('{')? + 1);
     let comma = if after.trim_start().starts_with('}') { "\n" } else { "," };
     let new = format!("{before}\n  {line}{comma}{after}");
-    (link_in(Some(&new)) == Link::Ours).then_some(new)
+    (link_in(Some(&new), tool) == Link::Ours).then_some(new)
 }
 
 /// Where the value under a name of the outermost object is: from the name's quote to the value's end. Pure.
@@ -446,8 +570,8 @@ fn span_of(t: &str, key: &str) -> Option<(usize, usize)> {
 }
 
 /// The settings without Hull's status line; everything else stays as it is written. None: not without breaking them. Pure.
-fn without_line(t: &str) -> Option<String> {
-    if link_in(Some(t)) != Link::Ours {
+fn without_line(t: &str, tool: Tool) -> Option<String> {
+    if link_in(Some(t), tool) != Link::Ours {
         return None;
     }
     let (from, to) = span_of(t, "statusLine")?;
@@ -464,41 +588,47 @@ fn without_line(t: &str) -> Option<String> {
         }
         _ => None,
     };
-    (link_in(Some(&new)) == Link::Can && rest(&new) == rest(t)).then_some(new)
+    (link_in(Some(&new), tool) == Link::Can && rest(&new) == rest(t)).then_some(new)
 }
 
-fn write_settings(p: &Path, text: &str) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("Claude's settings could not be written ({e})");
+fn write_settings(p: &Path, text: &str, tool: Tool) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}'s settings could not be written ({e})", tool.name());
     let tmp = p.with_file_name("settings.json.hull-new");
     std::fs::write(&tmp, text).map_err(failed)?;
     std::fs::rename(&tmp, p).map_err(failed)
 }
 
-/// Makes Hull the status line of the Claude Code in a folder. Its settings as they were stay beside them.
-pub fn connect(folder: &Path) -> Result<(), String> {
-    let p = claude_settings(folder);
-    let old = settings_text(&p)?;
-    let new = with_line(old.as_deref(), &status_line()).ok_or("Claude's settings could not be changed")?;
+/// Makes Hull the status line of the Claude Code or the Antigravity in a folder. Its settings as they were stay beside them.
+pub fn connect(folder: &Path, tool: Tool) -> Result<(), String> {
+    let p = settings_file(folder);
+    let old = settings_text(&p, tool)?;
+    let new = with_line(old.as_deref(), &status_line(tool), tool).ok_or_else(|| format!("{}'s settings could not be changed", tool.name()))?;
     if old.is_some() {
-        std::fs::copy(&p, p.with_file_name("settings.json.before-hull")).map_err(|e| format!("Claude's settings could not be written ({e})"))?;
+        std::fs::copy(&p, p.with_file_name("settings.json.before-hull")).map_err(|e| format!("{}'s settings could not be written ({e})", tool.name()))?;
     }
-    write_settings(&p, &new)
+    write_settings(&p, &new, tool)
 }
 
 /// Takes Hull's status line out again. One that is not there, or another one, is left as it is.
-pub fn disconnect(folder: &Path) -> Result<(), String> {
-    let p = claude_settings(folder);
-    match settings_text(&p)? {
-        Some(t) if link_in(Some(&t)) == Link::Ours => write_settings(&p, &without_line(&t).ok_or("Claude's settings could not be changed")?),
+pub fn disconnect(folder: &Path, tool: Tool) -> Result<(), String> {
+    let p = settings_file(folder);
+    match settings_text(&p, tool)? {
+        Some(t) if link_in(Some(&t), tool) == Link::Ours => write_settings(&p, &without_line(&t, tool).ok_or_else(|| format!("{}'s settings could not be changed", tool.name()))?, tool),
         _ => Ok(()),
     }
 }
 
-/// Takes a Claude account away: what was written down for it, and Hull's status line where it is the one signed in, or
-/// it would be back with the next answer.
-pub fn forget_claude(a: &Account, c: &Choice) -> Result<(), String> {
-    for p in places(c).iter().filter(|p| p.tool == Tool::Claude && p.email.eq_ignore_ascii_case(&a.email)) {
-        disconnect(&p.folder)?;
+/// Takes an account Hull wrote down away: its file, and Hull's status line where it is the one signed in, or it would be
+/// back with the next answer.
+pub fn forget_written(a: &Account, c: &Choice) -> Result<(), String> {
+    let signed_in = |p: &Place| match p.tool {
+        Tool::Claude => is_claude(&a.id) && p.email.eq_ignore_ascii_case(&a.email),
+        // It does not say who that is: whoever it told of last.
+        Tool::Antigravity => is_antigravity(&a.id) && last_told(&folder(), is_antigravity).as_deref() == Some(a.id.as_str()),
+        Tool::Codex => false,
+    };
+    for p in places(c).iter().filter(|p| signed_in(p)) {
+        disconnect(&p.folder, p.tool)?;
     }
     match std::fs::remove_file(folder().join(&a.id)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("It could not be deleted ({e})")),
@@ -506,9 +636,25 @@ pub fn forget_claude(a: &Account, c: &Choice) -> Result<(), String> {
     }
 }
 
+/// The file written last of those that are `of` a program.
+fn last_told(folder: &Path, of: fn(&str) -> bool) -> Option<String> {
+    let files = std::fs::read_dir(folder).ok()?.flatten().map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.file_name().to_string_lossy().into_owned()));
+    files.filter(|f| of(&f.1)).max().map(|f| f.1)
+}
+
 /// Whether Hull wrote it down for Claude Code, and did not find it in a file of another program. Pure.
 pub fn is_claude(id: &str) -> bool {
-    id == "claude.json" || id.strip_prefix("claude-").and_then(|r| r.strip_suffix(".json")).is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    written_for("claude", id)
+}
+
+/// The same for Antigravity. Pure.
+pub fn is_antigravity(id: &str) -> bool {
+    written_for("antigravity", id)
+}
+
+fn written_for(program: &str, id: &str) -> bool {
+    let Some(rest) = id.strip_prefix(program) else { return false };
+    rest == ".json" || rest.strip_prefix('-').and_then(|r| r.strip_suffix(".json")).is_some_and(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// A file to fill in for any other program: it shows at once. Its path.
@@ -555,6 +701,11 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// When a file was written, in seconds since 1970.
+fn written(p: &Path) -> Option<i64> {
+    Some(std::fs::metadata(p).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
+}
+
 /// Every account there is something about: by company, those of one beside each other.
 pub fn read(c: &Choice) -> Vec<Account> {
     let now = unix_now();
@@ -566,7 +717,9 @@ pub fn read(c: &Choice) -> Vec<Account> {
         if c.off.contains(&id) {
             continue;
         }
-        let a = std::fs::read_to_string(&p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&id, &j, now));
+        let mut a = std::fs::read_to_string(&p).ok().filter(|t| t.len() < 1 << 20).and_then(|t| J::parse(&t)).and_then(|j| own(&id, &j, now));
+        let written = written(&p);
+        a.iter_mut().flat_map(|a| &mut a.windows).for_each(|w| w.told = written);
         // Written before Hull told accounts apart: it is of whoever is signed in.
         out.extend(a.map(|a| if id == "claude.json" { signed(a, &claude_folder()) } else { a }).inspect(|a| {
             if a.id != id {
@@ -606,11 +759,11 @@ fn answer(line: &str, now: i64) -> Option<Result<Vec<Window>, String>> {
     let j = J::parse(line)?;
     let r = j.get("response").filter(|_| j.get("type").and_then(J::str) == Some("control_response"))?;
     let limits = r.get("response").and_then(|r| r.get("rate_limits"));
-    let v: Vec<Window> = [("five_hour", "5 h"), ("seven_day", "7 d")]
+    let v: Vec<Window> = CLAUDE[..2]
         .iter()
-        .filter_map(|(k, label)| {
+        .filter_map(|(k, label, length)| {
             let w = limits?.get(k)?;
-            Some(window(label.to_string(), w.get("utilization")?.num()?, w.get("resets_at").and_then(J::str).and_then(moment), now))
+            Some(Window { length: *length, ..window(label.to_string(), w.get("utilization")?.num()?, w.get("resets_at").and_then(J::str).and_then(moment), now) })
         })
         .collect();
     Some(if v.is_empty() { Err("Claude Code told no limits".into()) } else { Ok(v) })
@@ -685,6 +838,43 @@ pub fn refresh(c: &Choice) -> Result<(), String> {
     r
 }
 
+/// Which limits somebody was told of: that one is nearly used up, and that it is back, each once.
+#[derive(Debug, Default)]
+pub struct Watch(Vec<(String, bool)>);
+
+/// A limit to speak of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    /// Its account's and its own place in what was read.
+    pub at: (usize, usize),
+    /// Nearly used up; else it can be used again.
+    pub nearly: bool,
+}
+
+impl Watch {
+    /// What to say now that these were read. How things stand when a limit is first seen is no news. Pure.
+    pub fn hear(&mut self, all: &[Account]) -> Vec<Word> {
+        /// Nearly used up from here on, and back only well below it: a number that goes to and fro is told of once.
+        const NEARLY: f32 = 0.9;
+        const BACK: f32 = 0.5;
+        let mut out = Vec::new();
+        for (a, x) in all.iter().enumerate() {
+            for (i, w) in x.windows.iter().enumerate() {
+                let key = format!("{}\n{}", x.id, w.label);
+                match self.0.iter_mut().find(|k| k.0 == key) {
+                    None => self.0.push((key, w.used >= NEARLY)),
+                    Some((_, nearly)) if !*nearly && w.used >= NEARLY || *nearly && w.used < BACK => {
+                        *nearly = !*nearly;
+                        out.push(Word { at: (a, i), nearly: *nearly });
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        out
+    }
+}
+
 /// What agents tell: `hull agent` reads it from their hooks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Told {
@@ -743,40 +933,40 @@ mod tests {
 
     #[test]
     fn claude_code_is_connected_without_touching_the_rest() {
-        let line = status_line();
+        let line = status_line(Tool::Claude);
         // Built in a folder with a space in its name, the program's path stands in quotes.
         let bare = line.replace("\\\"", "");
         assert!(bare.ends_with("hull.com limits claude\"}") && !bare.contains('\\'), "{line}");
         for old in [None, Some(""), Some("{}"), Some("{ }"), Some("{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n"), Some("\u{feff}{\"a\":1}")] {
-            assert_eq!(link_in(old), Link::Can);
-            let new = with_line(old, &line).unwrap();
-            assert_eq!(link_in(Some(&new)), Link::Ours, "{new}");
+            assert_eq!(link_in(old, Tool::Claude), Link::Can);
+            let new = with_line(old, &line, Tool::Claude).unwrap();
+            assert_eq!(link_in(Some(&new), Tool::Claude), Link::Ours, "{new}");
             // What was there is all still there, as it was written.
             if let Some(o) = old.filter(|o| o.contains(':')) {
                 assert!(new.ends_with(o.trim_start_matches('\u{feff}').trim_start_matches('{')), "{new}");
             }
-            assert_eq!(with_line(Some(&new), &line), None);
+            assert_eq!(with_line(Some(&new), &line, Tool::Claude), None);
         }
         // Another status line, or settings with a mistake in them, are left alone.
         for other in ["{\"statusLine\":{\"type\":\"command\",\"command\":\"mine\"}}", "{\"a\":", "[1]"] {
-            assert_eq!((link_in(Some(other)), with_line(Some(other), &line)), (Link::Other, None));
+            assert_eq!((link_in(Some(other), Tool::Claude), with_line(Some(other), &line, Tool::Claude)), (Link::Other, None));
         }
     }
 
     #[test]
     fn claude_code_is_let_go_without_touching_the_rest() {
-        let line = status_line();
+        let line = status_line(Tool::Claude);
         // As Hull put it in, and as Claude Code writes its settings again: in the middle, at the end, alone.
         for old in ["{}", "{\n  \"model\": \"opus\",\n  \"hooks\": {}\n}\n", "\u{feff}{\"a\":1}"] {
-            let back = without_line(&with_line(Some(old), &line).unwrap()).unwrap();
+            let back = without_line(&with_line(Some(old), &line, Tool::Claude).unwrap(), Tool::Claude).unwrap();
             assert_eq!(J::parse(back.trim_start_matches('\u{feff}')), J::parse(old.trim_start_matches('\u{feff}')), "{back}");
         }
         let odd = format!("{{\"a\": \"x, \\\"statusLine\\\": {{\", \"b\": {{\"statusLine\": 1}}, {line}}}");
-        assert_eq!(without_line(&odd).unwrap(), "{\"a\": \"x, \\\"statusLine\\\": {\", \"b\": {\"statusLine\": 1}}");
+        assert_eq!(without_line(&odd, Tool::Claude).unwrap(), "{\"a\": \"x, \\\"statusLine\\\": {\", \"b\": {\"statusLine\": 1}}");
         let middle = format!("{{\n  \"a\": [1, 2],\n  {line},\n  \"b\": 3\n}}");
-        assert_eq!(without_line(&middle).unwrap(), "{\n  \"a\": [1, 2],\n  \"b\": 3\n}");
+        assert_eq!(without_line(&middle, Tool::Claude).unwrap(), "{\n  \"a\": [1, 2],\n  \"b\": 3\n}");
         for not in ["{}", "{\"statusLine\":{\"command\":\"mine\"}}", "{\"a\":"] {
-            assert_eq!(without_line(not), None);
+            assert_eq!(without_line(not, Tool::Claude), None);
         }
     }
 
@@ -784,20 +974,20 @@ mod tests {
     fn a_folder_is_connected_and_let_go() {
         let d = std::env::temp_dir().join(format!("hull-test-claude-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        assert_eq!((link(&d), tool_of(&d)), (Link::Missing, None));
+        assert_eq!((link(&d, Tool::Claude), tool_of(&d)), (Link::Missing, None));
         std::fs::create_dir_all(&d).unwrap();
         let old = "{\n  \"model\": \"opus\"\n}\n";
-        std::fs::write(claude_settings(&d), old).unwrap();
+        std::fs::write(settings_file(&d), old).unwrap();
         std::fs::write(d.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"ana@b.example","organizationType":"claude_max"}}"#).unwrap();
-        assert_eq!((link(&d), tool_of(&d)), (Link::Can, Some(Tool::Claude)));
+        assert_eq!((link(&d, Tool::Claude), tool_of(&d)), (Link::Can, Some(Tool::Claude)));
         assert_eq!(signed_in(&d), ("ana@b.example".into(), "Max".into()));
-        connect(&d).unwrap();
-        assert_eq!(link(&d), Link::Ours);
+        connect(&d, Tool::Claude).unwrap();
+        assert_eq!(link(&d, Tool::Claude), Link::Ours);
         assert_eq!(std::fs::read_to_string(d.join("settings.json.before-hull")).unwrap(), old);
-        assert!(connect(&d).is_err(), "once is enough");
-        disconnect(&d).unwrap();
-        assert_eq!((link(&d), J::parse(&std::fs::read_to_string(claude_settings(&d)).unwrap())), (Link::Can, J::parse(old)));
-        assert_eq!(disconnect(&d), Ok(()), "nothing to take out");
+        assert!(connect(&d, Tool::Claude).is_err(), "once is enough");
+        disconnect(&d, Tool::Claude).unwrap();
+        assert_eq!((link(&d, Tool::Claude), J::parse(&std::fs::read_to_string(settings_file(&d)).unwrap())), (Link::Can, J::parse(old)));
+        assert_eq!(disconnect(&d, Tool::Claude), Ok(()), "nothing to take out");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -823,16 +1013,137 @@ mod tests {
     }
 
     #[test]
+    fn antigravity_is_read() {
+        let j = J::parse(r#"{"email":"ana@b.example","plan_tier":"Pro","product":"antigravity","quota":{"gemini-weekly":{"remaining_fraction":0.9378,"reset_time":"2026-07-06T07:50:32Z","reset_in_seconds":560580},"gemini-5h":{"remaining_fraction":0.25,"reset_in_seconds":600},"claude-gpt-weekly":{"remaining_fraction":0,"reset_time":"0001-01-01T00:00:00Z"},"old":{"remaining_fraction":1,"disabled":true},"credits":{"remaining_amount":40}}}"#).unwrap();
+        let a = antigravity(&j, 1_783_000_000).unwrap();
+        let seen: Vec<_> = a.windows.iter().map(|w| (w.label.as_str(), (w.used * 1000.0).round(), w.resets)).collect();
+        assert_eq!(seen, [("Gemini 7 d", 62.0, Some(1_783_324_232)), ("Gemini 5 h", 750.0, Some(1_783_000_600)), ("Claude GPT 7 d", 1000.0, None)], "what is left, told as what is used");
+        assert_eq!((a.plan.as_str(), a.title(false).as_str()), ("Pro", "Antigravity, a•••@b.example"));
+        assert!(is_antigravity(&a.id) && !is_claude(&a.id) && !a.id.contains("ana") && is_antigravity("antigravity.json") && !is_antigravity("antigravity-mine.json"), "{}", a.id);
+        assert_eq!(antigravity(&j, 1_790_000_000).unwrap().windows[0], Window { label: "Gemini 7 d".into(), ..Default::default() }, "started over since");
+        assert!(a.windows.iter().all(|w| w.gone(1_783_000_000).is_none() && w.runs_out(1_783_000_000).is_none()), "it does not say how long they run");
+        let back = own(&a.id, &to_json(&a), 1_783_000_000).unwrap();
+        assert_eq!((back.name, back.email, back.windows.len()), (a.name, a.email, 3), "written down and read again");
+        for none in ["{}", r#"{"quota":{}}"#, r#"{"quota":null}"#, r#"{"quota":{"credits":{"remaining_amount":4}}}"#] {
+            assert_eq!(antigravity(&J::parse(none).unwrap(), 0), None, "{none}");
+        }
+        assert_eq!([bucket_name("five_hour"), bucket_name("credits"), bucket_name("gemini-pro-daily")], ["5 h", "Credits", "Gemini Pro 24 h"]);
+    }
+
+    #[test]
+    fn antigravity_keeps_its_own_line() {
+        let d = std::env::temp_dir().join(format!("hull-antigravity-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = settings_file(&d);
+        let before = "{\n  \"usageIndicators\": [\"quota\"]\n}\n";
+        std::fs::write(&p, before).unwrap();
+        connect(&d, Tool::Antigravity).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        let j = J::parse(&text).unwrap();
+        let line = j.get("statusLine").unwrap();
+        assert!(line.get("command").and_then(J::str).is_some_and(|c| c.ends_with("hull.com limits antigravity")) && line.get("stack_with_default") == Some(&J::B(true)), "{text}");
+        assert_eq!((link(&d, Tool::Antigravity), link(&d, Tool::Claude)), (Link::Ours, Link::Other), "each its own");
+        disconnect(&d, Tool::Antigravity).unwrap();
+        assert_eq!(link(&d, Tool::Antigravity), Link::Can);
+        assert!(J::parse(&std::fs::read_to_string(&p).unwrap()) == J::parse(before), "as it was");
+        // Two accounts: the one written last is the one signed in.
+        for (n, id) in ["antigravity-00000001.json", "antigravity-00000002.json", "claude.json"].iter().enumerate() {
+            let f = std::fs::File::create(d.join(id)).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + n as u64)).unwrap();
+        }
+        assert_eq!(last_told(&d, is_antigravity).as_deref(), Some("antigravity-00000002.json"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn claude_and_codex_are_read() {
         let j = J::parse(r#"{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":23.5,"resets_at":2000},"seven_day":{"used_percentage":80,"resets_at":500},"spend_limit":null}}"#).unwrap();
         let a = claude(&j, 1000).unwrap();
-        assert_eq!(a.windows, [Window { label: "5 h".into(), used: 0.235, resets: Some(2000) }, Window { label: "7 d".into(), used: 0.0, resets: None }], "the second started over");
+        assert_eq!(a.windows, [Window { label: "5 h".into(), used: 0.235, resets: Some(2000), length: Some(18_000), told: None }, Window { label: "7 d".into(), length: Some(604_800), ..Default::default() }], "the second started over");
         assert_eq!(own("claude.json", &to_json(&a), 1000).unwrap(), a, "written down and read again");
         assert_eq!(claude(&J::parse(r#"{"model":{}}"#).unwrap(), 0), None);
         let lines = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":12.0,\"window_minutes\":299,\"resets_at\":5000},\"secondary\":{\"used_percent\":40.0,\"window_minutes\":10080,\"resets_in_seconds\":60}}}}\n{\"payload\":{\"rate_limits\":null}}\n{\"cut off \"rate_limits\"";
         let c = codex(lines, 1000, 1000).unwrap();
         assert_eq!(c.windows.iter().map(|w| (w.label.as_str(), w.resets)).collect::<Vec<_>>(), [("5 h", Some(5000)), ("7 d", Some(1060))]);
         assert_eq!(c.worst(), 0.4);
+        assert_eq!(c.windows.iter().map(|w| (w.length, w.told)).collect::<Vec<_>>(), [(Some(17_940), Some(1000)), (Some(604_800), Some(1000))]);
+        // A line with a time of its own goes by that, not by when the file was last written.
+        let line = r#"{"timestamp":"1970-01-01T00:10:00.5Z","payload":{"rate_limits":{"primary":{"used_percent":12.0,"resets_at":5000}}}}"#;
+        let w = &codex(line, 1000, 1000).unwrap().windows[0];
+        assert_eq!((w.label.as_str(), w.length, w.told), ("5 h", None, Some(600)), "how long it runs is not guessed");
+        // Written down by a Hull that did not know it yet.
+        let old = J::parse(r#"{"name":"Claude","windows":[{"label":"5 h","used":10},{"label":"Spend","used":10}]}"#).unwrap();
+        let of = |id: &str| own(id, &old, 0).unwrap().windows.iter().map(|w| w.length).collect::<Vec<_>>();
+        assert_eq!((of("claude.json"), of("budget.json")), (vec![Some(18_000), None], vec![None, None]));
+    }
+
+    const H: i64 = 3600;
+
+    /// A limit of five hours that began at 0.
+    fn five(used: f32, told: i64) -> Window {
+        Window { label: "5 h".into(), used, resets: Some(5 * H), length: Some(5 * H), told: Some(told) }
+    }
+
+    #[test]
+    fn whether_a_limit_lasts() {
+        let at = |used, now| five(used, now).runs_out(now);
+        // Half of it in an hour: the other half in one more. In three hours: just as long, and it starts over before that.
+        assert_eq!((at(0.5, H), at(0.5, 3 * H)), (Some(H), None));
+        assert_eq!(at(0.8, 2 * H), Some(H / 2));
+        // Used exactly as fast as its time goes: it lasts.
+        assert_eq!(at(0.5, 5 * H / 2), None);
+        // Just begun: nobody can say. From a twentieth of its time on, somebody can.
+        assert_eq!((at(0.5, 0), at(0.5, H / 4 - 1)), (None, None));
+        assert!(at(0.5, H / 4).is_some());
+        // Just before its end, with little left or a lot.
+        assert!(at(0.999, 5 * H - 60).is_some_and(|s| s < 60) && at(0.9, 5 * H - 60).is_none());
+        // Nothing used, and all of it: there is nothing to foretell.
+        assert_eq!((at(0.0, 2 * H), at(1.0, 2 * H)), (None, None));
+        // Started over since.
+        assert_eq!((at(0.8, 5 * H), at(0.8, 9 * H)), (None, None));
+    }
+
+    #[test]
+    fn old_numbers_foretell_nothing() {
+        // Told two hours in; a quarter of an hour later they still count, and the time since is taken off.
+        let w = five(0.8, 2 * H);
+        assert_eq!(w.runs_out(2 * H + 600), Some(H / 2 - 600));
+        assert_eq!(w.runs_out(2 * H + H / 4 + 1), None);
+        // All but used up when it was told: by now it is.
+        assert_eq!(five(0.99, 2 * H).runs_out(2 * H + 600), Some(0));
+        assert_eq!(Window { told: None, ..w.clone() }.runs_out(2 * H), None);
+        assert_eq!(Window { length: None, ..w.clone() }.runs_out(2 * H), None);
+        assert_eq!(Window { resets: None, ..w }.runs_out(2 * H), None);
+    }
+
+    #[test]
+    fn how_much_of_its_time_is_over() {
+        let w = five(0.5, 0);
+        assert_eq!([0, 5 * H / 2, 5 * H - 1].map(|t| w.gone(t).map(|g| (g * 100.0).round())), [Some(0.0), Some(50.0), Some(100.0)]);
+        assert_eq!((w.gone(5 * H), w.gone(-H)), (None, Some(0.0)), "over, and a clock that is wrong");
+        assert_eq!((Window { length: None, ..w.clone() }.gone(0), Window { resets: None, ..w }.gone(0)), (None, None));
+        let a = Account { windows: vec![five(0.5, H), five(0.9, H), five(0.1, H)], ..Default::default() };
+        assert_eq!(a.runs_out(H).map(|r| r.0.used), Some(0.9), "the one that ends the work first");
+    }
+
+    #[test]
+    fn a_limit_is_spoken_of_once() {
+        let mut w = Watch::default();
+        let mut hear = |used: &[f32]| w.hear(&[Account { id: "a".into(), windows: used.iter().enumerate().map(|(i, u)| Window { label: i.to_string(), used: *u, ..Default::default() }).collect(), ..Default::default() }]).iter().map(|w| (w.at.1, w.nearly)).collect::<Vec<_>>();
+        // How it stood when Hull started is no news.
+        assert_eq!(hear(&[0.3, 0.95]), []);
+        assert_eq!(hear(&[0.89, 0.97]), []);
+        assert_eq!(hear(&[0.91, 1.0]), [(0, true)]);
+        // To and fro, and on: not again.
+        for u in [0.89, 0.93, 0.7, 1.0] {
+            assert_eq!(hear(&[u, 1.0]), []);
+        }
+        // Started over: back, once.
+        assert_eq!(hear(&[0.0, 1.0]), [(0, false)]);
+        assert_eq!(hear(&[0.2, 1.0]), []);
+        // A limit that was not there for a while is not new.
+        assert_eq!(hear(&[]), []);
+        assert_eq!(hear(&[0.95, 0.1]), [(0, true), (1, false)]);
     }
 
     #[test]

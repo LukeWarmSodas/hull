@@ -8,8 +8,12 @@
 
 pub mod colour;
 mod board;
+mod copies;
+mod lines;
 mod model;
 mod picture;
+mod place;
+mod privacy;
 mod tryout;
 mod view;
 
@@ -28,6 +32,7 @@ use super::config::{self, ACCENTS, BAR_ITEMS, CONTROLS, Config, GESTURES};
 use super::draw::{R, Surface, icon};
 use super::looks::{self, BACKDROPS, LOOKS};
 use super::menu::{self, Entry};
+use super::screens::layout;
 use super::{gdi, with_app};
 use crate::util;
 use board::Board;
@@ -35,6 +40,7 @@ use crate::sys::{limits, sign_in};
 use model::{P_CONTROL, P_LAYOUT, P_LIMITS, What};
 pub use model::{PAGES, UPDATES, page_of};
 use picture::Picture;
+pub use place::whole;
 pub use tryout::try_out;
 
 /// The space around the window for its shadow.
@@ -71,6 +77,10 @@ fn presets(key: &str) -> Vec<Option<u32>> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Ctl {
     Section(usize),
+    Display(usize),
+    Show(bool, usize),
+    Omit(&'static str),
+    ResetScreen,
     Close,
     /// The search field, and its ×.
     Search,
@@ -82,7 +92,7 @@ enum Ctl {
     Update,
     /// A heading among the results: its page, and the dock's part of Layout or the top bar's.
     Go(usize, Option<bool>),
-    /// The "i" that explains a row while the pointer is on it; putting the row back as it came.
+    /// The "i" that explains a row while the pointer or the keyboard is on it; putting the row back as it came.
     Info(What),
     Reset(What),
     Toggle(&'static str),
@@ -111,6 +121,8 @@ enum Ctl {
     /// An item in one of its sizes; a calendar, taken away.
     ItemSize(&'static str, usize),
     Uncalendar(usize),
+    /// An app that was silenced shows its pop-ups again.
+    Unquiet(usize),
     /// The picture of the screen: the dock (true) or the top bar, an item, the start button, the apps.
     Strip(bool),
     Item(&'static str),
@@ -165,6 +177,8 @@ pub struct State {
     page: usize,
     /// Which of the two the Layout page shows the settings of.
     dock: bool,
+    /// A device path. None edits the shared layout.
+    screen: Option<String>,
     /// The item chosen in the picture.
     selected: Option<&'static str>,
     /// Everything that can be added is listed, not only what fits on two lines.
@@ -187,6 +201,11 @@ pub struct State {
     origin: (i32, i32),
     size: (f32, f32),
     sizing: Option<Sizing>,
+    /// The place it was given (see `place`); `origin` and `size` stay its own, and `outer` its own size in pixels.
+    given: Option<RECT>,
+    outer: (i32, i32),
+    /// How large what is drawn is, without the margin.
+    drawn: (f32, f32),
     sign_in: bool,
     scroll: f32,
     /// Where the page is on its way there, and whether it glides (a wheel's notch) or goes at once.
@@ -206,7 +225,12 @@ pub struct State {
     tray_programs: Vec<String>,
     /// Saved clipboard entries, and how many of them are pinned; whether deleting them all was asked for once.
     copies: (usize, usize),
-    ask_delete: bool,
+    /// How many choices the search remembers (`sys::chosen`).
+    chosen: usize,
+    ask_delete: Option<&'static str>,
+    /// What came of saving or loading a copy of the settings, when there is something to say.
+    told: String,
+    privacy: privacy::Counts,
     fonts: Vec<String>,
     /// The command whose new shortcut is awaited, and what was said about the last one.
     recording: Option<&'static str>,
@@ -254,11 +278,16 @@ impl Settings {
         self.s.pres.open && self.s.page == P_LIMITS
     }
 
+    pub fn shows_privacy(&self) -> bool {
+        self.s.pres.open && (self.s.page == model::P_PRIVACY || !self.s.query.trim().is_empty())
+    }
+
     pub fn create() -> Settings {
         let class = gdi::register_class("HullSettings", Some(proc_));
         let hwnd = unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
-            CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class, w!("Hull Settings"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 10, 10, None, None, Some(hinst.into()), None)
+            // A frame to resize it by, never drawn: Windows snaps and maximizes only what has one.
+            CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, class, w!("Hull Settings"), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME, 0, 0, 10, 10, None, None, Some(hinst.into()), None)
                 .unwrap_or_default()
         };
         crate::ui::set_app_icon(hwnd);
@@ -269,6 +298,7 @@ impl Settings {
                 pres: Presence::new(),
                 page: 0,
                 dock: true,
+                screen: None,
                 selected: None,
                 more: false,
                 help: false,
@@ -286,6 +316,9 @@ impl Settings {
                 origin: (0, 0),
                 size: SMALLEST,
                 sizing: None,
+                given: None,
+                outer: (0, 0),
+                drawn: SMALLEST,
                 sign_in: false,
                 scroll: 0.0,
                 glide: Tween::new(0.0),
@@ -298,7 +331,10 @@ impl Settings {
                 swallow: false,
                 tray_programs: Vec::new(),
                 copies: (0, 0),
-                ask_delete: false,
+                chosen: 0,
+                ask_delete: None,
+                told: String::new(),
+                privacy: privacy::Counts::default(),
                 fonts: Vec::new(),
                 recording: None,
                 key_note: None,
@@ -315,6 +351,15 @@ impl Settings {
     }
 }
 
+/// The window for a test, on its thread. Its fields are measured and drawn with Direct2D, which needs COM there.
+#[cfg(test)]
+fn on_test() -> Settings {
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    Settings::create()
+}
+
 /// Changes the window's state and draws it again.
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
     with_app(|a| {
@@ -323,15 +368,30 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
     })
 }
 
-/// The screen's room for the window, in DIPs.
+/// The room for the window on the screen it is on, in DIPs.
 fn room(st: &Settings) -> (f32, f32) {
-    let s = gdi::screen();
-    ((s.right - s.left) as f32 / st.surf.scale - M * 2.0, (s.bottom - s.top) as f32 / st.surf.scale - M * 2.0 - 40.0)
+    let s = gdi::monitor_of(st.hwnd);
+    let k = gdi::dpi(st.hwnd) as f32 / 96.0;
+    ((s.right - s.left) as f32 / k - M * 2.0, (s.bottom - s.top) as f32 / k - M * 2.0 - 40.0)
 }
 
 fn fit(size: (f32, f32), room: (f32, f32)) -> (f32, f32) {
     let one = |v: f32, least: f32, most: f32| v.min(most).max(least.min(most)).round();
     (one(size.0, SMALLEST.0, room.0), one(size.1, SMALLEST.1, room.1))
+}
+
+/// A choice no longer belongs to the same device after a display change.
+pub fn screens_changed() {
+    with(|s| {
+        if s.page == P_LAYOUT && s.query.is_empty() {
+            if s.screen.take().is_some() { s.scroll = 0.0 }
+            s.pressed = None;
+            s.focus = None;
+            s.hover = None;
+            s.hits.clear();
+            s.stops.clear();
+        }
+    });
 }
 
 /// Something the Settings window shows changed elsewhere (a pin from the dock): drawn again.
@@ -361,31 +421,55 @@ pub fn open() {
     super::close_popups_except(hwnd);
     super::welcome::make_way(true);
     ask_sign_in();
+    privacy::count_files();
     let programs = super::topbar::tray_programs();
-    with_app(|a| {
+    let new = with_app(|a| {
         let saved = config::get().settings_size;
+        // Closed on another screen, it opens on the main one again, and not in the other's scaling.
+        if !a.settings.s.pres.open {
+            a.settings.surf.go_to(&gdi::screen());
+        }
         let size = fit((saved.0 as f32, saved.1 as f32), room(&a.settings));
         let st = &mut a.settings;
         st.s.tray_programs = programs;
-        st.s.ask_delete = false;
-        if !st.s.pres.open {
+        st.s.ask_delete = None;
+        st.s.told.clear();
+        let new = !st.s.pres.open;
+        if new {
             let s = gdi::screen();
-            st.s.size = size;
+            st.surf.set_zoom(1.0);
+            (st.s.size, st.s.given) = (size, None);
             st.s.origin = ((s.right + s.left - st.surf.px(size.0 + M * 2.0)) / 2, (s.bottom + s.top - st.surf.px(size.1 + M * 2.0)) / 2);
             st.s.pres.show(true);
             st.s.focus = None;
             CHANGES.with(|c| c.borrow_mut().clear());
         }
+        let origin = st.s.origin;
         view::render(a);
-    });
+        new.then_some(origin)
+    })
+    .flatten();
     if with_app(|a| a.settings.shows_controls()) == Some(true) {
         super::quick::ask_again();
     }
     if with_app(|a| a.settings.shows_limits()) == Some(true) {
         super::extras::ask_limits();
     }
+    // Minimized it was not shown where it was drawn.
+    let small = unsafe { IsIconic(hwnd) }.as_bool();
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        // One that is open stays in the place it was given.
+        let _ = ShowWindow(hwnd, if new.is_some() { SW_SHOWNORMAL } else if small { SW_RESTORE } else { SW_SHOW });
+    }
+    // Closed while it was maximized or minimized, Windows has just put it where it was before that.
+    if let Some(origin) = new {
+        with_app(|a| {
+            let s = &mut a.settings.s;
+            if small || s.given.is_some() || s.origin != origin {
+                (s.given, s.origin) = (None, origin);
+                view::render(a);
+            }
+        });
     }
     crate::sys::tasks::activate(hwnd);
 }
@@ -395,7 +479,10 @@ fn go(page: usize, dock: Option<bool>) {
     commit_field();
     let programs = (page == P_LAYOUT).then(super::topbar::tray_programs);
     with(|s| {
+        s.ask_delete = None;
+        s.told.clear();
         s.page = page.min(PAGES.len() - 1);
+        s.screen = None;
         if let Some(d) = dock {
             s.dock = d;
         }
@@ -408,7 +495,9 @@ fn go(page: usize, dock: Option<bool>) {
         (s.help, s.picking, s.selected, s.more) = (false, None, None, false);
         s.query.clear();
     });
-    if page == P_CONTROL {
+    if page == model::P_PRIVACY {
+        privacy::count_files();
+    } else if page == P_CONTROL {
         super::quick::ask_again();
     } else if page == P_LIMITS {
         super::extras::ask_limits();
@@ -464,6 +553,7 @@ pub fn shot(what: &str, at: f32) {
         Some(("focus", _)) => {
             with(|s| s.focus = Some(Ctl::Toggle("dock_auto_hide")));
         }
+        Some(("screen", _)) => act(Ctl::Display(layout::choices().len())),
         Some(("more", _)) => {
             go(P_LAYOUT, None);
             with(|s| s.more = true);
@@ -568,9 +658,33 @@ fn act(c: Ctl) {
         stop_recording();
     }
     // Anything else takes the question back.
-    let asked = with(|s| std::mem::take(&mut s.ask_delete)).unwrap_or(false);
+    let asked = with(|s| s.ask_delete.take()).flatten();
     match c {
         Ctl::Section(i) => go(i, None),
+        Ctl::Display(i) => {
+            let choices = layout::choices();
+            let path = if i == 0 { None } else if let Some(d) = choices.get(i - 1) { Some(d.path.clone()) } else { return };
+            with(|s| {
+                s.screen = path;
+                s.selected = None;
+                s.more = false;
+                s.scroll = 0.0;
+                s.jump = None;
+            });
+        }
+        Ctl::Show(..) | Ctl::Omit(_) | Ctl::ResetScreen => {
+            let Some(path) = with(|s| s.screen.clone()).flatten() else { return };
+            let Some(device) = layout::choices().into_iter().find(|d| d.path == path) else { return };
+            apply(|cfg| match c {
+                Ctl::Show(dock, i) => device.choose(cfg, dock, i),
+                Ctl::Omit(id) => {
+                    let omit = &mut cfg.screens.entry(path).or_default().omit;
+                    if !omit.remove(id) { omit.insert(id.into()); }
+                }
+                Ctl::ResetScreen => { cfg.screens.remove(&path); }
+                _ => {}
+            });
+        }
         Ctl::Go(i, dock) => go(i, dock),
         Ctl::Close => close(),
         Ctl::Search => edit_start("search", with(|s| s.query.clone()).unwrap_or_default()),
@@ -739,6 +853,11 @@ fn act(c: Ctl) {
                 c.calendars.remove(i);
             }
         }),
+        Ctl::Unquiet(i) => apply(|c| {
+            if i < c.quiet.len() {
+                c.quiet.remove(i);
+            }
+        }),
         Ctl::Strip(dock) => {
             with(|s| (s.dock, s.selected) = (dock, None));
         }
@@ -782,7 +901,15 @@ fn act(c: Ctl) {
             });
         }
         Ctl::Slot(i) => control_menu(i),
-        Ctl::Button("show_apps") => apply(|c| c.dock_apps = true),
+        Ctl::Button("show_apps") => apply(|c| {
+            c.dock_apps = true;
+            if let Some(main) = layout::choices().iter().find(|d| d.main) {
+                if let Some(s) = c.screens.get_mut(&main.path) {
+                    s.dock = None;
+                    s.omit.remove("apps");
+                }
+            }
+        }),
         Ctl::Button("win_keys_on") => apply(|c| c.take_win_keys = true),
         Ctl::Button("choose_image") => choose_image(),
         Ctl::Button("taskbar_pins") => taskbar_pins(),
@@ -790,9 +917,12 @@ fn act(c: Ctl) {
         Ctl::Button("quit") => super::quit(),
         Ctl::Button("welcome") => super::welcome::show(),
         Ctl::Update | Ctl::Button("update") => super::update::press(),
-        Ctl::Button("delete_copies") if asked => super::clipboard::delete_all(),
-        Ctl::Button("delete_copies") => {
-            with(|s| s.ask_delete = true);
+        Ctl::Button(k) if privacy::is_deletion(k) => {
+            if asked == Some(k) {
+                privacy::delete(k);
+            } else {
+                with(|s| s.ask_delete = Some(k));
+            }
         }
         Ctl::Button(k @ ("open_config" | "open_folder")) => {
             if !config::path().exists() {
@@ -804,7 +934,17 @@ fn act(c: Ctl) {
                 let _ = crate::sys::apps::shell_execute(&dir.to_string_lossy(), None);
             }
         }
+        Ctl::Button(k @ ("save_copy" | "save_look")) => copies::save(k == "save_look"),
+        Ctl::Button("load_copy") => copies::load(),
+        Ctl::Button(k @ ("reset_all" | "reset_own")) => {
+            if asked == Some(k) {
+                copies::reset(k == "reset_own");
+            } else {
+                with(|s| s.ask_delete = Some(k));
+            }
+        }
         Ctl::Button("transparency") => super::opening::uri("ms-settings:colors"),
+        Ctl::Button("contrast") => super::opening::uri("ms-settings:easeofaccess-highcontrast"),
         Ctl::Forget(i) => {
             if let Some(a) = with(|s| s.accounts.get(i).cloned()).flatten() {
                 forget(a);
@@ -831,6 +971,7 @@ fn act(c: Ctl) {
             }
             Err(e) => super::island::hint(icon::WARN, format!("The file could not be made ({e})")),
         },
+        Ctl::Button("to_limits") => go(P_LIMITS, None),
         Ctl::Button("edit_controls") => super::quick::edit_controls(),
         Ctl::Button(_) => {}
     }
@@ -857,14 +998,27 @@ fn below(what: Ctl) -> Option<(i32, i32)> {
     with_app(|a| {
         let st = &a.settings;
         let r = st.s.hits.iter().find(|h| h.1 == what).map(|h| h.0)?;
-        Some((st.s.origin.0 + st.surf.px(r.x), st.s.origin.1 + st.surf.px(r.bottom() + 4.0)))
+        let (at, cut) = (st.corner(), st.s.cut());
+        Some((at.0 + st.surf.px(r.x - cut), at.1 + st.surf.px(r.bottom() + 4.0 - cut)))
     })
     .flatten()
 }
 
-/// What a gesture opens, from a menu under its button.
+/// What a gesture opens, or what an item is about, from a menu under its button.
 fn pick_menu(key: &'static str) {
     let Some((x, y)) = below(Ctl::Pick(key)) else { return };
+    if let Some(dark) = model::look_side(key) {
+        let now = config::get().look_for(dark).theme().map(|l| l.id);
+        let e = LOOKS.iter().enumerate().map(|(i, l)| Entry::choice(i as u32 + 1, icon::CONTRAST, l.name, now == Some(l.id))).collect();
+        let pick = move |id: u32| {
+            let Some(l) = LOOKS.get((id as usize).wrapping_sub(1)) else { return };
+            apply(|c| c.set_look_for(dark, looks::Mix::of(l)));
+        };
+        return menu::open((if dark { "While Windows is dark" } else { "While Windows is light" }.into(), "A theme".into(), None), e, menu::At::Point(x, y), pick, || {});
+    }
+    if let Some(item) = super::which::item_of(key) {
+        return super::which::open(item, model::item_label(item), (x, y), move |id| apply(|c| super::which::set(c, item, id)));
+    }
     let now = model::pick_value(&config::get(), key);
     let e = GESTURES.iter().enumerate().map(|(i, g)| Entry::choice(i as u32 + 1, commands::find(g.0).map(|c| c.icon).unwrap_or(icon::CLOSE), g.1, g.0 == now)).collect();
     let swipe = config::SWIPES.iter().find(|s| s.key == key);
@@ -930,9 +1084,14 @@ fn let_go(d: Drag) {
     }
 }
 
-/// Which edges of the window `(x, y)` (DIPs) is on: -1 left or top, 1 right or bottom, 0 neither.
+/// The edges Hull resizes the window by. In a place it was given they are Windows' (see `frame_part`).
 fn grip(s: &State, x: f32, y: f32) -> (i32, i32) {
-    let w = R::new(M, M, s.size.0, s.size.1);
+    if s.given.is_some() { (0, 0) } else { edges(s, x, y) }
+}
+
+/// Which edges of the window `(x, y)` (DIPs) is on: -1 left or top, 1 right or bottom, 0 neither.
+fn edges(s: &State, x: f32, y: f32) -> (i32, i32) {
+    let w = R::new(M, M, s.drawn.0, s.drawn.1);
     if !w.inset(-GRIP).contains(x, y) {
         return (0, 0);
     }
@@ -1077,8 +1236,8 @@ fn enter() {
     }
 }
 
-/// Changes something about Claude Code's settings away from the window, and says how it went.
-fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
+/// Changes something about the settings of Claude Code or Antigravity away from the window, and says how it went.
+fn with_theirs(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send + 'static) {
     super::spawn("hull-limits-change", move || {
         let r = f();
         super::ui_call(move || {
@@ -1093,9 +1252,9 @@ fn with_claude(done: &'static str, f: impl FnOnce() -> Result<(), String> + Send
 
 /// Takes an account away. The files of other programs stay: they are only not read any more.
 fn forget(a: limits::Account) {
-    if limits::is_claude(&a.id) {
+    if limits::is_claude(&a.id) || limits::is_antigravity(&a.id) {
         let c = config::get().limits_choice();
-        return with_claude("Removed", move || limits::forget_claude(&a, &c));
+        return with_theirs("Removed", move || limits::forget_written(&a, &c));
     }
     forget_place(&a.id);
 }
@@ -1117,17 +1276,20 @@ fn forget_place(id: &str) {
 fn found(p: limits::Place, first: bool) {
     use limits::{Link, Tool};
     match (p.tool, p.link) {
-        (Tool::Claude, Link::Can) => with_claude("Connected. Ask Claude Code something in a terminal", move || {
-            crate::cli::refresh_launcher();
-            limits::connect(&p.folder)
-        }),
-        (Tool::Claude, Link::Ours) => with_claude("Disconnected", move || limits::disconnect(&p.folder)),
-        (Tool::Claude, _) if first => {
+        (Tool::Claude | Tool::Antigravity, Link::Can) => {
+            let done = if p.tool == Tool::Claude { "Connected. Ask Claude Code something in a terminal" } else { "Connected. Ask agy something in a terminal" };
+            with_theirs(done, move || {
+                crate::cli::refresh_launcher();
+                limits::connect(&p.folder, p.tool)
+            })
+        }
+        (Tool::Claude | Tool::Antigravity, Link::Ours) => with_theirs("Disconnected", move || limits::disconnect(&p.folder, p.tool)),
+        (Tool::Claude | Tool::Antigravity, _) if first => {
             let hwnd = with_app(|a| a.settings.hwnd).unwrap_or_default();
-            let ok = crate::sys::clip::write(hwnd, &limits::status_line());
+            let ok = crate::sys::clip::write(hwnd, &limits::status_line(p.tool));
             super::island::hint(icon::CLIPBOARD, if ok { "Copied. Put it where statusLine is now" } else { "Another program holds the clipboard" });
         }
-        (Tool::Claude, _) => super::opening::program("notepad.exe".into(), format!("\"{}\"", limits::claude_settings(&p.folder).display())),
+        (Tool::Claude | Tool::Antigravity, _) => super::opening::program("notepad.exe".into(), format!("\"{}\"", limits::settings_file(&p.folder).display())),
         (Tool::Codex, Link::Ours) => forget_place(&p.id()),
         (Tool::Codex, _) => {
             let id = p.id();
@@ -1264,6 +1426,7 @@ fn beside(c: Ctl, d: i32) -> Option<Ctl> {
     let to = |i: usize| i.checked_add_signed(d as isize);
     Some(match c {
         Ctl::Seg(k, i) => Ctl::Seg(k, to(i)?),
+        Ctl::Show(dock, i) => Ctl::Show(dock, to(i)?),
         Ctl::Host(k, i) => Ctl::Host(k, to(i)?),
         Ctl::Spot(k, i) => Ctl::Spot(k, to(i)?),
         Ctl::ItemSize(k, i) => Ctl::ItemSize(k, to(i)?),
@@ -1287,6 +1450,9 @@ fn nearest_row(stops: &[(R, Ctl)], from: R, d: f32) -> Option<Ctl> {
 /// Gives a control the keyboard, and scrolls to it.
 fn focus(c: Ctl) {
     with(|s| {
+        if s.focus != Some(c) {
+            s.ask_delete = None;
+        }
         (s.focus, s.help) = (Some(c), false);
         let Some((r, _)) = s.stops.iter().find(|x| x.1 == c) else { return };
         if r.x >= s.view.x && !matches!(c, Ctl::Close | Ctl::Undo | Ctl::ResetPage | Ctl::Restart | Ctl::Update) {
@@ -1304,7 +1470,7 @@ fn focus(c: Ctl) {
 fn first_stop() {
     // Drawn with what was found, so its controls are known.
     with_app(view::render);
-    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x).map(|x| x.1)).flatten() {
+    if let Some(c) = with(|s| s.stops.iter().find(|x| x.0.y >= s.view.y - 1.0 && x.0.x > s.view.x && !matches!(x.1, Ctl::Info(_))).map(|x| x.1)).flatten() {
         focus(c);
     }
 }
@@ -1358,10 +1524,11 @@ fn key(vk: u32) -> bool {
         }
         0x26 | 0x28 => match i {
             Some(i) => {
-                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them.
+                // The sidebar and the page each keep to themselves; Tab and the left and right arrows go between them, and to
+                // each "i".
                 let from = stops[i].0;
                 let edge = with(|s| s.view.x).unwrap_or(0.0);
-                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge)).copied().collect();
+                let side: Vec<_> = stops.iter().filter(|s| (s.0.x < edge) == (from.x < edge) && !matches!(s.1, Ctl::Info(_))).copied().collect();
                 if let Some(c) = nearest_row(&side, from, if vk == 0x26 { -1.0 } else { 1.0 }) {
                     focus(c);
                 }
@@ -1405,9 +1572,11 @@ fn key(vk: u32) -> bool {
         // Delete puts the setting back; an item in the picture is taken away.
         0x2E => match now {
             Some(Ctl::Item(id)) => apply(|c| c.place_item(id, None)),
+            Some(Ctl::Omit(id)) => act(Ctl::Omit(id)),
             Some(Ctl::Slot(i)) => act(Ctl::Control(i)),
             Some(Ctl::Unpin(i)) => act(Ctl::Unpin(i)),
             Some(Ctl::Uncalendar(i)) => act(Ctl::Uncalendar(i)),
+            Some(Ctl::Unquiet(i)) => act(Ctl::Unquiet(i)),
             Some(Ctl::Button(_)) | None => return false,
             Some(c) => match what_of(c) {
                 Some(w) => act(Ctl::Reset(w)),
@@ -1486,7 +1655,7 @@ pub fn explains() -> bool {
 
 fn dip(lparam: LPARAM) -> (f32, f32) {
     let (x, y) = util::lparam_point(lparam);
-    with_app(|a| a.settings.surf.dip(x, y)).unwrap_or_default()
+    with_app(|a| a.settings.spot(x, y)).unwrap_or_default()
 }
 
 fn press(hwnd: HWND, x: f32, y: f32) {
@@ -1506,6 +1675,11 @@ fn press(hwnd: HWND, x: f32, y: f32) {
         return;
     }
     let h = hit_at(x, y);
+    with(|s| {
+        if h != s.ask_delete.map(Ctl::Button) {
+            s.ask_delete = None;
+        }
+    });
     // What opened the list of fonts closes it too.
     let open = with(|s| s.list.as_ref().map(|l| l.key)).flatten();
     let closes = matches!(h, Some(Ctl::Fonts(k)) if open == Some(k));
@@ -1597,7 +1771,8 @@ fn edge_cursor() -> Option<windows::core::PCWSTR> {
     let at = pointer();
     with_app(|a| {
         let st = &a.settings;
-        let (x, y) = st.surf.dip(at.0 - st.s.origin.0, at.1 - st.s.origin.1);
+        let c = st.corner();
+        let (x, y) = st.spot(at.0 - c.0, at.1 - c.1);
         match st.s.sizing.map(|z| z.edges).unwrap_or_else(|| grip(&st.s, x, y)) {
             (0, 0) => None,
             (_, 0) => Some(IDC_SIZEWE),
@@ -1622,13 +1797,21 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pt);
             }
-            let moves = with_app(|a| {
-                let (x, y) = a.settings.surf.dip(pt.x, pt.y);
+            let zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
+            let part = with_app(|a| {
+                let (x, y) = a.settings.spot(pt.x, pt.y);
                 let s = &a.settings.s;
-                let head = R::new(M, M, s.size.0, HEAD - 8.0);
-                head.contains(x, y) && grip(s, x, y) == (0, 0) && !s.hits.iter().any(|(r, _)| r.contains(x, y))
+                // In a place it was given Windows resizes it, with the window beside it.
+                if s.given.is_some() && !zoomed {
+                    if let Some(part) = place::frame_part(edges(s, x, y)) {
+                        return part;
+                    }
+                }
+                let head = R::new(M, M, s.drawn.0, HEAD - 8.0);
+                let moves = head.contains(x, y) && grip(s, x, y) == (0, 0) && !s.hits.iter().any(|(r, _)| r.contains(x, y));
+                if moves { HTCAPTION } else { HTCLIENT }
             });
-            LRESULT(if moves == Some(true) { HTCAPTION } else { HTCLIENT } as isize)
+            LRESULT(part.unwrap_or(HTCLIENT) as isize)
         }
         WM_SETCURSOR => match edge_cursor() {
             Some(c) => {
@@ -1639,18 +1822,47 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
         },
-        WM_MOVE | WM_EXITSIZEMOVE => {
-            let mut r = RECT::default();
-            unsafe {
-                let _ = GetWindowRect(hwnd, &mut r);
-            }
-            with_app(|a| {
-                if a.settings.s.sizing.is_none() {
-                    a.settings.s.origin = (r.left, r.top);
-                }
-            });
+        WM_MOVE | WM_SIZE => {
+            place::placed(hwnd, msg == WM_SIZE);
             LRESULT(0)
         }
+        // Dragged: the snap layouts, as for any other window. The end of it once Windows is done with it.
+        WM_ENTERSIZEMOVE => {
+            super::window_dragged(hwnd, false);
+            LRESULT(0)
+        }
+        WM_EXITSIZEMOVE => {
+            place::placed(hwnd, false);
+            let h = hwnd.0 as isize;
+            super::ui_call(move || super::window_dragged(HWND(h as *mut _), true));
+            LRESULT(0)
+        }
+        WM_NCLBUTTONDOWN if wparam.0 == HTCAPTION as usize && with_app(|a| a.settings.s.given.is_some()) == Some(true) => {
+            let (x, y) = util::lparam_point(lparam);
+            match place::take_away(hwnd, POINT { x, y }) {
+                // On with the drag, from where the pointer is now.
+                Some((x, y)) => unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)) },
+                None => LRESULT(0),
+            }
+        }
+        WM_GETMINMAXINFO => {
+            place::limits(hwnd, unsafe { &mut *(lparam.0 as *mut MINMAXINFO) });
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            place::scaled(hwnd, unsafe { *(lparam.0 as *const RECT) });
+            LRESULT(0)
+        }
+        // The dock or the bar took or gave back its strip: maximized, the window goes along.
+        WM_SETTINGCHANGE => {
+            if wparam.0 == SPI_SETWORKAREA.0 as usize {
+                place::placed(hwnd, false);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        // It has a frame only for Windows to resize it by: none is seen, nor drawn.
+        WM_NCCALCSIZE | WM_NCPAINT => LRESULT(0),
+        WM_NCACTIVATE => LRESULT(1),
         WM_MOUSEWHEEL => {
             let mut delta = util::hiword(wparam.0) as i16 as i32;
             let notch = delta % 120 == 0;
@@ -1686,7 +1898,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
                     let _ = KillTimer(Some(hwnd), TIMER_HOVER);
                 }
                 let p = pointer();
-                if let Some((x, y)) = with_app(|a| a.settings.surf.dip(p.0 - a.settings.s.origin.0, p.1 - a.settings.s.origin.1)) {
+                if let Some((x, y)) = with_app(|a| a.settings.spot(p.0 - a.settings.corner().0, p.1 - a.settings.corner().1)) {
                     moved(x, y);
                 }
             }
@@ -1750,6 +1962,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             }
             LRESULT(0)
         }
+        // Holding a key down never counts as a second press.
+        WM_KEYDOWN if matches!(wparam.0, 0x0D | 0x20) && lparam.0 & (1 << 30) != 0 && with(|s| s.ask_delete.is_some()).unwrap_or(false) => LRESULT(0),
         WM_KEYDOWN => {
             with(|s| s.swallow = false);
             if key(wparam.0 as u32) { LRESULT(0) } else { unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) } }

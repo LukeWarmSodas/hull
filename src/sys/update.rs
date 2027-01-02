@@ -63,7 +63,7 @@ fn install_location() -> Option<String> {
 
 /// The latest released version when it is newer than this Hull.
 pub fn newer() -> Result<Option<Version>, String> {
-    let said = web::get("api.github.com", &format!("/repos/{REPO}/releases/latest"), MOST).map_err(said)?;
+    let said = web::get(web::RELEASES, &format!("/repos/{REPO}/releases/latest"), MOST).map_err(said)?;
     let latest = tag(&String::from_utf8_lossy(&said)).ok_or("GitHub's answer was not understood")?;
     Ok(Some(latest).filter(|l| Some(*l) > parse(env!("CARGO_PKG_VERSION"))))
 }
@@ -77,9 +77,9 @@ fn tag(json: &str) -> Option<Version> {
 /// Downloads a version's installer and checks it: where it is.
 pub fn fetch(v: Version) -> Result<PathBuf, String> {
     let at = format!("/{REPO}/releases/download/v{}", name(v));
-    let sums = web::get("github.com", &format!("{at}/SHA256SUMS"), MOST).map_err(said)?;
+    let sums = web::get(web::DOWNLOADS, &format!("{at}/SHA256SUMS"), MOST).map_err(said)?;
     let want = sum_of(&String::from_utf8_lossy(&sums), SETUP).ok_or("the release has no checksum for its installer")?;
-    let setup = web::get("github.com", &format!("{at}/{SETUP}"), MOST).map_err(said)?;
+    let setup = web::get(web::DOWNLOADS, &format!("{at}/{SETUP}"), MOST).map_err(said)?;
     if sha256(&setup)? != want {
         return Err("the download does not match its checksum".into());
     }

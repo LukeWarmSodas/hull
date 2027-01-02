@@ -3,10 +3,12 @@
 //!
 //! Privacy: titles stay in memory for the control centre; they are never logged.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
+
+use super::image::Image;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Now {
@@ -22,6 +24,15 @@ impl Now {
     pub fn same(&self, o: &Now) -> bool {
         (&self.title, &self.artist, self.playing) == (&o.title, &o.artist, o.playing)
     }
+
+    /// What tells one song from another: two may share a title.
+    pub fn song(&self) -> String {
+        song(&self.title, &self.artist)
+    }
+}
+
+fn song(title: &str, artist: &str) -> String {
+    format!("{title}\n{artist}")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -125,11 +136,28 @@ pub fn now() -> Option<Now> {
 }
 
 /// The current session's thumbnail (album art, a video's frame), decoded to fit `max` pixels.
-pub fn thumbnail(max: u32) -> Option<std::sync::Arc<super::image::Image>> {
+pub fn thumbnail(max: u32) -> Option<Arc<Image>> {
+    super::image::decode(&cover()?.bytes, max)
+}
+
+/// The picture a program gives for a song, as it gave it.
+pub struct Cover {
+    /// As [`Now::song`] has it.
+    pub song: String,
+    /// The album and who made it, where the program says.
+    pub album: String,
+    /// Empty: it gives none.
+    pub bytes: Vec<u8>,
+}
+
+/// The song and its picture, read in one go so that they belong together (None: nothing plays).
+pub fn cover() -> Option<Cover> {
     let m = Manager::RequestAsync().ok()?.join().ok()?;
-    let props = m.GetCurrentSession().ok()?.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-    let bytes = super::image::read_stream(&props.Thumbnail().ok()?)?;
-    super::image::decode(&bytes, max)
+    let p = m.GetCurrentSession().ok()?.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+    let word = |t: windows::core::Result<windows::core::HSTRING>| t.map(|t| t.to_string_lossy()).unwrap_or_default();
+    let (title, artist, album) = (word(p.Title()), word(p.Artist()), word(p.AlbumTitle()));
+    let bytes = p.Thumbnail().ok().and_then(|t| super::image::read_stream(&t)).unwrap_or_default();
+    (!title.is_empty()).then(|| Cover { song: song(&title, &artist), album: if album.is_empty() { album } else { self::song(&album, &artist) }, bytes })
 }
 
 pub fn send(cmd: Cmd) -> bool {

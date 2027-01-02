@@ -37,6 +37,14 @@ pub struct Snapshot {
     pub dark: bool,
 }
 
+impl Snapshot {
+    /// All but how long the battery lasts is the same. Pure.
+    pub fn looks_as(&self, other: &Snapshot) -> bool {
+        let of = |s: &Snapshot| Snapshot { battery: s.battery.map(|b| sys::status::Battery { left: None, ..b }), ..s.clone() };
+        of(self) == of(other)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Act {
     /// A control's own press, by its id.
@@ -114,6 +122,13 @@ pub enum Act {
     /// Whole addresses, or only how they begin.
     LimitsEmails,
     LimitsAnew,
+    /// This PC: a reading (opens its graph, and what uses the most of it); one of those programs, and the end of the one asked about.
+    Meter(usize),
+    Program(usize),
+    ProgramEnd,
+    /// A USB drive: shows what is on it, lets go of it.
+    Drive(usize),
+    DriveEject(usize),
     /// How controls are edited: only something to rest on.
     Hint,
 }
@@ -137,6 +152,7 @@ pub enum Detail {
     Timer,
     Todo,
     Limits,
+    Usb,
 }
 
 impl Detail {
@@ -149,11 +165,12 @@ impl Detail {
             "project" => Detail::Project,
             "keyboard" => Detail::Keyboard,
             "brightness" => Detail::Screens,
-            "cpu" | "memory" | "disk" | "network" => Detail::Load,
+            "cpu" | "gpu" | "memory" | "disk" | "network" => Detail::Load,
             "weather" => Detail::Weather,
             "timer" => Detail::Timer,
             "todo" => Detail::Todo,
             "limits" => Detail::Limits,
+            "usb" => Detail::Usb,
             _ => return None,
         })
     }
@@ -170,6 +187,7 @@ impl Detail {
             Detail::Timer => "Timer",
             Detail::Todo => "To-do list",
             Detail::Limits => "AI plan limits",
+            Detail::Usb => "USB drives",
         }
     }
     /// The way to Windows' own page.
@@ -187,6 +205,7 @@ impl Detail {
             Detail::Timer => "Clock app",
             Detail::Todo => "Calendar",
             Detail::Limits => "Add or remove accounts",
+            Detail::Usb => "USB settings",
         }
     }
     fn id(self) -> &'static str {
@@ -202,6 +221,7 @@ impl Detail {
             Detail::Timer => "timer",
             Detail::Todo => "todo",
             Detail::Limits => "limits",
+            Detail::Usb => "usb",
         }
     }
 }
@@ -219,6 +239,7 @@ pub fn settings_uri(id: &str) -> &'static str {
         "brightness" | "project" => "ms-settings:display",
         "volume" | "mic" => "ms-settings:sound",
         "mixer" => "ms-settings:apps-volume",
+        "usb" => "ms-settings:usb",
         "cast" => "ms-settings-connectabledevices:devicediscovery",
         "keyboard" => "ms-settings:regionlanguage",
         "hotspot" => "ms-settings:network-mobilehotspot",
@@ -248,9 +269,11 @@ pub struct Quick {
     pub media: Option<Now>,
     /// The title that shows, and since when.
     title: Option<(String, f64)>,
-    /// The thumbnail of what is playing, and the title it belongs to.
+    /// The thumbnail of what is playing, and the song it belongs to (`Now::song`).
     art: Option<(String, std::sync::Arc<sys::image::Image>)>,
     art_asked: String,
+    /// Since when this song is the one that plays.
+    pub media_since: f64,
     power: Option<sys::power::Mode>,
     power_x: Tween,
     pub pres: Presence,
@@ -269,6 +292,8 @@ pub struct Quick {
     power_open: bool,
     /// A power action pressed once, waiting for the second press (and until when).
     armed: Option<(Act, std::time::Instant)>,
+    /// The program somebody was asked about ending, by its path, while that is armed.
+    ending: Option<String>,
     toggles: [Tween; SWITCHES.len()],
     origin: (i32, i32),
     anchor: super::screens::Anchor,
@@ -340,6 +365,7 @@ impl Quick {
             title: None,
             art: None,
             art_asked: String::new(),
+            media_since: 0.0,
             power: None,
             power_x: Tween::new(1.0),
             pres: Presence::new(),
@@ -352,6 +378,7 @@ impl Quick {
             drag: None,
             power_open: false,
             armed: None,
+            ending: None,
             toggles: [Tween::new(0.0); SWITCHES.len()],
             origin: (0, 0),
             anchor: Default::default(),
@@ -405,6 +432,12 @@ impl Quick {
     pub fn shows_page(&self, id: &str) -> bool {
         self.pres.open && self.detail.is_some() && self.detail == Detail::of(id)
     }
+
+    /// Which reading's list of programs shows (see `view::METERS`).
+    pub fn list_shown(&self) -> Option<usize> {
+        let at = view::METERS.iter().position(|m| self.sel.as_deref() == Some(m))?;
+        (self.pres.open && self.detail == Some(Detail::Load) && at < 3).then_some(at)
+    }
 }
 
 /// Reads everything again on a worker and mails the result.
@@ -412,10 +445,11 @@ pub fn refresh_async() {
     // Windows tells of the brightness by itself once it is known; asking takes WMI tens of milliseconds.
     let known = sys::brightness::followed() && with_app(|a| a.taskbar.brightness.is_some()).unwrap_or(false);
     spawn("hull-status", move || {
+        let (wifi, bluetooth) = sys::status::radios();
         let snap = Snapshot {
             brightness: if known { None } else { sys::brightness::get() },
-            wifi: Some(sys::status::wifi()),
-            bluetooth: Some(sys::status::bluetooth()),
+            wifi: Some(wifi),
+            bluetooth: Some(bluetooth),
             network: sys::status::network(),
             battery: sys::status::battery(),
             dark: sys::status::dark_mode(),
@@ -426,6 +460,83 @@ pub fn refresh_async() {
         ui_call(move || set_mic(mic));
     });
     refresh_media();
+}
+
+/// Whether Windows tells of the radios and the network, and whether it told of something since they were read last.
+static STATUS_TOLD: AtomicBool = AtomicBool::new(false);
+static STATUS_NEWS: AtomicBool = AtomicBool::new(false);
+
+/// The radios and the network are read when Windows says that they changed. Again when a device came or went: it may have been
+/// a radio.
+pub fn follow_status() {
+    static SOON: AtomicBool = AtomicBool::new(false);
+    if super::shots::active() || SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-status-follow", || {
+        // One plug is many changes.
+        if STATUS_TOLD.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        SOON.store(false, Ordering::SeqCst);
+        let on = sys::status::follow(status_heard);
+        if STATUS_TOLD.swap(on, Ordering::Relaxed) {
+            status_heard();
+        } else {
+            post_mail(Mail::Log(format!("radios and network: {}", if on { "Windows tells of them" } else { "asked twice a minute" })));
+        }
+    });
+}
+
+/// Several things change together: they are read once they are through.
+fn status_heard() {
+    static SOON: AtomicBool = AtomicBool::new(false);
+    if SOON.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn("hull-status-heard", || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        SOON.store(false, Ordering::SeqCst);
+        STATUS_NEWS.store(true, Ordering::Relaxed);
+        ui_call(refresh_async);
+    });
+}
+
+/// Twice a minute (`n`: how many times so far): the status is read again where Windows does not tell of it, while the panel
+/// shows it, and once more after a change, which may not have been through. Else every five minutes, to be sure.
+pub fn status_tick(n: u32) {
+    let battery = sys::status::battery();
+    let (open, bright) = with_app(|a| {
+        let mut new = false;
+        for s in [&mut a.taskbar.status, &mut a.quick.snapshot].into_iter().flatten() {
+            let was = s.clone();
+            s.battery = battery;
+            new |= !was.looks_as(s);
+        }
+        if new {
+            redraw(a);
+        }
+        (a.quick.pres.open, a.taskbar.brightness.is_some())
+    })
+    .unwrap_or_default();
+    let told = STATUS_TOLD.load(Ordering::Relaxed) && (sys::brightness::followed() || !bright);
+    if STATUS_NEWS.swap(false, Ordering::Relaxed) || open || !told || n % 10 == 9 {
+        refresh_async();
+    }
+}
+
+/// Windows' look changed: between light and dark, maybe.
+pub fn look_changed() {
+    let dark = sys::status::dark_mode();
+    with_app(|a| {
+        let mut new = false;
+        for s in [&mut a.taskbar.status, &mut a.quick.snapshot].into_iter().flatten() {
+            new |= std::mem::replace(&mut s.dark, dark) != dark;
+        }
+        if new {
+            redraw(a);
+        }
+    });
 }
 
 fn set_mic(mic: Option<bool>) {
@@ -485,6 +596,8 @@ fn used(c: &config::Config, id: &str) -> bool {
 /// slow one holds none of the others up.
 fn refresh_more() {
     let c = config::get();
+    // For what is free on them, which Windows does not tell.
+    super::extras::drives_opened();
     refresh_nets(false);
     refresh_devices();
     refresh_sound();
@@ -543,7 +656,7 @@ pub fn refresh_screens() {
         ui_call(move || {
             with_app(|a| {
                 // Not while one of them is being changed.
-                if matches!(a.quick.drag, Some(Act::Bright | Act::Screen(_))) {
+                if matches!(a.quick.drag, Some(Act::Bright | Act::Screen(_))) || a.osd.held() {
                     return;
                 }
                 if let Some(s) = main {
@@ -684,16 +797,17 @@ pub fn refresh_sound() {
     });
 }
 
-/// What is playing changed: keep it, and fetch its thumbnail when the title is new.
+/// What is playing changed: keep it, and fetch its thumbnail when the song is new or Windows told of a change.
 pub fn on_media(m: Option<Now>) {
     let mut refit = false;
     let ask = with_app(|a| {
         let (top, dock) = (a.topbar.hwnd, a.taskbar.hwnd);
         let q = &mut a.quick;
-        let title = m.as_ref().map(|m| m.title.clone()).unwrap_or_default();
-        let ask = !title.is_empty() && q.art_asked != title;
-        if ask {
-            q.art_asked = title.clone();
+        let song = m.as_ref().map(Now::song).unwrap_or_default();
+        let new = q.art_asked != song;
+        let ask = !song.is_empty() && (HEARD.swap(false, Ordering::SeqCst) || new);
+        if new {
+            (q.art_asked, q.media_since) = (song, anim::clock());
         }
         // Asked every two seconds: drawn again only when what plays changed.
         let same = match (&q.media, &m) {
@@ -710,22 +824,35 @@ pub fn on_media(m: Option<Now>) {
             gdi::invalidate(dock);
             refit = true;
         }
-        ask.then_some(title)
+        ask
     })
-    .flatten();
+    .unwrap_or(false);
     if refit {
         super::island::refit();
     }
-    if let Some(title) = ask {
-        spawn("hull-media-art", move || post_mail(Mail::MediaArt(title, sys::media::thumbnail(160))));
+    if ask {
+        spawn("hull-media-art", || super::playing::look_for_cover(|song, img| post_mail(Mail::MediaArt(song, img))));
     }
 }
 
-pub fn on_art(title: String, img: Option<std::sync::Arc<sys::image::Image>>) {
+pub fn on_art(song: String, img: Option<std::sync::Arc<sys::image::Image>>) {
     with_app(|a| {
-        a.quick.art = img.map(|i| (title, i));
-        gdi::invalidate(a.quick.hwnd);
+        let before = a.quick.cover();
+        a.quick.art = img.map(|i| (song, i));
+        if a.quick.cover() != before {
+            for h in [a.quick.hwnd, a.topbar.hwnd, a.taskbar.hwnd] {
+                gdi::invalidate(h);
+            }
+        }
     });
+}
+
+impl Quick {
+    /// The cover of what plays. One of another song is none.
+    pub fn cover(&self) -> Option<std::sync::Arc<sys::image::Image>> {
+        let song = self.media.as_ref()?.song();
+        self.art.as_ref().filter(|(of, _)| *of == song).map(|(_, i)| i.clone())
+    }
 }
 
 pub fn on_power(m: Option<sys::power::Mode>) {
@@ -783,6 +910,9 @@ pub fn follow_media(second: u32) {
     }
 }
 
+/// Windows told of a change: the cover is looked at again with what plays, for it may be the cover that changed.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
 /// Something about what plays changed. Programs tell of the title, the artist and the picture one after the other: it is read
 /// once they are through.
 fn media_heard() {
@@ -793,6 +923,7 @@ fn media_heard() {
     spawn("hull-media", || {
         std::thread::sleep(std::time::Duration::from_millis(150));
         SOON.store(false, Ordering::SeqCst);
+        HEARD.store(true, Ordering::SeqCst);
         post_mail(Mail::Media(sys::media::now()));
     });
 }
@@ -1390,6 +1521,30 @@ pub fn act(which: Act) {
                 });
             });
         }
+        Act::Meter(i) => {
+            with_app(|x| {
+                x.quick.armed = None;
+                open_row(&mut x.quick, view::METERS.get(i).map(|m| m.to_string()));
+            });
+            super::extras::follow_programs();
+        }
+        // Only a right click has something for it.
+        Act::Program(_) => {}
+        Act::ProgramEnd => {
+            let path = with_app(|x| x.quick.armed.take().filter(|(w, t)| *w == which && std::time::Instant::now() < *t).and_then(|_| x.quick.ending.take())).flatten();
+            if let Some(path) = path {
+                end_program(path);
+            }
+        }
+        Act::Drive(i) => {
+            close(false);
+            super::extras::open_drive(i);
+        }
+        Act::DriveEject(i) => {
+            if let Some(d) = with_app(|x| x.extras.drives.get(i).cloned()).flatten() {
+                super::commands::eject(d);
+            }
+        }
         Act::Dev(i) => {
             if with_app(|x| x.quick.detail).flatten().is_none() {
                 show_detail(Some(Detail::Bluetooth), true);
@@ -1701,6 +1856,27 @@ fn done(id: String, r: Result<(), String>) {
     });
 }
 
+/// Asks in its row whether a program is to end: the button there does it, for four seconds.
+fn ask_to_end(path: String) {
+    with_app(|a| {
+        let q = &mut a.quick;
+        q.armed = Some((Act::ProgramEnd, std::time::Instant::now() + std::time::Duration::from_secs(4)));
+        q.ending = Some(path);
+        unsafe {
+            let _ = SetTimer(Some(q.hwnd), TIMER_ARMED, 4100, None);
+        }
+        gdi::invalidate(q.hwnd);
+    });
+}
+
+fn end_program(path: String) {
+    spawn("hull-program-end", move || {
+        if let Err(e) = sys::programs::end(&path) {
+            super::ui_call(move || super::island::hint(icon::WARN, e));
+        }
+    });
+}
+
 /// Opens a row of a list, or closes the one that is open.
 fn open_row(q: &mut Quick, id: Option<String>) {
     q.sel = if q.sel == id { None } else { id };
@@ -1977,6 +2153,7 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         Act::AddPage => ("Add a page", ""),
         Act::Hint => ("Drag a control to move it, onto the bar or the dock too.\nHeld at a side, it goes to the next page.\nRight-click one for its sizes.", ""),
         Act::Remove(_) => ("Remove", ""),
+        Act::Program(_) => ("Right-click to end it", ""),
         _ => return None,
     };
     let at = with_app(|a| {
@@ -1984,6 +2161,12 @@ fn tip(on: Act) -> Option<super::tips::Tip> {
         gdi::rect(o.0 + (r.x * s) as i32, o.1 + (r.y * s) as i32, o.0 + (r.right() * s) as i32, o.1 + (r.bottom() * s) as i32)
     })?;
     Some(super::tips::Tip { text: text.into(), command, at: super::tips::above(at) })
+}
+
+/// How far scrolling by `delta` moves a slider: a volume or a brightness goes the way the settings say, the place in what plays
+/// always the same way. Pure.
+fn turned(which: Act, delta: i32, c: &config::Config) -> i32 {
+    if which == Act::Seek { delta } else { c.turn(delta) }
 }
 
 /// The wheel or two fingers over the panel: a slider, a page's list, or the pages.
@@ -1994,24 +2177,9 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     let notch = delta % 120 == 0;
     // (A finger that scrolls began on it by chance: one that means it goes along it.)
     if let Some(which) = hit.filter(|h| !sideways && !busy && slides(*h) && !super::touch::scrolls()) {
-        // 5 a notch; two fingers move it as finely as they move.
-        let cur = level_of(which);
-        let mut next = cur + delta as f32 / 120.0 * 0.05;
-        if notch {
-            next = (next * 20.0).round() / 20.0;
-        } else if which == Act::Bright {
-            // Brightness has whole steps: what is less than one waits.
-            next = cur + BRIGHT_REST.with(|r| {
-                let sum = r.get() + next - cur;
-                let whole = (sum * 100.0).trunc() / 100.0;
-                r.set(sum - whole);
-                whole
-            });
-            if next == cur {
-                return;
-            }
+        if let Some(next) = scrolled(which, delta) {
+            slide_to(which, next);
         }
-        slide_to(which, next);
         return;
     }
     // A list: the hidden controls', a page's, or the controls themselves where the screen has no room for all of them.
@@ -2059,6 +2227,29 @@ fn on_wheel(hwnd: HWND, sideways: bool, delta: i32, x: i32, y: i32) {
     if let Some(p) = turn {
         go_page(p, true);
     }
+}
+
+/// Where a slider goes that is scrolled by `delta`: 5 a notch; two fingers move it as finely as they move. `None`: not yet.
+pub fn scrolled(which: Act, delta: i32) -> Option<f32> {
+    let notch = delta % 120 == 0;
+    let delta = turned(which, delta, &config::get());
+    let cur = level_of(which);
+    let mut next = cur + delta as f32 / 120.0 * 0.05;
+    if notch {
+        next = (next * 20.0).round() / 20.0;
+    } else if which == Act::Bright {
+        // Brightness has whole steps: what is less than one waits.
+        next = cur + BRIGHT_REST.with(|r| {
+            let sum = r.get() + next - cur;
+            let whole = (sum * 100.0).trunc() / 100.0;
+            r.set(sum - whole);
+            whole
+        });
+        if next == cur {
+            return None;
+        }
+    }
+    Some(next.clamp(0.0, 1.0))
 }
 
 thread_local! {
@@ -2119,7 +2310,7 @@ fn drag_to(which: Act, x: f32) {
     }
 }
 
-/// A slider goes to `v` (0 to 1): the control centre's, and those on the bar and the dock.
+/// A slider goes to `v` (0 to 1): the control centre's, those on the bar and the dock, and the pop-up's.
 pub fn set_level(which: Act, v: f32) {
     match which {
         Act::Volume => {
@@ -2336,7 +2527,7 @@ fn view_of(a: &App) -> View {
         // Not running, unless the panel says so.
         title_t: f64::MAX,
         title_over: Default::default(),
-        art: q.art.as_ref().filter(|(t, _)| q.media.as_ref().is_some_and(|m| &m.title == t)).map(|(_, i)| i.clone()),
+        art: q.cover(),
         power: q.power,
         power_x: q.power_x.value(),
         power_open: q.power_open,
@@ -2379,6 +2570,11 @@ fn view_of(a: &App) -> View {
         tells: super::extras::ITEMS.iter().map(|i| (*i, a.extras.tell(i, config::get().clock_24h))).collect(),
         load: a.extras.load.clone(),
         graphs: a.extras.graphs.clone(),
+        programs: a.extras.programs.clone(),
+        program_pics: q.list_shown().map(|i| a.extras.programs[i].iter().map(|p| if p.picture.is_empty() { super::icons::Icon::None } else { super::icons::get(&p.picture, 32) }).collect()).unwrap_or_default(),
+        ending: q.ending.clone().filter(|_| q.armed.is_some_and(|a| a.0 == Act::ProgramEnd)),
+        drives: a.extras.drives.clone(),
+        drive_news: a.extras.drive_news.clone(),
         weather: a.extras.weather.clone(),
         timer: a.extras.timer.is_some(),
         todos: a.extras.plans.todos.clone(),
@@ -2391,7 +2587,7 @@ fn view_of(a: &App) -> View {
         limit_emails: config::get().limit_emails,
         limits_busy: a.extras.limits_busy,
         update: super::update::offer().filter(|_| !q.editing),
-        limit_waits: a.extras.places.iter().any(|p| p.tool == sys::limits::Tool::Claude && p.link == sys::limits::Link::Ours),
+        limit_waits: a.extras.places.iter().find(|p| p.tool != sys::limits::Tool::Codex && p.link == sys::limits::Link::Ours).map(|p| p.tool),
     }
 }
 
@@ -2463,6 +2659,7 @@ fn render(a: &mut App) {
     let controls = config::get().controls.clone();
     q.page = q.page.min(view::pages(&controls) - 1);
     // Clear of what is at the screen's other end. Two panels one past the other share the room, three to two.
+    q.surf.go_to(&q.anchor.screen);
     let gap = q.surf.px(super::screens::GAP);
     let anchor = q.anchor.clear(q.surf.scale);
     let whole = anchor.room(gap) as f32 / q.surf.scale;
@@ -2609,6 +2806,7 @@ fn control_of(act: Act) -> Option<&'static str> {
         Act::MediaPrev | Act::MediaToggle | Act::MediaNext | Act::Seek => "media",
         Act::Timer(_) | Act::TimerHold | Act::TimerMore | Act::TimerStop => "timer",
         Act::Todo(_) | Act::TodoAdd => "todo",
+        Act::Drive(_) | Act::DriveEject(_) => "usb",
         _ => return None,
     })
 }
@@ -2675,6 +2873,11 @@ fn context_menu(x: i32, y: i32) {
                 2 => act(Act::DevForget(i)),
                 _ => act(Act::WindowsSettings(Detail::Bluetooth)),
             }, back);
+        }
+        Some(Act::Program(i)) => {
+            let Some(p) = with_app(|a| a.extras.programs.get(a.quick.list_shown()?)?.get(i).cloned()).flatten().filter(|p| p.ends) else { return };
+            let e = vec![Entry::item(1, icon::CLOSE, format!("End {}", p.name))];
+            menu::open((p.name.clone(), "What it has not saved is lost".into(), Some(Mark::Icon(icon::WINDOW))), e, at, move |_| ask_to_end(p.path.clone()), back);
         }
         Some(Act::Todo(i) | Act::TodoEdit(i) | Act::TodoDrop(i)) => {
             let e = vec![Entry::item(1, icon::PENCIL, "Edit"), Entry::item(2, icon::TRASH, "Remove")];
@@ -3159,7 +3362,10 @@ pub fn film_page(page: usize) {
 
 /// Filming: the picture of what is playing.
 pub fn film_art(title: &str, img: Option<std::sync::Arc<sys::image::Image>>) {
-    with_app(|a| a.quick.art = img.map(|i| (title.to_string(), i)));
+    with_app(|a| {
+        let song = a.quick.media.as_ref().filter(|m| m.title == title).map_or(title.to_string(), Now::song);
+        a.quick.art = img.map(|i| (song, i));
+    });
 }
 
 pub fn shot_scanning(on: bool) {
@@ -3167,6 +3373,17 @@ pub fn shot_scanning(on: bool) {
         (a.quick.scanning, a.quick.looking) = (on, on);
         gdi::invalidate(a.quick.hwnd);
     });
+}
+
+/// Its window, and the middle of the volume's slider on the screen, while that shows (`selftest items`).
+pub fn volume_at() -> Option<(HWND, (i32, i32))> {
+    with_app(|a| {
+        let q = &a.quick;
+        let (r, _) = q.hits.iter().find(|h| h.1 == Act::Volume).filter(|_| q.pres.open)?;
+        let s = q.surf.scale;
+        Some((q.hwnd, (q.origin.0 + (r.cx() * s) as i32, q.origin.1 + (r.cy() * s) as i32)))
+    })
+    .flatten()
 }
 
 /// Draws it at once (`selftest frames`).
@@ -3177,6 +3394,22 @@ pub fn draw_now() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_left_alone_draws_nothing_again() {
+        let of = |percent, left| Snapshot { battery: Some(sys::status::Battery { percent: Some(percent), charging: false, on_ac: false, left }), ..Default::default() };
+        assert!(of(62, Some(190)).looks_as(&of(62, Some(184))) && of(62, Some(190)) != of(62, Some(184)));
+        assert!(!of(62, Some(190)).looks_as(&of(61, Some(190))));
+    }
+
+    #[test]
+    fn only_levels_scroll_the_other_way() {
+        let (mut c, all) = (config::Config::default(), [Act::Volume, Act::Bright, Act::AppVol(0), Act::Screen(0)]);
+        assert!(all.iter().all(|a| turned(*a, 120, &c) == 120));
+        c.reverse_levels = true;
+        assert!(all.iter().all(|a| turned(*a, 120, &c) == -120 && turned(*a, -3, &c) == 3));
+        assert_eq!(turned(Act::Seek, 120, &c), 120, "the place in what plays is no level");
+    }
 
     #[test]
     fn a_push_turns_one_page() {
