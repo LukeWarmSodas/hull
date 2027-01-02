@@ -287,6 +287,7 @@ pub struct DockView {
     slots: Vec<(usize, usize, R)>,
     pill: R,
     glide: Glide,
+    lengths: super::topbar::Lengths,
 }
 
 /// The dock's parts gliding to their places when those change: an app opens or closes, a tile is dragged past another.
@@ -414,6 +415,7 @@ impl DockView {
             slots: Vec::new(),
             pill: R::default(),
             glide: Glide::default(),
+            lengths: Default::default(),
         }
     }
 }
@@ -1076,6 +1078,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
             break;
         }
     }
+    let stretches = v.lengths.follow(&[&cfg.dock_left, &cfg.dock_right, &cfg.dock_far_left, &cfg.dock_far_right], &mut ictx, unseen);
     let lw = super::topbar::row_width(&cfg.dock_left, &ictx);
     let rw = super::topbar::row_width(&cfg.dock_right, &ictx);
     let flw = super::topbar::row_width(&cfg.dock_far_left, &ictx);
@@ -1121,7 +1124,7 @@ fn render_view(a: &mut App, vi: usize, unseen: bool) {
         v.mag.to(if on { 1.0 } else { 0.0 }, if on { 140 } else { 220 }, Curve::Out);
     }
     let mag = v.mag.value();
-    let mut moving = reveal_moving || desk_moving || !v.mag.done();
+    let mut moving = reveal_moving || desk_moving || stretches || !v.mag.done();
     // The pointer stays where it last was while magnification eases out.
     if let Some(x) = v.mouse_x {
         v.last_x = x;

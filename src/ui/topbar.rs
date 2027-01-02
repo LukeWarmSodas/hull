@@ -251,6 +251,7 @@ pub struct BarView {
     slots: Vec<(usize, usize, R)>,
     /// How far left of `rest`, and above it, the picture begins (in the bar's DIPs).
     lead: (f32, f32),
+    lengths: Lengths,
     /// Whether it is out, when it hides; and whether it was drawn since it slid away (false makes it be drawn again).
     pub reveal: Reveal,
     away: bool,
@@ -258,7 +259,7 @@ pub struct BarView {
 
 impl BarView {
     fn new(hwnd: HWND, monitor: RECT) -> BarView {
-        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0), reveal: Reveal::new(), away: false }
+        BarView { hwnd, monitor, surf: Surface::new(hwnd), hits: Vec::new(), hover: None, pressed: None, rest: RECT::default(), hidden_for_fullscreen: false, slots: Vec::new(), lead: (0.0, 0.0), lengths: Lengths::default(), reveal: Reveal::new(), away: false }
     }
 
     /// Hidden under a full-screen app, or back from under it.
@@ -690,6 +691,8 @@ pub struct Ctx {
     island_w: f32,
     /// What the island shows beside the date and time.
     island: Vec<super::island::Part>,
+    /// The lengths of items that are on their way to another one (see `Lengths`).
+    pub lengths: HashMap<String, f32>,
     tray_drop: Option<usize>,
     airplane: bool,
     mic_off: bool,
@@ -820,7 +823,7 @@ fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> 
         Some(_) if size == Size::Small => one,
         // Its number under it.
         Some(_) if vertical => one + 14.0,
-        Some(p) => 34.0 + draw::measure(&format!("{p}%"), &bat_text()) + 8.0,
+        Some(p) => 34.0 + number_room("battery", &format!("{p}%"), &bat_text()) + 8.0,
     }
 }
 
@@ -952,16 +955,21 @@ fn ctl_word(id: &str, cx: &Ctx) -> String {
     }
 }
 
-/// How much room numbers get, so that what is beside them stays where it is as they change.
-fn steady(id: &str, t: &Tell) -> f32 {
-    let w = draw::measure(&t.value, &word_t());
-    let least = match id {
-        "cpu" | "gpu" | "memory" | "limits" => "88%",
-        "network" => "↓ 88.8M",
-        "timer" => "88:88",
-        _ => return w,
-    };
-    w.max(draw::measure(least, &word_t()))
+/// What an item's text is at its widest, where it changes by itself or under the wheel.
+fn widest(id: &str) -> &'static [&'static str] {
+    match id {
+        "volume" => &["100%", "Muted"],
+        "brightness" | "battery" | "cpu" | "gpu" | "memory" | "limits" => &["100%"],
+        "disk" => &["88.8 GB", "88.8 MB"],
+        "network" => &["↓ 88.8M"],
+        "timer" => &["88:88"],
+        _ => &[],
+    }
+}
+
+/// How much room an item's text gets: as much as it can need, so that what is beside it stays where it is as it changes.
+fn number_room(id: &str, text: &str, t: &Text) -> f32 {
+    widest(id).iter().chain([&text]).map(|s| draw::measure(s, t)).fold(0.0, f32::max)
 }
 
 /// The length of an item that tells something.
@@ -979,7 +987,7 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     if cx.vertical() {
         return if t.value.is_empty() { cx.one() } else { cx.one() + 14.0 };
     }
-    let head = 30.0 + if t.value.is_empty() { 0.0 } else { steady(id, t) + 10.0 };
+    let head = 30.0 + if t.value.is_empty() { 0.0 } else { number_room(id, &t.value, &word_t()) + 10.0 };
     if size == Size::Medium {
         return head;
     }
@@ -987,7 +995,7 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     match id {
         "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
         "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
-        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + draw::measure("88%", &word_t()) + 6.0).sum::<f32>() + 8.0,
+        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", &word_t()) + 6.0).sum::<f32>() + 8.0,
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
     }
@@ -1045,7 +1053,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         for (_, used) in &cx.limits {
             let col = if *used > 0.9 { theme::low() } else { theme::accent() };
             c.gauge(x + 9.0, slot.cy(), 6.5, *used, col, 2.2);
-            let w = draw::measure("88%", &word_t());
+            let w = number_room("limits", "", &word_t());
             c.text(&extras::percent(*used), x + 21.0, slot.y, w + 8.0, slot.h, &word_t());
             x += 24.0 + w + 6.0;
         }
@@ -1062,7 +1070,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         return;
     }
     if !t.value.is_empty() {
-        let w = steady(id, t);
+        let w = number_room(id, &t.value, &word_t());
         c.text(&t.value, x, slot.y, w + 2.0, slot.h, &word_t().color(ink));
         x += w + 8.0;
     }
@@ -1090,7 +1098,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
 fn width_of(item: &str, cx: &Ctx) -> f32 {
     let v = cx.vertical();
     // One that is a picture and a word.
-    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + draw::measure(&ctl_word(id, cx), &word_t()).min(LONG) + 10.0 };
+    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + number_room(id, &ctl_word(id, cx), &word_t()).min(LONG) + 10.0 };
     match item {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
@@ -1124,15 +1132,53 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "awake" if cx.awake => worded("awake"),
         "status" if v => 6.0 + 26.0 + 26.0 + if bat(cx).is_some() { 32.0 } else { 0.0 } + 4.0,
         "status" => {
-            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + draw::measure(&format!("{p}%"), &bat_text())).unwrap_or(0.0);
+            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + number_room("battery", &format!("{p}%"), &bat_text())).unwrap_or(0.0);
             8.0 + 26.0 + 26.0 + b + 8.0
         }
         "bell" | "shelf" => cx.one(),
         "battery" => battery_length(bat(cx).map(|b| b.0), cx.size("battery"), v, cx.one()),
-        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + draw::measure("100%", &word_t()) + 8.0,
+        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + number_room(item, "", &word_t()) + 8.0,
         name if ctl_id(name).is_some() => worded(name),
         name if extras::is_mine(name) => extra_width(name, cx),
         _ => 0.0,
+    }
+}
+
+/// An item's length as it is now: what it has to be, or on the way there.
+fn length_of(item: &str, cx: &Ctx) -> f32 {
+    cx.lengths.get(item).copied().unwrap_or_else(|| width_of(item, cx))
+}
+
+/// The lengths of the items of one bar or dock. Where a text changes that is not a number (a song's title, an event's name),
+/// its item goes to its new length over a moment, and what is beside it goes along.
+#[derive(Default)]
+pub struct Lengths {
+    of: HashMap<String, Tween>,
+    /// What they were laid out with: with other settings, or when items have to give way, they are at once as they should be.
+    with: Option<(std::rc::Rc<config::Config>, u8)>,
+}
+
+impl Lengths {
+    /// What these items are long now, for `cx`, and whether one still moves. `still`: nobody saw how they were before.
+    pub fn follow(&mut self, items: &[&[String]], cx: &mut Ctx, still: bool) -> bool {
+        let same = self.with.as_ref().is_some_and(|(c, s)| std::rc::Rc::ptr_eq(c, &cx.cfg) && *s == cx.squeeze);
+        self.with = Some((cx.cfg.clone(), cx.squeeze));
+        cx.lengths.clear();
+        let now: Vec<(&String, f32)> = items.iter().flat_map(|z| z.iter()).map(|i| (i, width_of(i, cx))).collect();
+        self.of.retain(|k, _| now.iter().any(|(i, _)| *i == k));
+        for (item, w) in now {
+            let t = self.of.entry(item.clone()).or_insert_with(|| Tween::new(w));
+            // What comes or goes does so in its place, and less than a pixel is no way to go.
+            if still || !same || w <= 0.0 || t.target() <= 0.0 || t.done() && (t.target() - w).abs() < 1.0 {
+                t.set(w);
+            } else {
+                t.to(w, 300, Curve::Settle);
+            }
+            if !t.done() {
+                cx.lengths.insert(item.clone(), t.value());
+            }
+        }
+        !cx.lengths.is_empty()
     }
 }
 
@@ -1175,6 +1221,21 @@ fn arrow_angle(edge: Edge, k: f32) -> f32 {
         Edge::Bottom => 180.0 * k,
         Edge::Left => 90.0 - 180.0 * k,
         Edge::Right => -90.0 + 180.0 * k,
+    }
+}
+
+/// Draws an item in the `w` there is for it now. On its way to being longer it is drawn as it will be, as far as there is room.
+fn draw_in(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
+    let whole = width_of(item, cx);
+    if whole <= w {
+        return draw_item(c, item, x, whole, cc, cx, hits);
+    }
+    let (slot, from) = (cx.slot(x, w, cc), hits.len());
+    c.push_clip(slot);
+    draw_item(c, item, x, whole, cc, cx, hits);
+    c.pop_clip();
+    for (r, _) in &mut hits[from..] {
+        if cx.vertical() { r.h = r.h.min(slot.bottom() - r.y).max(0.0) } else { r.w = r.w.min(slot.right() - r.x).max(0.0) }
     }
 }
 
@@ -1482,8 +1543,10 @@ fn render(a: &mut App) {
         // Slid away, nobody sees it change: it is drawn as it comes out.
         let v = &mut a.topbar.views[i];
         let away = v.reveal.away() && !flyout;
-        if !(std::mem::replace(&mut v.away, away) && away) {
-            render_view(a, i);
+        // What changed meanwhile has changed already when it comes out.
+        let unseen = std::mem::replace(&mut v.away, away);
+        if !(unseen && away) {
+            render_view(a, i, unseen);
         }
     }
 }
@@ -1527,6 +1590,7 @@ pub fn item_ctx(a: &mut App, hover: Option<Hit>, pressed: Option<Hit>, on_dock: 
         squeeze: 0,
         island_w,
         island,
+        lengths: HashMap::new(),
         tray_drop: tb.tray_drop,
         airplane: a.quick.airplane,
         mic_off: a.quick.mic_muted == Some(true),
@@ -1567,7 +1631,7 @@ fn in_columns(items: &[String], ws: &[f32], two: bool) -> Vec<(usize, Option<usi
 
 /// The columns of a row of items on the dock, and how long each is. At a side edge there is no room for two short lines.
 fn columns(items: &[String], cx: &Ctx) -> Vec<((usize, Option<usize>), f32)> {
-    let ws: Vec<f32> = items.iter().map(|i| width_of(i, cx)).collect();
+    let ws: Vec<f32> = items.iter().map(|i| length_of(i, cx)).collect();
     let long = |(k, under): (usize, Option<usize>)| match under {
         Some(u) => line_width(&items[k], cx).max(line_width(&items[u], cx)),
         None => ws[k],
@@ -1582,7 +1646,7 @@ fn line_t() -> Text {
 
 fn line_width(item: &str, cx: &Ctx) -> f32 {
     let words = cx.tell(item).map_or(0.0, |t| draw::measure(&t.value, &line_t()));
-    22.0 + words.max(draw::measure("88%", &line_t())) + 7.0
+    22.0 + words.max(number_room(item, "", &line_t())) + 7.0
 }
 
 fn draw_line(c: &mut draw::Canvas, item: &str, r: R, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
@@ -1617,7 +1681,7 @@ pub fn draw_row(c: &mut draw::Canvas, items: &[String], x: f32, cc: f32, cx: &Ct
                 out.push((k, r));
             }
         } else {
-            draw_item(c, &items[k], ix, w, cc, cx, hits);
+            draw_in(c, &items[k], ix, w, cc, cx, hits);
             out.push((k, cx.slot(ix, w, cc)));
         }
         ix += w + GAP;
@@ -1632,7 +1696,7 @@ fn fits(left: f32, middle: f32, right: f32, width: f32, side: f32) -> bool {
     if middle > 0.0 { end(left).max(end(right)) <= (width - middle) / 2.0 } else { end(left) + end(right) <= width }
 }
 
-fn render_view(a: &mut App, vi: usize) {
+fn render_view(a: &mut App, vi: usize, unseen: bool) {
     let cfg = config::get();
     let reveal = a.topbar.views[vi].reveal.value();
     let reveal_moving = a.topbar.views[vi].reveal.moving();
@@ -1676,6 +1740,7 @@ fn render_view(a: &mut App, vi: usize) {
             break;
         }
     }
+    let moving = a.topbar.views[vi].lengths.follow(&[&zones[0], &zones[1], &zones[2]], &mut ctx, unseen) || moving;
     let mut hits = Vec::new();
     let mut slots: Vec<(usize, usize, R)> = Vec::new();
     let mut island_x = None;
@@ -1769,7 +1834,7 @@ fn render_view(a: &mut App, vi: usize) {
             }
         }
         for (z, items) in zones.iter().enumerate() {
-            let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), width_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
+            let sized: Vec<(&str, f32)> = items.iter().map(|i| (i.as_str(), length_of(i, &ctx))).filter(|(_, w)| *w > 0.0).collect();
             let place = |item: &str| items.iter().position(|i| i == item).unwrap_or(0);
             let runs = runs(&sized, pad);
             let total: f32 = runs.iter().map(|r| r.width).sum::<f32>() + RUN_GAP * runs.len().saturating_sub(1) as f32;
@@ -1801,7 +1866,7 @@ fn render_view(a: &mut App, vi: usize) {
                     let mut ix = x + run.pad;
                     let mut draw_run = |c: &mut draw::Canvas| {
                         for (item, w) in &run.items {
-                            draw_item(c, item, ix, *w, cy, &ctx, &mut hits);
+                            draw_in(c, item, ix, *w, cy, &ctx, &mut hits);
                             slots.push((z, place(item), ctx.slot(ix, *w, cy)));
                             ix += w + GAP;
                         }
@@ -2942,6 +3007,10 @@ mod tests {
 
     /// What items on a dock with tiles `tile` large are drawn with: `icons` in the tray, and the processor and memory told.
     fn on_dock(tile: &str, edge: Edge, two: bool, icons: usize) -> Ctx {
+        // Text is measured, and each test has a thread of its own.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+        }
         let mut cfg = config::Config { dock_size: tile.into(), dock_two_rows: two, dock_edge: edge, ..Default::default() };
         cfg.dock_right = ["cpu", "memory", "tray"].map(String::from).to_vec();
         let tell = |value: &str| Tell { icon: icon::CPU, value: value.into(), full: String::new(), sub: String::new(), level: Some(0.4), warn: false, graph: Vec::new(), nothing: false };
@@ -2970,6 +3039,7 @@ mod tests {
             squeeze: 0,
             island_w: 0.0,
             island: Vec::new(),
+            lengths: HashMap::new(),
             tray_drop: None,
             airplane: false,
             mic_off: false,
@@ -2993,6 +3063,117 @@ mod tests {
         let (mut hits, mut slots) = (Vec::new(), Vec::new());
         draw::tests::pixels(1.0, |c| slots = draw_row(c, &cx.cfg.dock_right, 10.0, 100.0, cx, &mut hits));
         (hits, slots)
+    }
+
+    /// In the fonts of every theme, and in large text; then as it was. The one who calls holds `draw::tests::LOOK`.
+    fn in_every_look(mut f: impl FnMut(&str)) {
+        use crate::ui::looks;
+        for l in &looks::LOOKS {
+            for text_size in [100, 130] {
+                let mut c = config::Config { text_size, ..Default::default() };
+                looks::apply(&mut c, l);
+                draw::set_look(&c);
+                f(&format!("{}, text at {text_size}%", l.name));
+            }
+        }
+        draw::set_look(&config::Config::default());
+    }
+
+    /// Every item whose text changes by itself or under the wheel, with all it can say: each as what it does to what is drawn.
+    #[allow(clippy::type_complexity)]
+    fn what_changes() -> Vec<(&'static str, Vec<Box<dyn Fn(&mut Ctx)>>)> {
+        type Change = Box<dyn Fn(&mut Ctx)>;
+        let told = |id: &'static str, v: Vec<(String, String)>| -> (&'static str, Vec<Change>) {
+            let set = move |(value, full): (String, String)| Box::new(move |cx: &mut Ctx| cx.tells = vec![(id, Tell { value: value.clone(), full: full.clone(), ..cx.tells[0].1.clone() })]) as Change;
+            (id, v.into_iter().map(set).collect())
+        };
+        let hundred = || (0..=100).map(|p| (format!("{p}%"), String::new())).collect::<Vec<_>>();
+        let bytes: Vec<u64> = (20..50).flat_map(|e| [1u64 << e, 3 << (e - 2), 7 << (e - 3), (1 << e) + 88_000_000]).collect();
+        let battery = |p| Some(super::super::quick::Snapshot { battery: Some(Battery { percent: Some(p), charging: false, on_ac: false, left: None }), ..Default::default() });
+        let mut all = vec![
+            told("cpu", hundred()),
+            told("gpu", hundred()),
+            told("memory", hundred()),
+            told("limits", hundred()),
+            told("disk", bytes.iter().filter(|b| **b > 1 << 29).map(|b| (sys::load::size(*b), "free on C:".to_string())).collect()),
+            told("network", bytes.iter().filter(|b| **b < 1 << 32).map(|b| (format!("↓ {}", sys::load::speed(*b)), format!("↑ {}", sys::load::speed(b / 7)))).collect()),
+            told("timer", (0..3600).step_by(7).map(|s| (sys::when::countdown(s), "of 1 h".to_string())).collect()),
+        ];
+        let mut volume: Vec<Change> = (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.vol = Some(sys::audio::Volume { level: p as f32 / 100.0, muted: false })) as Change).collect();
+        volume.push(Box::new(|cx| cx.vol = Some(sys::audio::Volume { level: 0.4, muted: true })));
+        all.push(("volume", volume));
+        all.push(("brightness", (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.bright = Some(p)) as Change).collect()));
+        for id in ["battery", "status"] {
+            all.push((id, (0..=100).map(|p| Box::new(move |cx: &mut Ctx| cx.status = battery(p)) as Change).collect()));
+        }
+        // Within an hour: the hour itself has a digit more or less, where there are twelve of them.
+        all.push(("clock", (0..60).map(|m| Box::new(move |cx: &mut Ctx| cx.clock = format!("9:{m:02} PM")) as Change).collect()));
+        all
+    }
+
+    /// What is drawn on a bar along `edge`.
+    fn on_bar(edge: Edge) -> Ctx {
+        Ctx { on_dock: false, edge, half: 13.0, ..on_dock("medium", edge, false, 0) }
+    }
+
+    #[test]
+    fn a_number_that_changes_moves_nothing_beside_it() {
+        let _held = draw::tests::LOOK.lock();
+        let all = what_changes();
+        in_every_look(|look| {
+            for (id, says) in &all {
+                for (what, mut cx) in [("bar", on_bar(Edge::Top)), ("side", on_bar(Edge::Left)), ("dock", on_dock("medium", Edge::Bottom, false, 0)), ("two rows", on_dock("medium", Edge::Bottom, true, 0))] {
+                    for size in [Size::Small, Size::Medium, Size::Large] {
+                        let mut cfg = (*cx.cfg).clone();
+                        cfg.set_item_size(id, size);
+                        cx.cfg = std::rc::Rc::new(cfg);
+                        let long: Vec<f32> = says
+                            .iter()
+                            .map(|say| {
+                                say(&mut cx);
+                                if what == "two rows" && stacks(id, if *id == "cpu" { "gpu" } else { "cpu" }) { line_width(id, &cx) } else { width_of(id, &cx) }
+                            })
+                            .collect();
+                        // A font may set "7 P" a quarter of a pixel closer than "8 P".
+                        assert!(long[0] > 0.0 && long.iter().all(|w| (w - long[0]).abs() < 0.5), "{id}, {size:?} on the {what} in {look}: {long:?}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_new_title_goes_to_its_length() {
+        let _held = draw::tests::LOOK.lock();
+        let items = ["media".to_string(), "cpu".to_string()];
+        let mut cx = on_bar(Edge::Top);
+        let play = |cx: &mut Ctx, title: &str| cx.media = Some(sys::media::Now { title: title.into(), playing: true, ..Default::default() });
+        play(&mut cx, "Short");
+        let mut l = Lengths::default();
+        assert!(!l.follow(&[&items], &mut cx, false), "the first time in its place");
+        let was = width_of("media", &cx);
+        play(&mut cx, "A much longer title");
+        let moves = l.follow(&[&items], &mut cx, false);
+        // Where Windows has animation off (as GitHub's machines have) it is there at once.
+        assert_eq!(moves, !anim::reduced());
+        if moves {
+            assert!((length_of("media", &cx) - was).abs() < 4.0 && width_of("media", &cx) > was + 40.0);
+            assert_eq!(length_of("cpu", &cx), width_of("cpu", &cx));
+            // What is drawn meanwhile keeps to the room there is, and so does what can be clicked.
+            let mut hits = Vec::new();
+            let w = length_of("media", &cx);
+            draw::tests::pixels(1.0, |c| draw_in(c, "media", 10.0, w, 100.0, &cx, &mut hits));
+            assert!(!hits.is_empty() && hits.iter().all(|(r, _)| r.right() <= 10.0 + w + 0.01), "{hits:?}");
+        }
+        // Nothing plays any more: gone at once, and back at once.
+        cx.media = None;
+        assert!(!l.follow(&[&items], &mut cx, false) && length_of("media", &cx) == 0.0);
+        play(&mut cx, "Short");
+        assert!(!l.follow(&[&items], &mut cx, false));
+        // Items that have to give way do so at once.
+        play(&mut cx, "A much longer title");
+        cx.squeeze = 1;
+        assert!(!l.follow(&[&items], &mut cx, false));
     }
 
     #[test]

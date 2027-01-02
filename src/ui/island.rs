@@ -204,6 +204,8 @@ fn part_width(p: &Part) -> f32 {
     match p.id {
         "clock" => clock_width(),
         _ if p.text.is_empty() => 14.0,
+        // Its last ten minutes are as long as those before.
+        "timer" => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).max(draw::measure("88:88", &part_t(p))),
         _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
     }
 }

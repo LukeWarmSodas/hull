@@ -278,6 +278,8 @@ the theme's corners too.
   something is), medium has the number, large has more: a graph, a name, a slider for the volume and the brightness, the
   buttons of what plays. At the sides of the screen nothing is large, and where a bar is too short for
   everything on it, large items become medium and then small until they fit.
+  An item keeps the room its number can need (100%, for one), so nothing beside it moves as the number changes. Where a song
+  or an event has a longer name than the one before, the items beside it glide to their new places.
 
 ## Items that tell something
 
