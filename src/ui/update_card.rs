@@ -129,7 +129,7 @@ fn button_text(strong: bool) -> Text {
 
 fn render(a: &mut App) {
     // Past the bar, whether it is out now or not and whether windows go under it or not: nothing covers the island.
-    let top = super::screens::inset_at_rest(super::config::Edge::Top);
+    let top = super::screens::inset_at_rest(super::config::Edge::Top, &gdi::screen());
     let u = &mut a.update;
     let hwnd = u.hwnd;
     let Some(news) = u.news.filter(|_| !u.pres.gone()) else {

@@ -339,7 +339,9 @@ pub fn seg_options(key: &str) -> &'static [&'static str] {
         "corners" => &["Sharp", "Soft", "Round", "Windows 11"],
         "dock_windows" => &["All windows", "This screen's"],
         "osd_pos" => &["Below the bar", "Above the dock"],
-        "note_pos" => &["Top middle", "Top right", "Bottom right"],
+        "note_pos" => &["Top left", "Top", "Top right", "Bottom left", "Bottom right"],
+        "note_seconds" => &["4 s", "6 s", "10 s", "20 s"],
+        "popup_screen" => &["The main one", "Where the pointer is"],
         "dock_delay" | "bar_delay" => &["Instant", "0.2 s", "0.5 s", "1 s", "2 s"],
         "dock_size" | "bar_size" | "search_pin_size" => &["Small", "Medium", "Large"],
         "dock_shelf" => &["When needed", "Always", "Off"],
@@ -376,7 +378,7 @@ fn set_delay(instant: &mut bool, ms: &mut u32, i: usize) {
     }
 }
 
-const NOTE_POS: [&str; 3] = ["top", "top-right", "bottom-right"];
+const NOTE_SECONDS: [u32; 4] = [4, 6, 10, 20];
 const ALIGN: [&str; 3] = ["start", "center", "end"];
 const SEARCH_POS: [&str; 2] = ["center", "icon"];
 const SHELF: [&str; 3] = ["auto", "always", "off"];
@@ -397,7 +399,9 @@ pub fn seg_value(c: &Config, key: &str) -> usize {
         "corners" => CORNERS.iter().position(|x| x.0 == c.corners).unwrap_or(1),
         "dock_windows" => (c.dock_windows == "here") as usize,
         "osd_pos" => (c.osd_pos == "bottom") as usize,
-        "note_pos" => of(&c.note_pos, &NOTE_POS, 0),
+        "note_pos" => of(&c.note_pos, &config::NOTE_PLACES, 1),
+        "note_seconds" => nearest(c.note_seconds, &NOTE_SECONDS),
+        "popup_screen" => (c.popup_screen == "pointer") as usize,
         "dock_delay" => delay_value(c.dock_instant, c.dock_hide_delay),
         "bar_delay" => delay_value(c.bar_instant, c.bar_hide_delay),
         "dock_size" => of(&c.dock_size, &DOCK_SIZE, 1),
@@ -433,7 +437,9 @@ pub fn set_seg(c: &mut Config, key: &str, i: usize) {
         "corners" => c.corners = CORNERS[i.min(CORNERS.len() - 1)].0.into(),
         "dock_windows" => c.dock_windows = if i == 1 { "here" } else { "all" }.into(),
         "osd_pos" => c.osd_pos = if i == 1 { "bottom" } else { "top" }.into(),
-        "note_pos" => c.note_pos = NOTE_POS[i.min(2)].into(),
+        "note_pos" => c.note_pos = config::NOTE_PLACES[i.min(4)].into(),
+        "note_seconds" => c.note_seconds = NOTE_SECONDS[i.min(3)],
+        "popup_screen" => c.popup_screen = if i == 1 { "pointer" } else { "main" }.into(),
         "dock_delay" => set_delay(&mut c.dock_instant, &mut c.dock_hide_delay, i),
         "bar_delay" => set_delay(&mut c.bar_instant, &mut c.bar_hide_delay, i),
         "dock_size" => c.dock_size = DOCK_SIZE[i.min(2)].into(),
@@ -556,6 +562,7 @@ pub fn reset(c: &mut Config, what: What) {
         "dock_delay" => (c.dock_instant, c.dock_hide_delay) = (d.dock_instant, d.dock_hide_delay),
         "bar_delay" => (c.bar_instant, c.bar_hide_delay) = (d.bar_instant, d.bar_hide_delay),
         "text_size" => c.text_size = d.text_size,
+        "note_seconds" => c.note_seconds = d.note_seconds,
         "clipboard_items" => c.clipboard_items = d.clipboard_items,
         "clipboard_days" => c.clipboard_days = d.clipboard_days,
         k if !seg_options(k).is_empty() => set_seg(c, k, seg_value(&d, k)),
@@ -684,7 +691,7 @@ fn bar_rows(c: &Config, st: &State) -> Vec<Row> {
     }
     v.push(seg("bar_style", "Shape", "Islands: each part floats on its own. Floating: one bar with a gap around it. Hanging: each part grows out of the screen's edge. One bar: from edge to edge. Clear: no background. How round it is follows Corners, on the Look page.", "style islands bar floating hanging notch clear transparent look"));
     v.push(seg("bar_size", "Size", "How high the bar is, and how large everything on it.", "height thick small large text icons"));
-    v.push(toggle("bar_all_monitors", "On every screen", "A bar on each screen. The island and the pop-ups stay on the main one.", "monitor display multiple"));
+    v.push(toggle("bar_all_monitors", "On every screen", "A bar on each screen. The island stays on the main one.", "monitor display multiple"));
     if c.zone_of("tray").is_some_and(|z| z <= 2) {
         v.extend(tray_rows(st));
     }
@@ -763,9 +770,13 @@ pub fn rows(page: usize, dock: bool, c: &Config, st: &State, pins: &[String]) ->
         P_NOTES => {
             let mut v = vec![
             toggle("dnd", "Do not disturb", "Notifications arrive quietly: no banner and no card. They still wait in the panel, and their app has a dot on the dock.", "quiet silence focus mute"),
-            seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast"),
+            seg("note_pos", "Notifications appear", "Always clear of the bar and the island, so the time and what is on the bar stay in view.", "position corner banner toast left right middle"),
+            seg("note_seconds", "They stay for", "The time stops while the pointer is on one. When several come at once, each but the last is shorter.", "notification time seconds duration long banner toast"),
             seg("osd_pos", "Volume and brightness appear", "The small pop-up that also says what Hull has just done.", "osd position pill popup pop-up"),
             ];
+            if crate::ui::gdi::monitors().len() > 1 {
+                v.push(seg("popup_screen", "Screen", "Where notifications, volume and brightness come: on the main screen, or on the one the pointer is on.", "monitor display multiple second notification osd position pop-up"));
+            }
             v.push(Row::Head("Quiet apps"));
             if c.quiet.is_empty() {
                 v.push(Row::Note("None. Right-click a notification and choose Keep this app quiet: its next ones go straight to the panel, without a pop-up."));
@@ -977,8 +988,8 @@ pub fn pretty_program(p: &str) -> String {
 mod tests {
     use super::*;
 
-    const SETTINGS: [&str; 85] = [
-        "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
+    const SETTINGS: [&str; 87] = [
+        "note_seconds", "popup_screen", "reverse_levels", "desktop_menu", "limit_emails", "dock_attention", "wallpaper_colours", "glass", "search_everywhere", "search_web", "search_pos", "search_pin_size", "fahrenheit", "remind", "island_timer", "island_event", "island_in-use", "island_media", "island_codes", "island_shots", "island_agents",
         "accent", "background", "foreground", "icon_color", "font", "mono_font", "text_size", "clock_24h", "corners", "reduce_motion", "dock_edge", "dock_auto_hide", "dock_hide_for_windows", "dock_delay", "dock_reserve", "dock_style", "dock_align",
         "dock_all_monitors", "dock_windows", "dock_apps", "dock_separate_windows", "dock_two_rows", "dock_hide_minimized", "dock_shelf", "dock_shelf_keep", "dock_size", "dock_magnify", "dock_previews", "dock_preview_minimized", "start_button", "tray", "bar_edge", "bar_auto_hide", "bar_hide_for_windows", "bar_delay", "bar_reserve", "bar_style", "bar_size", "bar_all_monitors", "dnd", "note_pos",
         "osd_pos", "three_click", "four_click", "three_left", "three_right", "three_up", "three_down", "four_left", "four_right", "four_up", "four_down", "takeover", "take_alt_tab", "take_win_keys", "take_banners", "take_osd", "clipboard_history", "clipboard_items", "clipboard_days", "picker_format", "picker_left", "picker_right", "updates", "sign_in", "cli_path",

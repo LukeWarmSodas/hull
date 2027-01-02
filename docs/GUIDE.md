@@ -129,6 +129,10 @@ folders = []             # more accounts: other folders of Codex or Claude Code
 off = []                 # accounts taken away
 
 [popups]
+osd = "top"              # volume, brightness, confirmations: top (below the bar) | bottom (above the dock)
+notifications = "top"    # top (the middle) | top-left | top-right | bottom-left | bottom-right
+seconds = 6              # how long a notification stays
+screen = "main"          # where all of these come: main | pointer (the screen it is on)
 dnd = false              # do not disturb: notifications go quietly to the panel
 quiet = []               # the same for some apps only ("ID|name"): right-click a notification
 
@@ -180,7 +184,7 @@ The Settings window has eleven pages:
 | Look | Themes, colours (also from the wallpaper), glass, fonts, text size, corners, motion |
 | Island | Whether it is there, and what it shows beside the clock |
 | Control centre | Which controls it has, and where its button is |
-| Notifications | Do not disturb, where notifications and volume appear, which apps are quiet |
+| Notifications | Do not disturb, where notifications and volume appear (also on which screen), how long notifications stay, which apps are quiet |
 | Weather and calendar | The weather's place, your calendars and reminders; where weather, the next event, the timer and the to-do list show |
 | AI limits | The accounts whose plan limits show: add, connect or remove them, and whether whole email addresses show |
 | Search and tools | What search finds, the clipboard history, the colour picker |
@@ -659,8 +663,17 @@ dock or bar on every screen each looks for windows in its own way only.
 
 Volume, brightness and Hull's confirmations show in a pill of their own a little apart from the bar (or the dock,
 `[popups] osd = "bottom"`), and step below a notification that is showing. Notifications are cards: in the middle
-below the bar (`notifications = "top"`) or in a corner (`"top-right"`, `"bottom-right"`). None of them ever covers the
-bar, the island or the dock, also while these are hidden or windows may lie under them.
+below the bar (`notifications = "top"`) or in a corner (`"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`).
+None of them ever covers the bar, the island or the dock of its screen, also while these are hidden or windows may lie
+under them.
+
+A notification stays for 6 seconds, or 4, 10 or 20 (Settings > Notifications, `seconds`). The time stops while the pointer is
+on it or its menu is open, and it stays two more seconds at least after that; one that comes up under a pointer at rest
+leaves by itself. Several that come at once go through quicker: 4 seconds each while others wait, a second and a half while
+more than five do, and the last one has its whole time. Those of other programs wait in the notification centre all the same.
+
+With more than one screen all of these come on the main one, or on the one the pointer is on (`screen = "pointer"`).
+One that shows when its screen is unplugged goes on on the main one.
 
 Move the pointer onto the volume or the brightness while it shows: it stays, and has a knob. The wheel or two fingers turn it
 (5 a notch, as everywhere), and the knob can be dragged; a press beside it brings it there. It leaves a second and a half
@@ -850,8 +863,9 @@ Tried with two screens of different size and scaling (2880 × 1800 at 200%, 3840
   the top of each screen. Screens that come or go are followed.
 - **Which windows** (`[dock] windows`: `all` or `here`): each dock shows every window, or only those on its screen. A
   window taken to another screen (dragged, with Win+Shift+arrows, or by its preview) changes docks at once.
-- The island and the pop-ups stay on the main screen. The other screens' bars show the date and time
-  in its place.
+- The island stays on the main screen. The other screens' bars show the date and time in its place.
+- The pop-ups (notifications, volume, brightness, confirmations) come on the main screen, or on the one the pointer is on
+  (Settings > Notifications, shown while there is more than one screen).
 - The control centre, notifications and the launcher open on the screen whose bar or dock you used, or else the one
   under the pointer.
 - **Auto-hide** is each screen's own: touching an edge brings out the dock or bar there and leaves the other screens'
