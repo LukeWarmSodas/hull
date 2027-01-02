@@ -1390,7 +1390,7 @@ pub fn colours(c: &Config) -> (u32, u32, u32) {
     }
 }
 
-fn publish(c: &Config) {
+pub(super) fn publish(c: &Config) {
     ACCENT.store(colours(c).2, Ordering::Relaxed);
     REDUCE.store(c.reduce_motion, Ordering::Relaxed);
     ICON.store(c.icon_color.unwrap_or(u32::MAX), Ordering::Relaxed);

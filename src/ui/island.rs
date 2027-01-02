@@ -191,6 +191,18 @@ fn part_t(p: &Part) -> Text {
     Text::new(12.5, tone(p.colour)).w(600).num()
 }
 
+/// What one says: of an event, when it is leads, and its name steps back.
+fn part_says(p: &Part) -> draw::Parts<'_> {
+    match p.text.split_once("  ").filter(|_| p.id == "event") {
+        Some((when, title)) => {
+            let mut v = super::extras::told(when, part_t(p), date_t());
+            v.extend([("  ", date_t()), (title, date_t())]);
+            v
+        }
+        None => vec![(p.text.as_str(), part_t(p))],
+    }
+}
+
 fn tone(t: Tone) -> draw::Color {
     match t {
         Tone::Plain => theme::text(),
@@ -206,7 +218,7 @@ fn part_width(p: &Part) -> f32 {
         _ if p.text.is_empty() => 14.0,
         // Its last ten minutes are as long as those before.
         "timer" => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).max(draw::measure("88:88", &part_t(p))),
-        _ => 14.0 + 6.0 + draw::measure(&p.text, &part_t(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
+        _ => 14.0 + 6.0 + draw::measure_parts(&part_says(p)).min(if p.id == "event" { EVENT_W } else { PART_W }),
     }
 }
 
@@ -252,7 +264,7 @@ pub fn draw_parts(c: &mut draw::Canvas, r: R, v: &[Part], cw: f32, clock: impl F
             clock(c, x);
         } else {
             c.icon(p.icon, x + 7.0, r.cy(), 14.0, tone(p.colour), 1.9);
-            c.text(&p.text, x + 20.0, r.y, w - 18.0, r.h, &part_t(p));
+            c.parts(&part_says(p), R::new(x + 20.0, r.y, w - 18.0, r.h));
         }
         hits.push((R::new(x - PART_GAP / 2.0, r.y, w + PART_GAP, r.h), p.id));
         x += w + PART_GAP;

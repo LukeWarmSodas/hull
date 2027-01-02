@@ -280,6 +280,7 @@ the theme's corners too.
   everything on it, large items become medium and then small until they fit.
   An item keeps the room its number can need (100%, for one), so nothing beside it moves as the number changes. Where a song
   or an event has a longer name than the one before, the items beside it glide to their new places.
+  The number itself is strong, and its unit and what it is of are quieter, here and in the control centre.
 
 ## Items that tell something
 

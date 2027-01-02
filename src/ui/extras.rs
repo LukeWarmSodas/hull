@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::draw::icon;
+use super::draw::{Parts, Text, icon};
 use super::{App, config, gdi, island, spawn, ui_call, with_app};
 use crate::sys::{
     ics::{Event, time_said},
@@ -129,6 +129,28 @@ pub fn is_mine(id: &str) -> bool {
 
 pub fn percent(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
+}
+
+/// A text cut at its first number: what stands before it ("↓ ", "Tomorrow "), the number with its % or °, and its unit or the
+/// words behind it. Without a number all of it counts as one. Pure.
+pub fn around_number(s: &str) -> (&str, &str, &str) {
+    let b = s.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    // Not one within a word: "Q3".
+    let Some(at) = (0..b.len()).find(|&i| digit(i) && !s[..i].ends_with(char::is_alphanumeric)) else { return ("", s, "") };
+    let from = if s[..at].ends_with('-') { at - 1 } else { at };
+    let mut to = at;
+    while digit(to) || matches!(b.get(to), Some(b'.' | b',' | b':')) && digit(to + 1) {
+        to += 1;
+    }
+    to += s[to..].chars().next().filter(|c| matches!(c, '%' | '°')).map_or(0, char::len_utf8);
+    (&s[..from], &s[from..to], &s[to..])
+}
+
+/// A value to be drawn: its number in `lead`, what belongs to it in `rest`. Without a number all of it leads ("Today").
+pub fn told(s: &str, lead: Text, rest: Text) -> Parts<'_> {
+    let (before, number, after) = around_number(s);
+    vec![(before, rest), (number, lead), (after, rest)]
 }
 
 /// "12%, 3.42 GHz". Pure.
@@ -1066,6 +1088,27 @@ pub fn shot_five() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_and_what_belongs_to_it() {
+        for (s, cut) in [
+            ("212 GB", ("", "212", " GB")),
+            ("88.8 MB free", ("", "88.8", " MB free")),
+            ("42%", ("", "42%", "")),
+            ("12%, 3.42 GHz", ("", "12%", ", 3.42 GHz")),
+            ("↓ 3.4M", ("↓ ", "3.4", "M")),
+            ("-3°", ("", "-3°", "")),
+            ("1:05:09", ("", "1:05:09", "")),
+            ("Tomorrow 9:05 PM", ("Tomorrow ", "9:05", " PM")),
+            ("3 to do", ("", "3", " to do")),
+            ("10.0 of 16.0 GB", ("", "10.0", " of 16.0 GB")),
+            ("Today", ("", "Today", "")),
+            ("Q3", ("", "Q3", "")),
+            ("", ("", "", "")),
+        ] {
+            assert_eq!(around_number(s), cut, "{s}");
+        }
+    }
 
     #[test]
     fn an_asking_that_never_came_back_is_over() {

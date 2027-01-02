@@ -669,6 +669,14 @@ thread_local! {
 const WORDS: usize = 512;
 const STYLES: usize = 64;
 
+/// Texts one after the other on a line, each in its own look: a number, and quieter what belongs to it.
+pub type Parts<'a> = Vec<(&'a str, Text)>;
+
+/// The width they take.
+pub fn measure_parts(parts: &[(&str, Text)]) -> f32 {
+    parts.iter().filter(|p| !p.0.is_empty()).map(|(s, t)| measure(s, t)).sum()
+}
+
 /// The width `s` takes on one line.
 pub fn measure(s: &str, t: &Text) -> f32 {
     use std::sync::atomic::Ordering::Relaxed;
@@ -2181,6 +2189,28 @@ impl Canvas<'_> {
             }
         }
         self.pop_clip();
+    }
+
+    /// Texts one after the other from the left of `r`; what has no room there is cut off.
+    pub fn parts(&mut self, parts: &[(&str, Text)], r: R) {
+        let mut x = r.x;
+        for (s, t) in parts.iter().filter(|p| !p.0.is_empty()) {
+            let w = measure(s, t);
+            if x >= r.right() {
+                return;
+            }
+            // A hair more than it takes: nothing is cut off for a rounding.
+            self.text(s, x, r.y, (w + 1.0).min(r.right() - x), r.h, t);
+            x += w;
+        }
+    }
+
+    /// The same in the middle of `r`, a little smaller where that makes them fit.
+    pub fn parts_centred(&mut self, parts: &[(&str, Text)], r: R) {
+        let k = (r.w / measure_parts(parts).max(1.0)).clamp(0.76, 1.0);
+        let parts: Vec<(&str, Text)> = parts.iter().map(|(s, t)| (*s, Text { size: t.size * k, ..*t })).collect();
+        let w = measure_parts(&parts).min(r.w);
+        self.parts(&parts, R::new(r.cx() - w / 2.0, r.y, w + 1.0, r.h));
     }
 
     pub fn text(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, t: &Text) {

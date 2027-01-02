@@ -823,12 +823,8 @@ fn battery_length(percent: Option<u8>, size: Size, vertical: bool, one: f32) -> 
         Some(_) if size == Size::Small => one,
         // Its number under it.
         Some(_) if vertical => one + 14.0,
-        Some(p) => 34.0 + number_room("battery", &format!("{p}%"), &bat_text()) + 8.0,
+        Some(p) => 34.0 + number_room("battery", &format!("{p}%"), WORDS) + 8.0,
     }
-}
-
-fn bat_text() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
 }
 
 fn media_text() -> Text {
@@ -914,12 +910,30 @@ impl Grid {
     }
 }
 
+/// How large the words on an item are.
+const WORDS: f32 = 12.0;
+
 /// The words beside an item's picture.
 fn word_t() -> Text {
-    Text::new(12.0, theme::text_2()).w(500).num()
+    Text::new(WORDS, theme::text_2()).w(500).num()
 }
+/// What stands beside a number: what it is of, a name.
 fn more_t() -> Text {
-    Text::new(12.0, theme::muted()).num()
+    Text::new(WORDS, theme::muted()).num()
+}
+/// An item's number, which is what is looked for.
+fn number_t() -> Text {
+    Text::new(WORDS, theme::text()).w(600).num()
+}
+
+/// What an item tells, `size` large: its number leads, in `ink`, and its unit steps back.
+fn told(s: &str, size: f32, ink: draw::Color) -> draw::Parts<'_> {
+    extras::told(s, Text { size, ..number_t() }.color(ink), Text { size, ..more_t() })
+}
+
+/// Whether what a control's item says is a number.
+fn is_number(id: &str) -> bool {
+    matches!(id, "volume" | "brightness" | "battery")
 }
 /// A graph on the bar.
 const GRAPH: f32 = 42.0;
@@ -967,9 +981,16 @@ fn widest(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// How much room an item's text gets: as much as it can need, so that what is beside it stays where it is as it changes.
-fn number_room(id: &str, text: &str, t: &Text) -> f32 {
-    widest(id).iter().chain([&text]).map(|s| draw::measure(s, t)).fold(0.0, f32::max)
+/// How much room an item's text gets, `size` large: as much as it can need, so that what is beside it stays where it is as it
+/// changes.
+fn number_room(id: &str, text: &str, size: f32) -> f32 {
+    widest(id).iter().chain([&text]).map(|s| draw::measure_parts(&told(s, size, theme::text()))).fold(0.0, f32::max)
+}
+
+/// The same for a control's item: its number, or the word it says.
+fn word_room(id: &str, cx: &Ctx) -> f32 {
+    let word = ctl_word(id, cx);
+    if is_number(id) { number_room(id, &word, WORDS) } else { draw::measure(&word, &word_t()) }
 }
 
 /// The length of an item that tells something.
@@ -987,15 +1008,15 @@ fn extra_width(id: &str, cx: &Ctx) -> f32 {
     if cx.vertical() {
         return if t.value.is_empty() { cx.one() } else { cx.one() + 14.0 };
     }
-    let head = 30.0 + if t.value.is_empty() { 0.0 } else { number_room(id, &t.value, &word_t()) + 10.0 };
+    let head = 30.0 + if t.value.is_empty() { 0.0 } else { number_room(id, &t.value, WORDS) + 10.0 };
     if size == Size::Medium {
         return head;
     }
     let full = draw::measure(&t.full, &more_t()).min(LONG);
     match id {
         "cpu" | "gpu" | "memory" => head + GRAPH + 2.0,
-        "network" => head + draw::measure("↑ 88.8M", &more_t()) + 6.0 + GRAPH + 4.0,
-        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", &word_t()) + 6.0).sum::<f32>() + 8.0,
+        "network" => head + number_room(id, &t.full, WORDS) + 6.0 + GRAPH + 4.0,
+        "limits" if cx.limits.len() > 1 => cx.limits.iter().map(|_| 24.0 + number_room("limits", "", WORDS) + 6.0).sum::<f32>() + 8.0,
         _ if t.full.is_empty() => head,
         _ => head + full + 6.0,
     }
@@ -1006,7 +1027,9 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     let Some(t) = cx.tell(id) else { return };
     let size = cx.size(id);
     let v = cx.vertical();
-    let ink = if t.warn && id != "event" { theme::low() } else if t.warn { theme::accent() } else { theme::text_2() };
+    let marked = t.warn.then(|| if id == "event" { theme::accent() } else { theme::low() });
+    // Its picture's colour, and its number's.
+    let (ink, lead) = (marked.unwrap_or(theme::text_2()), marked.unwrap_or(theme::text()));
     if id == "in-use" {
         // Orange for the microphone, green for the camera, as phones have taught everybody.
         let on = [(cx.in_use.0, icon::MIC, theme::low()), (cx.in_use.1, icon::CAMERA, theme::good())];
@@ -1037,7 +1060,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         small(c, slot.cx(), if word { slot.y + 15.0 } else { slot.cy() });
         if word {
             let short = t.value.trim_start_matches("↓ ").replace(' ', "");
-            c.text(&short, slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0, &Text::new(10.0, ink).w(500).num().center());
+            c.parts_centred(&told(&short, 10.0, lead), R::new(slot.x - 2.0, slot.bottom() - 18.0, slot.w + 4.0, 15.0));
         }
         return;
     }
@@ -1053,8 +1076,8 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
         for (_, used) in &cx.limits {
             let col = if *used > 0.9 { theme::low() } else { theme::accent() };
             c.gauge(x + 9.0, slot.cy(), 6.5, *used, col, 2.2);
-            let w = number_room("limits", "", &word_t());
-            c.text(&extras::percent(*used), x + 21.0, slot.y, w + 8.0, slot.h, &word_t());
+            let w = number_room("limits", "", WORDS);
+            c.parts(&told(&extras::percent(*used), WORDS, theme::text()), R::new(x + 21.0, slot.y, w + 8.0, slot.h));
             x += 24.0 + w + 6.0;
         }
         return;
@@ -1064,15 +1087,17 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     // An event is its name first, then when it is; anything else its number.
     let named = id == "event" && size == Size::Large;
     if named {
-        let w = draw::measure(&t.full, &word_t()).min(LONG);
-        c.text(&t.full, x, slot.y, w + 2.0, slot.h, &word_t());
-        c.text(&t.value, x + w + 7.0, slot.y, slot.right() - x - w - 7.0, slot.h, &more_t().color(if t.warn { theme::accent() } else { theme::muted() }));
+        let w = draw::measure(&t.full, &more_t()).min(LONG);
+        c.text(&t.full, x, slot.y, w + 2.0, slot.h, &more_t());
+        c.parts(&told(&t.value, WORDS, lead), R::new(x + w + 7.0, slot.y, slot.right() - x - w - 7.0, slot.h));
         return;
     }
     if !t.value.is_empty() {
-        let w = number_room(id, &t.value, &word_t());
-        c.text(&t.value, x, slot.y, w + 2.0, slot.h, &word_t().color(ink));
-        x += w + 8.0;
+        let w = number_room(id, &t.value, WORDS);
+        let said = told(&t.value, WORDS, lead);
+        c.parts(&said, R::new(x, slot.y, w + 2.0, slot.h));
+        // "212 GB free on C:" is read as one: the room that is kept comes after it.
+        x += if id == "disk" { draw::measure_parts(&said) + 4.0 } else { w + 8.0 };
     }
     if size != Size::Large {
         return;
@@ -1081,7 +1106,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
     match id {
         "cpu" | "gpu" | "memory" => graph(c, x - 2.0, &t.graph),
         "network" => {
-            c.text(&t.full, x, slot.y, 80.0, slot.h, &more_t());
+            c.parts(&told(&t.full, WORDS, lead), R::new(x, slot.y, 80.0, slot.h));
             graph(c, slot.right() - GRAPH - 6.0, &extras::scaled(&t.graph));
         }
         _ => {
@@ -1098,7 +1123,7 @@ fn draw_extra(c: &mut draw::Canvas, id: &str, slot: R, cx: &Ctx) {
 fn width_of(item: &str, cx: &Ctx) -> f32 {
     let v = cx.vertical();
     // One that is a picture and a word.
-    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + number_room(id, &ctl_word(id, cx), &word_t()).min(LONG) + 10.0 };
+    let worded = |id: &str| if v || cx.size(id) == Size::Small { cx.one() } else { 30.0 + word_room(id, cx).min(LONG) + 10.0 };
     match item {
         "desktops" => CELL * cx.desks.0.clamp(1, 9) as f32 + 4.0,
         // Long text has no room on a side edge.
@@ -1132,12 +1157,12 @@ fn width_of(item: &str, cx: &Ctx) -> f32 {
         "awake" if cx.awake => worded("awake"),
         "status" if v => 6.0 + 26.0 + 26.0 + if bat(cx).is_some() { 32.0 } else { 0.0 } + 4.0,
         "status" => {
-            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + number_room("battery", &format!("{p}%"), &bat_text())).unwrap_or(0.0);
+            let b = bat(cx).map(|(p, _)| 4.0 + 22.0 + 5.0 + number_room("battery", &format!("{p}%"), WORDS)).unwrap_or(0.0);
             8.0 + 26.0 + 26.0 + b + 8.0
         }
         "bell" | "shelf" => cx.one(),
         "battery" => battery_length(bat(cx).map(|b| b.0), cx.size("battery"), v, cx.one()),
-        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + number_room(item, "", &word_t()) + 8.0,
+        "volume" | "brightness" if !v && cx.size(item) == Size::Large => 30.0 + SLIDER + 8.0 + number_room(item, "", WORDS) + 8.0,
         name if ctl_id(name).is_some() => worded(name),
         name if extras::is_mine(name) => extra_width(name, cx),
         _ => 0.0,
@@ -1411,12 +1436,11 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 if let Some((p, b)) = bat(cx) {
                     if v {
                         battery(c, cc - 11.0, ix + 9.0, p, b);
-                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::new(10.5, lit(Hit::Battery)).w(500).num().center());
+                        c.text(&p.to_string(), slot.x, ix + 15.0, slot.w, 15.0, &Text::new(10.5, theme::text()).w(600).num().center());
                         hits.push((R::new(slot.x, ix, slot.w, slot.bottom() - ix), Hit::Battery));
                     } else {
                         battery(c, ix + 4.0, cc, p, b);
-                        let t = bat_text().color(lit(Hit::Battery));
-                        c.text(&format!("{p}%"), ix + 31.0, slot.y, slot.right() - ix - 31.0, slot.h, &t);
+                        c.text(&format!("{p}%"), ix + 31.0, slot.y, slot.right() - ix - 31.0, slot.h, &number_t());
                         hits.push((R::new(ix, slot.y, slot.right() - ix, slot.h), Hit::Battery));
                     }
                 }
@@ -1428,16 +1452,15 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
             let (hv, pr) = is(h);
             // Without the control centre's button it is what the open control centre belongs to.
             let open = cx.quick_open && cx.cfg.zone_of("status").is_none();
-            let ink = if hv || open { theme::text() } else { theme::text_2() };
             button(c, cx, slot, hv, pr, open, |c| match cx.size("battery") {
                 Size::Small => battery(c, slot.cx() - 11.0, slot.cy(), p, b),
                 _ if v => {
                     battery(c, slot.cx() - 11.0, slot.cy() - 8.0, p, b);
-                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::new(10.5, ink).w(500).num().center());
+                    c.text(&p.to_string(), slot.x, slot.cy() + 1.0, slot.w, 15.0, &Text::new(10.5, theme::text()).w(600).num().center());
                 }
                 _ => {
                     battery(c, slot.x + 7.0, slot.cy(), p, b);
-                    c.text(&format!("{p}%"), slot.x + 34.0, slot.y, slot.w - 34.0, slot.h, &bat_text().color(ink));
+                    c.text(&format!("{p}%"), slot.x + 34.0, slot.y, slot.w - 34.0, slot.h, &number_t());
                 }
             });
             hits.push((slot, h));
@@ -1478,7 +1501,7 @@ fn draw_item(c: &mut draw::Canvas, item: &str, x: f32, w: f32, cc: f32, cx: &Ctx
                 c.rrect(t.x, t.y, t.w, t.h, 2.0, theme::fill_sel().alpha(1.8));
                 c.rrect(t.x, t.y, t.w * level, t.h, 2.0, theme::accent());
                 c.knob(t.x + t.w * level, slot.cy(), if cx.hover == Some(Hit::Slide(id)) { 6.0 } else { 5.0 }, theme::accent(), None);
-                c.text(&ctl_word(id, cx), t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h, &word_t());
+                say_word(c, cx, id, R::new(t.right() + 9.0, slot.y, slot.right() - t.right() - 10.0, slot.h));
                 hits.push((R::new(t.x - 6.0, slot.y, t.w + 12.0, slot.h), Hit::Slide(id)));
             });
             hits.push((slot, h));
@@ -1521,7 +1544,13 @@ fn with_word(c: &mut draw::Canvas, cx: &Ctx, id: &str, slot: R, picture: impl Fn
         return picture(c, slot.cx());
     }
     picture(c, slot.x + 15.0);
-    c.text(&ctl_word(id, cx), slot.x + 28.0, slot.y, slot.w - 34.0, slot.h, &word_t());
+    say_word(c, cx, id, R::new(slot.x + 28.0, slot.y, slot.w - 34.0, slot.h));
+}
+
+/// What a control's item says: its number, or a word.
+fn say_word(c: &mut draw::Canvas, cx: &Ctx, id: &str, r: R) {
+    let word = ctl_word(id, cx);
+    if is_number(id) { c.parts(&told(&word, WORDS, theme::text()), r) } else { c.text(&word, r.x, r.y, r.w, r.h, &word_t()) }
 }
 
 /// What an empty bar or dock says in each of its three parts while something is dragged.
@@ -1639,24 +1668,21 @@ fn columns(items: &[String], cx: &Ctx) -> Vec<((usize, Option<usize>), f32)> {
     in_columns(items, &ws, cx.two_rows() && !cx.vertical()).into_iter().map(|c| (c, long(c))).collect()
 }
 
-/// An item that stands above another: a small picture and its number, whatever its size.
-fn line_t() -> Text {
-    Text::new(11.0, theme::text_2()).w(500).num()
-}
+/// An item that stands above another: a small picture and its number, this large, whatever its size.
+const LINE: f32 = 11.0;
 
 fn line_width(item: &str, cx: &Ctx) -> f32 {
-    let words = cx.tell(item).map_or(0.0, |t| draw::measure(&t.value, &line_t()));
-    22.0 + words.max(number_room(item, "", &line_t())) + 7.0
+    22.0 + number_room(item, cx.tell(item).map_or("", |t| &t.value), LINE) + 7.0
 }
 
 fn draw_line(c: &mut draw::Canvas, item: &str, r: R, cx: &Ctx, hits: &mut Vec<(R, Hit)>) {
     let Some(id) = extras::ITEMS.iter().find(|i| **i == item).copied() else { return };
     let Some(t) = cx.tell(id) else { return };
     let h = Hit::Extra(id);
-    let ink = if t.warn { theme::low() } else { theme::text_2() };
+    let marked = t.warn.then(theme::low);
     button(c, cx, r, cx.hover == Some(h), cx.pressed == Some(h), cx.page_of == Some(id), |c| {
-        c.icon(t.icon, r.x + 13.0, r.cy(), 12.0, ink, 1.3);
-        c.text(&t.value, r.x + 22.0, r.y, r.w - 24.0, r.h, &line_t().color(ink));
+        c.icon(t.icon, r.x + 13.0, r.cy(), 12.0, marked.unwrap_or(theme::text_2()), 1.3);
+        c.parts(&told(&t.value, LINE, marked.unwrap_or(theme::text())), R::new(r.x + 22.0, r.y, r.w - 24.0, r.h));
     });
     hits.push((r, h));
 }
@@ -3072,11 +3098,11 @@ mod tests {
             for text_size in [100, 130] {
                 let mut c = config::Config { text_size, ..Default::default() };
                 looks::apply(&mut c, l);
-                draw::set_look(&c);
+                config::publish(&c);
                 f(&format!("{}, text at {text_size}%", l.name));
             }
         }
-        draw::set_look(&config::Config::default());
+        config::publish(&config::Config::default());
     }
 
     /// Every item whose text changes by itself or under the wheel, with all it can say: each as what it does to what is drawn.
@@ -3138,6 +3164,18 @@ mod tests {
                         assert!(long[0] > 0.0 && long.iter().all(|w| (w - long[0]).abs() < 0.5), "{id}, {size:?} on the {what} in {look}: {long:?}");
                     }
                 }
+            }
+        });
+    }
+
+    #[test]
+    fn a_number_that_leads_takes_no_more_room() {
+        let _held = draw::tests::LOOK.lock();
+        on_bar(Edge::Top);
+        in_every_look(|look| {
+            for s in ["100%", "88.8 GB", "↓ 88.8M", "88:88", "-12°", "Tomorrow 10:10", "12"] {
+                let (was, is) = (draw::measure(s, &word_t()), draw::measure_parts(&told(s, WORDS, theme::text())));
+                assert!(is < was + 3.0, "{s} in {look}: {was} then {is}");
             }
         });
     }
